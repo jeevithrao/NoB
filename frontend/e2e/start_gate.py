@@ -2,7 +2,7 @@
 Needs API :8000 (mock payments, audio generated) and the frontend (npm run dev) on :5173 with VITE_API_URL=http://localhost:8000.
 The routing service is faked, so this proves our wiring, not the real OSM router.   python3 frontend/e2e/start_gate.py
 """
-import json, random, subprocess, time
+import json, os, random, subprocess, time
 from playwright.sync_api import sync_playwright
 
 START = (12.9455, 77.5718)           # Gandhi Bazaar Book Lanes, stop 1
@@ -18,9 +18,12 @@ def fake_router(route):
     route.fulfill(status=200, content_type='application/json', headers={'access-control-allow-origin': '*'},
                   body=json.dumps({'routes': [{'distance': 1500, 'geometry': {'coordinates': line}}]}))
 def sessions():
-    out = subprocess.run(['psql', '-h', 'localhost', '-p', '5433', '-U', 'ethnowalk_user', 'nob_dev', '-At', '-c',
+    # DB login is configurable so the test runs on any machine; defaults are the original dev values.
+    env = {'PGPASSWORD': os.environ.get('E2E_PGPASSWORD', 'ethnodb26'), 'PATH': '/usr/bin:/bin'}
+    out = subprocess.run(['psql', '-h', os.environ.get('E2E_PGHOST', 'localhost'), '-p', os.environ.get('E2E_PGPORT', '5433'),
+        '-U', os.environ.get('E2E_PGUSER', 'ethnowalk_user'), os.environ.get('E2E_PGDB', 'nob_dev'), '-At', '-c',
         f"select count(*) from tour_sessions s join users u on u.id=s.user_id where u.email='{email}'"],
-        env={'PGPASSWORD': 'ethnodb26', 'PATH': '/usr/bin:/bin'}, capture_output=True, text=True).stdout.strip()
+        env=env, capture_output=True, text=True).stdout.strip()
     return int(out or 0)
 def ok(label, cond): print(('PASS ' if cond else 'FAIL ') + label); assert cond, label
 
