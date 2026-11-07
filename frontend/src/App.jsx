@@ -285,6 +285,51 @@ function Signup({ go, onAuthed }) {
   )
 }
 
+/* ───────── CONSENT: accept the current Terms and Privacy Policy ───────── */
+// Shown to a signed-in user whose account has not accepted the CURRENT versions: accounts made with Google or an
+// emailed code (no checkbox on that path), and everyone again after the Terms or Privacy Policy change.
+function Consent({ go, next }) {
+  const [v, setV] = useState(null)
+  const [ok, setOk] = useState(false)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const returning = !!(profile.user && profile.user.terms_version)
+  const loadVersions = () => api.legal.versions().then(setV).catch(e => setErr(friendlyError(e)))
+  useEffect(() => { loadVersions() }, [])
+  const submit = async () => {
+    if (!ok) return setErr('Please tick the box to continue.')
+    if (!v) return setErr("We're still loading the latest version. Try again in a moment.")
+    setErr(''); setBusy(true)
+    try {
+      await api.me.acceptConsent({ termsVersion: v.terms_version, privacyVersion: v.privacy_version })
+      await hydrateUser()
+      go(next || 'home')
+    } catch (e) {
+      setErr(e && e.code === 'VERSION_MISMATCH' ? 'The Terms or Privacy Policy just changed. Please review and tick again.' : friendlyError(e))
+      if (e && e.code === 'VERSION_MISMATCH') { setOk(false); loadVersions() }
+    } finally { setBusy(false) }
+  }
+  const signOut = async () => { try { await api.auth.logout() } catch (_) {} clearUserData(); go('splash') }
+  return (
+    <Phone caption="Terms and Privacy">
+      <div className="screen">
+        <div className="signup-hero"><h1>{returning ? <>We've updated<br />our policies.</> : <>One last step<br />before you walk.</>}</h1></div>
+        <div style={{ padding: '18px 18px 0', flex: 1, overflowY: 'auto' }}>
+          <p style={{ fontSize: 14, lineHeight: 1.55, color: 'var(--text)' }}>
+            {returning ? 'Please read the latest Terms of Service and Privacy Policy and accept them to keep buying and walking.' : 'To use your account, please read and accept our Terms of Service and Privacy Policy.'}
+          </p>
+          <div className="consent-row"><input type="checkbox" id="consentAccept" checked={ok} onChange={e => setOk(e.target.checked)} /><label htmlFor="consentAccept">I agree to the <a>Terms of Service</a> and <a>Privacy Policy</a>{v ? ` (version ${v.terms_version})` : ''}</label></div>
+          <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 8, paddingBottom: 24 }}>
+            <FormError msg={err} />
+            <button className="btn-primary" onClick={submit} disabled={busy} aria-busy={busy}>{busy ? 'Saving…' : 'Accept and continue'}</button>
+            <button className="btn-ghost" onClick={signOut} style={{ width: '100%', padding: 12 }}>Not now · Sign out</button>
+          </div>
+        </div>
+      </div>
+    </Phone>
+  )
+}
+
 /* ───────── WELCOME: new or returning ───────── */
 function Welcome({ go, onAuthed }) {
   return (
@@ -1900,12 +1945,13 @@ export default function App() {
   const [earned, setEarned] = useState(false)
   const [boot, setBoot] = useState(LIVE ? 'loading' : 'ready')   // loading | ready | error
   const [notice, setNotice] = useState('')
+  const [consentNext, setConsentNext] = useState('home')
   const loadAll = async () => {
     setBoot('loading')
     try {
       await hydrateCatalog()
       setWalk(walks[0]); setNb(neighbourhoods[0])
-      if (api.isSignedIn()) { await hydrateUser().catch(() => {}); setPage('home'); syncPending().catch(() => {}) }
+      if (api.isSignedIn()) { await hydrateUser().catch(() => {}); setConsentNext('home'); setPage(profile.user && profile.user.consent_required ? 'consent' : 'home'); syncPending().catch(() => {}) }
       setBoot('ready')
     } catch (e) { setBoot('error') }
   }
@@ -1930,6 +1976,8 @@ export default function App() {
       const signedIn = api.isSignedIn()
       if (USER_PAGES.includes(p) && !signedIn) { setNotice('Please sign in to continue.'); setPage('login'); return }
       if (signedIn && (USER_PAGES.includes(p) || p === 'home')) { try { await hydrateUser() } catch (_) {} }
+      // accept the current Terms and Privacy Policy first (new Google / emailed-code accounts, or after they change)
+      if (signedIn && profile.user && profile.user.consent_required && (USER_PAGES.includes(p) || p === 'home')) { setConsentNext(p); setPage('consent'); return }
     }
     if (p !== 'passport') setEarned(false)
     setPage(p)
@@ -1947,6 +1995,7 @@ export default function App() {
     login: <Login go={go} onAuthed={onAuthed} notice={notice} />,
     otp: <OtpLogin go={go} onAuthed={onAuthed} />,
     forgot: <ForgotPassword go={go} setNotice={setNotice} />,
+    consent: <Consent go={go} next={consentNext} />,
     'location-prime': <LocationPrime go={go} />,
     home: <Home go={go} openNb={openNb} startWalk={startWalk} />,
     explore: <Explore go={go} openWalk={openWalk} />,

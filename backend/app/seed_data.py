@@ -12,7 +12,7 @@ to its own image source until owned or licensed photos are added.
 """
 
 INCLUDED = [
-    "Audio guide (English + Kannada)",
+    "Audio guide (English)",
     "Digital walk map",
     "Historical notes PDF",
     "Free cancellation until you start your walk (within 14 days)",
@@ -84,7 +84,7 @@ TOURS = [
         "theme": "Heritage", "difficulty": "Moderate",
         "start_point": "Sampige Road Metro Gate",
         "tags": ["Moderate fitness", "Accessible pathways", "Morning recommended", "Family friendly"],
-        "includes": INCLUDED, "languages": ["English", "Kannada"], "gallery_images": [],
+        "includes": INCLUDED, "languages": ["English"], "gallery_images": [],
         "description": (
             "Start at the Sampige Road Metro Gate and wander Malleshwaram's old streets: Silk Weavers' Lane and its "
             "ancient weaving traditions, the Kadu Malleshwara temple, the fragrant Flower Market and the traditional "
@@ -120,7 +120,7 @@ TOURS = [
         "theme": "Culture", "difficulty": "Easy",
         "start_point": "Gandhi Bazaar Main Arch",
         "tags": ["Easy pace", "Accessibility info to be confirmed"],
-        "includes": INCLUDED, "languages": ["English", "Kannada"], "gallery_images": [],
+        "includes": INCLUDED, "languages": ["English"], "gallery_images": [],
         "description": (
             "Begin under the Gandhi Bazaar arch, browse Book Street with some of the oldest bookshops in the city, then "
             "head to the famous Bull Temple and finish at Bugle Rock Park, a billion-year-old rock outcrop. Four stops, "
@@ -154,7 +154,7 @@ TOURS = [
         "start_point": "Cubbon Park Bandstand Gate",
         "tags": ["Easy pace", "Accessibility info to be confirmed"],
         "includes": [t for t in INCLUDED if not t.startswith("Free cancellation")],
-        "languages": ["English", "Kannada"], "gallery_images": [],
+        "languages": ["English"], "gallery_images": [],
         "description": (
             "A free, easy stroll through Cubbon Park: the colonial bandstand gate, the State Library, trees over 150 "
             "years old and the Gothic-style High Court. Four stops over 1.5 km, at your own pace."
@@ -186,7 +186,7 @@ TOURS = [
         "theme": "Colonial", "difficulty": "Moderate",
         "start_point": "MG Road Metro Exit 2",
         "tags": ["Moderate fitness", "Accessibility info to be confirmed"],
-        "includes": INCLUDED, "languages": ["English", "Kannada"], "gallery_images": [],
+        "includes": INCLUDED, "languages": ["English"], "gallery_images": [],
         "description": (
             "Step out of MG Road Metro into colonial Bangalore: St. Mark's Cathedral, the Bowring Club and Windsor "
             "Manor, ending at the Cubbon Park gate. Five stops covering 2 km."

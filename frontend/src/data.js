@@ -11,38 +11,38 @@ const walks = [
    • coords      – approximate [lat, lng] per stop, in the same order as `stops`. PLACEHOLDER: set from
                    a map before launch. The route/distances on the Active Walk screen come from these.
    • difficulty  – derived from distance only (<= 1.8 km → Easy, otherwise Moderate). PLACEHOLDER.
-   • language    – from the original "Audio guide (English + Kannada)" line.
+   • language    – from the original "Audio guide (English)" line.
    • sample      – the audio-sample teaser on Walk detail; walk 1 keeps the original title, the rest use
                    a stop name. PLACEHOLDER titles.
    • included / tags – walk 1 keeps the original lists; other walks reuse the included list and use a
                    neutral tag set (accessibility is "to be confirmed"). PLACEHOLDER.
    • reviewCount – PLACEHOLDER numbers.
    ─────────────────────────────────────────────────────────────────────────── */
-const INCLUDED = ['Audio guide (English + Kannada)', 'Digital walk map', 'Historical notes PDF', 'Free cancellation 24h before']
+const INCLUDED = ['Audio guide (English)', 'Digital walk map', 'Historical notes PDF', 'Free cancellation 24h before']
 const walkExtras = {
   1: {
-    difficulty: 'Moderate', language: 'English · Kannada', reviewCount: 128,
+    difficulty: 'Moderate', language: 'English', reviewCount: 128,
     sample: { title: 'Silk weavers of Sampige Road', stop: 2 },
     included: INCLUDED,
     tags: ['Moderate fitness', 'Accessible pathways', 'Morning recommended', 'Family friendly'],
     coords: [[13.0014, 77.5704], [13.0030, 77.5710], [13.0066, 77.5716], [13.0050, 77.5700], [13.0042, 77.5688]],
   },
   2: {
-    difficulty: 'Easy', language: 'English · Kannada', reviewCount: 86,
+    difficulty: 'Easy', language: 'English', reviewCount: 86,
     sample: { title: 'Book Street', stop: 2 },
     included: INCLUDED,
     tags: ['Easy pace', 'Accessibility info to be confirmed'],
     coords: [[12.9455, 77.5718], [12.9448, 77.5705], [12.9419, 77.5680], [12.9432, 77.5664]],
   },
   3: {
-    difficulty: 'Easy', language: 'English · Kannada', reviewCount: 54,
+    difficulty: 'Easy', language: 'English', reviewCount: 54,
     sample: { title: 'State Library', stop: 2 },
     included: INCLUDED.filter(t => !t.startsWith('Free cancellation')),   // free walk: nothing to cancel
     tags: ['Easy pace', 'Accessibility info to be confirmed'],
     coords: [[12.9774, 77.5951], [12.9788, 77.5940], [12.9770, 77.5928], [12.9795, 77.5908]],
   },
   4: {
-    difficulty: 'Moderate', language: 'English · Kannada', reviewCount: 97,
+    difficulty: 'Moderate', language: 'English', reviewCount: 97,
     sample: { title: "St. Mark's Cathedral", stop: 2 },
     included: INCLUDED,
     tags: ['Moderate fitness', 'Accessibility info to be confirmed'],

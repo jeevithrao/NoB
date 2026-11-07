@@ -328,6 +328,27 @@
         "title": "CommentOut",
         "type": "object"
       },
+      "ConsentAccept": {
+        "description": "The versions of the Terms and Privacy Policy the user was shown and accepted.",
+        "properties": {
+          "privacy_version": {
+            "maxLength": 20,
+            "title": "Privacy Version",
+            "type": "string"
+          },
+          "terms_version": {
+            "maxLength": 20,
+            "title": "Terms Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "terms_version",
+          "privacy_version"
+        ],
+        "title": "ConsentAccept",
+        "type": "object"
+      },
       "DeleteAccountRequest": {
         "properties": {
           "confirm": {
@@ -3082,6 +3103,11 @@
             ],
             "title": "Avatar Url"
           },
+          "consent_required": {
+            "default": false,
+            "title": "Consent Required",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -3117,9 +3143,31 @@
             "title": "Notifications Enabled",
             "type": "boolean"
           },
+          "privacy_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Privacy Version"
+          },
           "role": {
             "title": "Role",
             "type": "string"
+          },
+          "terms_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terms Version"
           },
           "username": {
             "anyOf": [
@@ -4020,6 +4068,7 @@
     },
     "/health": {
       "get": {
+        "description": "Liveness: the process is up. Used by the Docker healthcheck.",
         "operationId": "health_health_get",
         "responses": {
           "200": {
@@ -4032,6 +4081,25 @@
           }
         },
         "summary": "Health"
+      }
+    },
+    "/legal/versions": {
+      "get": {
+        "operationId": "legal_versions_legal_versions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Legal Versions",
+        "tags": [
+          "legal"
+        ]
       }
     },
     "/me": {
@@ -4138,6 +4206,53 @@
           }
         ],
         "summary": "Update Profile",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/me/consent": {
+      "post": {
+        "description": "Record that the user accepted the Terms and Privacy Policy at the versions they were shown.\n\n409 VERSION_MISMATCH if the app showed an out-of-date version: reload and show the current one.",
+        "operationId": "accept_current_terms_me_consent_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentAccept"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Accept Current Terms",
         "tags": [
           "me"
         ]

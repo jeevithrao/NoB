@@ -14,4 +14,9 @@ class UserOut(ORMBase):
     notifications_enabled: bool = True
     analytics_opt_in: bool = False
     marketing_opt_in: bool = False
+    # True until the user has accepted the current Terms AND Privacy Policy (new Google/OTP accounts,
+    # or after a version bump). The app must show the consent screen; purchases are refused meanwhile.
+    consent_required: bool = False
+    terms_version: str | None = None
+    privacy_version: str | None = None
     created_at: datetime

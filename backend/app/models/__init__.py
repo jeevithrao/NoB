@@ -15,3 +15,4 @@ from app.models.payment_event import PaymentEvent
 from app.models.notification import Notification
 
 from app.models.rate_limit_hit import RateLimitHit
+from app.models.consent_event import ConsentEvent

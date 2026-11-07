@@ -78,10 +78,15 @@ async def throttle(key: str, limit: int, window_seconds: int = 60) -> None:
 
 
 def client_ip(request: Request) -> str:
-    """Client IP. nginx appends the real peer address to X-Forwarded-For
-    ($proxy_add_x_forwarded_for), so the LAST entry is the trustworthy one;
-    earlier entries can be forged by the client."""
+    """Client IP. Every trusted reverse proxy appends the address it saw to X-Forwarded-For
+    ($proxy_add_x_forwarded_for in nginx), so counting from the RIGHT is safe: entries the
+    client wrote itself are always further left. With TRUSTED_PROXY_HOPS=1 (nginx only) that is
+    the last entry; behind Cloudflare plus nginx set it to 2 so the last entry (Cloudflare's
+    address) is skipped and every visitor keeps their own rate-limit bucket."""
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
-        return forwarded.split(",")[-1].strip()
+        parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+        if parts:
+            hops = max(1, settings.TRUSTED_PROXY_HOPS)
+            return parts[-hops] if len(parts) >= hops else parts[0]
     return request.client.host if request.client else "unknown"

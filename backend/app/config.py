@@ -68,7 +68,8 @@ class Settings(BaseSettings):
     EXPOSE_DEV_OTP: bool = False
 
     # Refund policy: full refund only if the walk never started AND within this many days of purchase.
-    TERMS_VERSION: str = "2026-10"  # bump when Terms/Privacy change materially
+    TERMS_VERSION: str = "2026-10"  # bump when the Terms change materially: every user is asked to accept again
+    PRIVACY_VERSION: str = "2026-10"  # bump when the Privacy Policy changes materially
     REBIND_COOLDOWN_DAYS: int = 30  # self-service "move my walks to this device" limit
     REFUND_WINDOW_DAYS: int = 14
 
@@ -78,6 +79,11 @@ class Settings(BaseSettings):
     # "memory" = per process (fine for one worker, used in development); "postgres" = shared by every worker and
     # container; "auto" = memory in development, postgres everywhere else.
     RATE_LIMIT_BACKEND: str = "auto"
+    # How many reverse proxies sit in front of the API and append to X-Forwarded-For.
+    # 1 = nginx only (default). 2 = Cloudflare (or a cloud load balancer) -> nginx -> API.
+    # Getting this wrong makes every user share one rate-limit bucket (too high a number
+    # trusts forged headers; too low sees only the proxy's address).
+    TRUSTED_PROXY_HOPS: int = 1
 
     # Admin bootstrap used by `python -m app.seed` (never hardcode these).
     ADMIN_EMAIL: str = "admin@nob.app"

@@ -1,10 +1,14 @@
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.config import settings
-from app.routers import admin, auth, me, media, neighbourhoods, notifications, purchases, sessions, social, tours
+from app.database import get_db
+from app.routers import admin, auth, legal, me, media, neighbourhoods, notifications, purchases, sessions, social, tours
 
 app = FastAPI(
     title="NoB \u2014 Neighbourhoods of Bengaluru",
@@ -73,6 +77,7 @@ app.include_router(admin.router)
 # Every /media/** request is validated against an HMAC-SHA256 signature
 # before the file is returned (see app/routers/media.py).
 app.include_router(media.router)
+app.include_router(legal.router)
 
 
 @app.get("/")
@@ -82,4 +87,15 @@ async def root():
 
 @app.get("/health")
 async def health():
+    """Liveness: the process is up. Used by the Docker healthcheck."""
     return {"status": "healthy"}
+
+
+@app.get("/health/ready", include_in_schema=False)
+async def health_ready(db: AsyncSession = Depends(get_db)):
+    """Readiness: the database answers. Point uptime monitoring here, not at /health."""
+    try:
+        await db.execute(text("SELECT 1"))
+    except Exception:
+        return JSONResponse(status_code=503, content={"status": "unavailable", "database": "down"})
+    return {"status": "ready", "database": "up"}
