@@ -9,10 +9,12 @@ from sqlalchemy import String, cast, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.database import get_db
 from app.dependencies import get_current_user
 from app.core.security import hash_password
 from app.models import (
+    ConsentEvent,
     Neighbourhood,
     Notification,
     OtpRequest,
@@ -27,6 +29,7 @@ from app.models import (
     UserLoginSession,
 )
 from app.schemas.me import (
+    ConsentAccept,
     DeleteAccountRequest,
     Passport,
     PassportStamp,
@@ -35,6 +38,7 @@ from app.schemas.me import (
     ProfileUpdate,
 )
 from app.schemas.user import UserOut
+from app.services.consent import record_current_consent
 from app.schemas.tour import NeighbourhoodRef
 
 router = APIRouter(prefix="/me", tags=["me"])
@@ -145,6 +149,23 @@ async def my_profile(current_user: User = Depends(get_current_user)):
     return current_user
 
 
+@router.post("/consent", response_model=UserOut)
+async def accept_current_terms(
+    body: ConsentAccept, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)
+):
+    """Record that the user accepted the Terms and Privacy Policy at the versions they were shown.
+
+    409 VERSION_MISMATCH if the app showed an out-of-date version: reload and show the current one."""
+    if body.terms_version != settings.TERMS_VERSION or body.privacy_version != settings.PRIVACY_VERSION:
+        raise _api_error(
+            status.HTTP_409_CONFLICT, "VERSION_MISMATCH", "The Terms or Privacy Policy changed. Please review the latest version."
+        )
+    await record_current_consent(db, current_user, "prompt")
+    await db.commit()
+    await db.refresh(current_user)
+    return current_user
+
+
 @router.patch("", response_model=UserOut)
 async def update_profile(
     body: ProfileUpdate, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)
@@ -201,6 +222,9 @@ async def export_my_data(db: AsyncSession = Depends(get_db), current_user: User 
     comments = (await db.execute(select(TourComment).where(TourComment.user_id == uid, TourComment.is_deleted.is_(False)))).scalars().all()
     likes = (await db.execute(select(TourLike).where(TourLike.user_id == uid))).scalars().all()
     saved = (await db.execute(select(SavedTour).where(SavedTour.user_id == uid))).scalars().all()
+    consents = (
+        await db.execute(select(ConsentEvent).where(ConsentEvent.user_id == uid).order_by(ConsentEvent.accepted_at))
+    ).scalars().all()
 
     payload = {
         "exported_at": iso(datetime.now(timezone.utc)),
@@ -214,6 +238,12 @@ async def export_my_data(db: AsyncSession = Depends(get_db), current_user: User 
         "consent": {
             "terms_version": current_user.terms_version,
             "terms_accepted_at": iso(current_user.terms_accepted_at),
+            "privacy_version": current_user.privacy_version,
+            "privacy_accepted_at": iso(current_user.privacy_accepted_at),
+            "history": [
+                {"document": c.document, "version": c.version, "source": c.source, "accepted_at": iso(c.accepted_at)}
+                for c in consents
+            ],
             "marketing_opt_in": current_user.marketing_opt_in,
             "analytics_opt_in": current_user.analytics_opt_in,
             "notifications_enabled": current_user.notifications_enabled,

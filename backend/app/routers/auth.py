@@ -30,6 +30,7 @@ from app.core.security import (
     verify_password,
 )
 from app.core.rate_limit import client_ip, throttle
+from app.services.consent import record_current_consent
 from app.database import get_db
 from app.dependencies import get_current_user
 from app.models import User, UserLoginSession
@@ -117,12 +118,11 @@ async def signup(body: SignupRequest, request: Request, db: AsyncSession = Depen
         password_hash=hash_password(body.password),
         full_name=body.full_name,
         role="user",
-        terms_accepted_at=datetime.now(timezone.utc),
-        terms_version=settings.TERMS_VERSION,
         marketing_opt_in=body.marketing_opt_in,
     )
     db.add(user)
     await db.flush()
+    await record_current_consent(db, user, "signup")
     return await _issue_tokens(db, user, body.device_identifier)
 
 

@@ -74,6 +74,10 @@ async def create_purchase(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    if current_user.consent_required:
+        raise _api_error(
+            status.HTTP_403_FORBIDDEN, "CONSENT_REQUIRED", "Please accept the Terms and Privacy Policy before buying a walk."
+        )
     tour = await db.get(Tour, body.tour_id)
     if tour is None or not tour.is_published:
         raise _api_error(status.HTTP_404_NOT_FOUND, "TOUR_NOT_FOUND", "Tour not found.")

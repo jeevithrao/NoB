@@ -51,7 +51,6 @@ services:
       - "443:443"
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./backend/media:/app/media:ro
       # Mount SSL certs (provisioned externally via Let's Encrypt / certbot):
       #   docker run --rm -v nob_certs:/etc/letsencrypt certbot/certbot certonly ...
       # Uncomment and point to your cert paths once TLS is provisioned.

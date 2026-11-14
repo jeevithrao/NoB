@@ -272,7 +272,7 @@ Estimate: backend chunks 8–12 are roughly 1.5–2 working days. Frontend wirin
 | `desc` | `description` |
 | `start` | `start_point` (new) |
 | `theme`, `difficulty`, `tags`, `sample.title` | new fields A1 |
-| `language: 'English · Kannada'` | `languages[]` |
+| `language: 'English'` | `languages[]` |
 | `included[]` | `includes[]` |
 | `stops[].n / d / e / coords` | `stops_preview[].name / blurb / icon`; coords from `/package` |
 | `bg`, `icon` (colour/emoji tiles) | `cover_image` fallback; `emoji` (new) |

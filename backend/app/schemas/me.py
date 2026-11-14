@@ -85,3 +85,10 @@ class DeleteAccountRequest(BaseModel):
         if value.strip() != "DELETE":
             raise ValueError('Type DELETE to confirm.')
         return value
+
+
+class ConsentAccept(BaseModel):
+    """The versions of the Terms and Privacy Policy the user was shown and accepted."""
+
+    terms_version: str = Field(max_length=20)
+    privacy_version: str = Field(max_length=20)

@@ -205,8 +205,15 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
     },
 
     // ---------- me ----------
+    legal: {
+      // which version of the Terms and Privacy Policy is current
+      versions: () => get('/legal/versions', { auth: false }),
+    },
+
     me: {
       profile: () => get('/me'),
+      // record that the user accepted the versions they were shown ({ termsVersion, privacyVersion })
+      acceptConsent: ({ termsVersion, privacyVersion }) => post('/me/consent', { terms_version: termsVersion, privacy_version: privacyVersion }),
       update: ({ fullName, username }) => patch('/me', { ...(fullName !== undefined && { full_name: fullName }), ...(username !== undefined && { username }) }),
       preferences: p => patch('/me/preferences', { notifications_enabled: p.notificationsEnabled, analytics_opt_in: p.analyticsOptIn, marketing_opt_in: p.marketingOptIn }),
       stats: () => get('/me/stats'),

@@ -12,6 +12,17 @@ Changes relative to `design/07-api-specification.md`. Newest first. Fold into th
 - Auth responses return `{access_token, refresh_token, user}` (refresh token rotation not yet implemented).
 
 ## Unreleased
+### Consent and operations (feat/hardening-and-consent)
+- **New** `GET /legal/versions` (public): `{terms_version, privacy_version}`, the versions currently in force.
+- **New** `POST /me/consent` `{terms_version, privacy_version}`: records that the user accepted the versions they were shown. `409 VERSION_MISMATCH` if either is out of date (reload and show the latest). Returns the user.
+- **Changed** `UserOut` (`GET /me`, `PATCH /me`, auth responses): adds `consent_required`, `terms_version`, `privacy_version`. `consent_required` is true until the user has accepted the CURRENT Terms **and** Privacy Policy: new Google and emailed-code accounts (no sign-up checkbox), and everyone after `TERMS_VERSION` or `PRIVACY_VERSION` changes. The app must show a consent screen.
+- **New error** `403 CONSENT_REQUIRED` on `POST /purchases` while `consent_required` is true.
+- **Changed** `POST /auth/signup` records acceptance of both documents (previously only the Terms). `GET /me/export` `consent` adds `privacy_version`, `privacy_accepted_at` and `history[]`.
+- **Changed** `GET /media/{audio|images}/...` now reads from `AUDIO_DIR` / `IMAGE_DIR` (previously a hardcoded `./media`), refuses paths outside them, and sets the content type from the file name. Unknown top-level folders return 404.
+- **New (not in OpenAPI)** `GET /health/ready`: `200 {"status":"ready"}` when the database answers, else `503`. `GET /health` stays a liveness check.
+- **Operations** `nginx.conf` no longer serves `/media/` from disk (that bypassed the signature check); it proxies to the API. New setting `TRUSTED_PROXY_HOPS` (default 1; set 2 behind Cloudflare plus nginx) controls which `X-Forwarded-For` entry is the client address for rate limiting.
+- **Content** Seed data and the demo catalogue now say English only (founder decision for launch).
+
 ### Auth (fix/otp-takeover)
 - **Changed** `POST /auth/request-otp`: the code is now emailed and is **not** in the response. The response is the same whether or not the account exists. Max 3 codes per email per 10 min (`429 OTP_REQUEST_LIMIT`); a new code invalidates the previous one. In development only, `EXPOSE_DEV_OTP=true` adds `_dev_otp`.
 - **Changed** `POST /auth/verify-otp`: unchanged contract; codes are stored as keyed HMACs.

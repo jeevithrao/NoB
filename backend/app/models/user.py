@@ -24,6 +24,8 @@ class User(Base):
     # Consent evidence (DPDP): when/what version of the terms the user accepted.
     terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     terms_version: Mapped[str | None] = mapped_column(String(20))
+    privacy_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    privacy_version: Mapped[str | None] = mapped_column(String(20))
     username: Mapped[str | None] = mapped_column(String(30), unique=True)  # lower-case, shown as @username
     notifications_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, server_default="true")
     analytics_opt_in: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, server_default="false")
@@ -35,6 +37,13 @@ class User(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+    @property
+    def consent_required(self) -> bool:
+        """True until the user has accepted the CURRENT Terms and Privacy Policy versions."""
+        from app.config import settings
+
+        return self.terms_version != settings.TERMS_VERSION or self.privacy_version != settings.PRIVACY_VERSION
 
     # Relationships
     login_sessions: Mapped[list["UserLoginSession"]] = relationship(
