@@ -191,7 +191,7 @@ async def session_summary(
         raise _api_error(status.HTTP_404_NOT_FOUND, "SESSION_NOT_FOUND", "Session not found.")
     tour = await db.get(Tour, session.tour_id)
 
-    stop_count = (await db.execute(select(func.count()).select_from(Stop).where(Stop.tour_id == tour.id))).scalar_one()
+    stop_count = (await db.execute(select(func.count()).select_from(Stop).where(Stop.tour_id == tour.id, Stop.archived_at.is_(None)))).scalar_one()
     avg, count = (await rating_stats(db, [tour.id])).get(tour.id, (None, 0))
     mine = await db.get(TourRating, {"user_id": current_user.id, "tour_id": tour.id})
     liked = await db.get(TourLike, {"user_id": current_user.id, "tour_id": tour.id}) is not None

@@ -67,6 +67,18 @@ def sync_engine():
 
 
 @pytest.fixture(autouse=True)
+def audio_dir(tmp_path, monkeypatch):
+    """Every test gets its own empty AUDIO_DIR, so uploads never touch real media and
+    publish checks ("the audio file exists") see only what the test created."""
+    from app.config import settings
+
+    folder = tmp_path / "audio"
+    folder.mkdir()
+    monkeypatch.setattr(settings, "AUDIO_DIR", str(folder))
+    return folder
+
+
+@pytest.fixture(autouse=True)
 def clean_state(sync_engine):
     """Empty every table and reset in-process state before each test."""
     tables = ", ".join(f'"{t.name}"' for t in Base.metadata.sorted_tables)  # alembic_version is kept

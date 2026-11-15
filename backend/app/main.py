@@ -10,12 +10,15 @@ from app.config import settings
 from app.database import get_db
 from app.routers import admin, auth, legal, me, media, neighbourhoods, notifications, purchases, sessions, social, tours
 
+# The interactive docs list every admin route, so they exist only in development.
+_docs = settings.ENVIRONMENT == "development"
 app = FastAPI(
     title="NoB \u2014 Neighbourhoods of Bengaluru",
     description="Backend API for the NoB audio walking tour app",
     version="1.0.0",
-    docs_url="/docs",
-    redoc_url="/redoc",
+    docs_url="/docs" if _docs else None,
+    redoc_url="/redoc" if _docs else None,
+    openapi_url="/openapi.json" if _docs else None,
 )
 
 # CORS \u2014 explicitly list allowed origins; never combine allow_origins=["*"]
@@ -24,9 +27,25 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins_list,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Device-Id"],
 )
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """Defence in depth for responses (nginx adds HSTS). The API only returns JSON, audio and images, so a
+    locked-down CSP costs nothing; it stops a response from ever being rendered as a page."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    if settings.ENVIRONMENT == "development" and request.url.path in ("/docs", "/redoc", "/openapi.json"):
+        return response  # Swagger UI needs its own scripts
+    response.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+    if request.url.path.startswith("/admin"):
+        response.headers["Cache-Control"] = "no-store"  # admin responses are never cached by browsers or proxies
+    return response
 
 
 @app.exception_handler(HTTPException)

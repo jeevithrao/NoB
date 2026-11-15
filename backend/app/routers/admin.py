@@ -1,26 +1,52 @@
-import os
-import re
-import uuid
-from pathlib import Path
+"""Admin API: everything the curators (and the admin web app) may do.
 
-import aiofiles
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from sqlalchemy import select
+Security rules for this file:
+- The router itself requires an admin (see `dependencies=` below), so a new route cannot be added without the guard.
+  Each handler also takes `admin` because it needs the actor for the audit trail; FastAPI resolves the
+  dependency once per request.
+- Every change writes an audit row in the SAME transaction (app.services.audit).
+- Stops are archived, never deleted: sessions and history keep pointing at them.
+- Writes and uploads are rate limited per admin.
+- A tour can only be published (or stay published) while it passes `publish_problems`.
+"""
+import re
+import secrets
+import uuid
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
+from app.core.rate_limit import throttle
 from app.database import get_db
 from app.dependencies import get_current_admin
-from app.models import Neighbourhood, Purchase, Stop, Tour, TourSession, User
+from app.models import AdminAuditLog, Neighbourhood, Purchase, Stop, Tour, TourSession, User
+from app.routers.media import resolve_media_file
+from app.schemas.admin import (
+    AdminStopOut,
+    AdminTourFull,
+    AdminTourSummary,
+    AuditOut,
+    RouteIn,
+    StopOrder,
+    StopUpdate,
+)
 from app.schemas.neighbourhood import NeighbourhoodCreate, NeighbourhoodOut, NeighbourhoodUpdate
 from app.schemas.purchase import PurchaseOut
 from app.schemas.tour import StopCreate, StopOut, TourCreate, TourDetail, TourUpdate
-from app.services import notifications
+from app.services import audit, notifications
+from app.services.uploads import UploadRejected, save_mp3
 
-router = APIRouter(prefix="/admin", tags=["admin"])
+router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(get_current_admin)])
 
 
 def _api_error(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"error": {"code": code, "message": message}})
+
+
+async def _write_limit(admin: User) -> None:
+    await throttle(f"admin-write:{admin.id}", settings.ADMIN_WRITE_LIMIT_PER_MINUTE)
 
 
 async def _require_neighbourhood(db: AsyncSession, hood_id: uuid.UUID | None) -> None:
@@ -28,14 +54,91 @@ async def _require_neighbourhood(db: AsyncSession, hood_id: uuid.UUID | None) ->
         raise _api_error(status.HTTP_404_NOT_FOUND, "NEIGHBOURHOOD_NOT_FOUND", "Neighbourhood not found.")
 
 
+async def _get_tour(db: AsyncSession, tour_id: uuid.UUID) -> Tour:
+    tour = await db.get(Tour, tour_id)
+    if tour is None:
+        raise _api_error(status.HTTP_404_NOT_FOUND, "TOUR_NOT_FOUND", "Tour not found.")
+    return tour
+
+
+async def _get_stop(db: AsyncSession, tour_id: uuid.UUID, stop_id: uuid.UUID) -> Stop:
+    stop = await db.get(Stop, stop_id)
+    if stop is None or stop.tour_id != tour_id:  # a stop id from another tour is a 404, not an edit
+        raise _api_error(status.HTTP_404_NOT_FOUND, "STOP_NOT_FOUND", "Stop not found.")
+    return stop
+
+
+async def _active_stops(db: AsyncSession, tour_id: uuid.UUID) -> list[Stop]:
+    result = await db.execute(
+        select(Stop).where(Stop.tour_id == tour_id, Stop.archived_at.is_(None)).order_by(Stop.order_index)
+    )
+    return list(result.scalars().all())
+
+
 def _slugify(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "area"
 
 
+def publish_problems(tour: Tour, stops: list[Stop]) -> list[str]:
+    """Everything that stops a walk from being safely live. Empty list = publishable."""
+    problems: list[str] = []
+    if not stops:
+        problems.append("Add at least one stop.")
+    for stop in stops:
+        label = f"Stop {stop.order_index} ({stop.name})"
+        if not stop.audio_filename:
+            problems.append(f"{label} has no audio.")
+        elif resolve_media_file(f"audio/{stop.audio_filename}") is None:
+            problems.append(f"{label}: the audio file is missing on the server.")
+        if not (-90 <= float(stop.lat) <= 90 and -180 <= float(stop.lng) <= 180):
+            problems.append(f"{label} has an invalid location.")
+    if tour.preview_audio_filename and resolve_media_file(f"audio/{tour.preview_audio_filename}") is None:
+        problems.append("The preview audio file is missing on the server.")
+    return problems
+
+
+async def _guard_published(db: AsyncSession, tour: Tour) -> None:
+    """A live walk must never be edited into a broken state. Raising rolls the whole request back."""
+    if not tour.is_published:
+        return
+    await db.flush()
+    problems = publish_problems(tour, await _active_stops(db, tour.id))
+    if problems:
+        raise _api_error(
+            status.HTTP_409_CONFLICT,
+            "WOULD_BREAK_PUBLISHED_TOUR",
+            "This change would leave a live walk incomplete: " + " ".join(problems),
+        )
+
+
+def _bump(tour: Tour) -> None:
+    """Tells walker apps there is new content to download."""
+    tour.content_version = (tour.content_version or 1) + 1
+
+
+async def _stop_count(db: AsyncSession, tour_id: uuid.UUID) -> int:
+    return (
+        await db.execute(select(func.count()).select_from(Stop).where(Stop.tour_id == tour_id, Stop.archived_at.is_(None)))
+    ).scalar_one()
+
+
+async def _detail(db: AsyncSession, tour: Tour) -> TourDetail:
+    detail = TourDetail.model_validate(tour)
+    detail.stop_count = await _stop_count(db, tour.id)
+    return detail
+
+
+# ---------------------------------------------------------------- neighbourhoods
+
+
 @router.post("/neighbourhoods", response_model=NeighbourhoodOut, status_code=status.HTTP_201_CREATED)
 async def create_neighbourhood(
-    body: NeighbourhoodCreate, db: AsyncSession = Depends(get_db), _admin: User = Depends(get_current_admin)
+    body: NeighbourhoodCreate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_current_admin),
 ):
+    await _write_limit(admin)
     slug = body.slug or _slugify(body.name)
     clash = await db.execute(
         select(Neighbourhood.id).where((Neighbourhood.slug == slug) | ((Neighbourhood.name == body.name) & (Neighbourhood.city == body.city)))
@@ -44,6 +147,8 @@ async def create_neighbourhood(
         raise _api_error(status.HTTP_409_CONFLICT, "NEIGHBOURHOOD_EXISTS", "A neighbourhood with this name or slug already exists.")
     hood = Neighbourhood(**body.model_dump(exclude={"slug"}), slug=slug)
     db.add(hood)
+    await db.flush()
+    audit.record(db, admin, request, "neighbourhood.create", "neighbourhood", hood.id, name=hood.name)
     await db.commit()
     await db.refresh(hood)
     return NeighbourhoodOut.model_validate(hood)
@@ -53,118 +158,383 @@ async def create_neighbourhood(
 async def update_neighbourhood(
     hood_id: uuid.UUID,
     body: NeighbourhoodUpdate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
-    _admin: User = Depends(get_current_admin),
+    admin: User = Depends(get_current_admin),
 ):
+    await _write_limit(admin)
     hood = await db.get(Neighbourhood, hood_id)
     if hood is None:
         raise _api_error(status.HTTP_404_NOT_FOUND, "NEIGHBOURHOOD_NOT_FOUND", "Neighbourhood not found.")
-    for field, value in body.model_dump(exclude_unset=True).items():
+    changes = body.model_dump(exclude_unset=True)
+    for field, value in changes.items():
         setattr(hood, field, value)
+    audit.record(db, admin, request, "neighbourhood.update", "neighbourhood", hood.id, fields=sorted(changes))
     await db.commit()
     await db.refresh(hood)
     return NeighbourhoodOut.model_validate(hood)
 
 
+# ---------------------------------------------------------------- tours
+
+
+@router.get("/tours", response_model=list[AdminTourSummary])
+async def list_tours(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    db: AsyncSession = Depends(get_db),
+):
+    """Every tour including drafts (the public API never shows these)."""
+    counts = (
+        select(Stop.tour_id, func.count(Stop.id).label("n")).where(Stop.archived_at.is_(None)).group_by(Stop.tour_id).subquery()
+    )
+    rows = (
+        await db.execute(
+            select(Tour, func.coalesce(counts.c.n, 0))
+            .outerjoin(counts, counts.c.tour_id == Tour.id)
+            .order_by(Tour.updated_at.desc(), Tour.id)
+            .limit(limit)
+            .offset(offset)
+        )
+    ).unique().all()
+    out = []
+    for tour, n in rows:
+        item = AdminTourSummary.model_validate(tour)
+        item.stop_count = n
+        out.append(item)
+    return out
+
+
+@router.get("/tours/{tour_id}", response_model=AdminTourFull)
+async def get_tour_full(tour_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    tour = await _get_tour(db, tour_id)
+    await db.refresh(tour)  # may be expired after a commit earlier in the same request
+    all_stops = (
+        await db.execute(select(Stop).where(Stop.tour_id == tour_id).order_by(Stop.archived_at.is_not(None), Stop.order_index))
+    ).scalars().all()
+    active = [s for s in all_stops if s.archived_at is None]
+    summary = AdminTourSummary.model_validate(tour)
+    return AdminTourFull(
+        **summary.model_dump(exclude={"stop_count"}),
+        description=tour.description,
+        route=tour.route_geojson,
+        stop_count=len(active),
+        stops=[AdminStopOut.model_validate(s) for s in all_stops],
+        problems=publish_problems(tour, active),
+    )
+
+
 @router.post("/tours", response_model=TourDetail, status_code=status.HTTP_201_CREATED)
 async def create_tour(
-    body: TourCreate, db: AsyncSession = Depends(get_db), _admin: User = Depends(get_current_admin)
+    body: TourCreate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_current_admin),
 ):
+    await _write_limit(admin)
     await _require_neighbourhood(db, body.neighbourhood_id)
-    tour = Tour(**body.model_dump())
+    tour = Tour(**body.model_dump())  # is_published is not settable here: new tours are always drafts
     db.add(tour)
+    await db.flush()
+    audit.record(db, admin, request, "tour.create", "tour", tour.id, name=tour.name)
     await db.commit()
     await db.refresh(tour)
-    detail = TourDetail.model_validate(tour)
-    detail.stop_count = 0
-    return detail
+    return await _detail(db, tour)
 
 
 @router.put("/tours/{tour_id}", response_model=TourDetail)
 async def update_tour(
     tour_id: uuid.UUID,
     body: TourUpdate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
-    _admin: User = Depends(get_current_admin),
+    admin: User = Depends(get_current_admin),
 ):
-    tour = await db.get(Tour, tour_id)
-    if tour is None:
-        raise _api_error(status.HTTP_404_NOT_FOUND, "TOUR_NOT_FOUND", "Tour not found.")
-
+    await _write_limit(admin)
+    tour = await _get_tour(db, tour_id)
     changes = body.model_dump(exclude_unset=True)
     await _require_neighbourhood(db, changes.get("neighbourhood_id"))
     for field, value in changes.items():
         setattr(tour, field, value)
-
+    _bump(tour)
+    await _guard_published(db, tour)
+    audit.record(db, admin, request, "tour.update", "tour", tour.id, fields=sorted(changes))
     await db.commit()
     await db.refresh(tour)
-    stop_count = await db.execute(select(Stop).where(Stop.tour_id == tour.id))
-    detail = TourDetail.model_validate(tour)
-    detail.stop_count = len(stop_count.scalars().all())
-    return detail
+    return await _detail(db, tour)
+
+
+@router.put("/tours/{tour_id}/route", response_model=AdminTourFull)
+async def set_route(
+    tour_id: uuid.UUID,
+    body: RouteIn,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """Store the walked line (GeoJSON LineString) with the tour; the app draws this instead of asking a router."""
+    await _write_limit(admin)
+    tour = await _get_tour(db, tour_id)
+    tour.route_geojson = body.model_dump()
+    _bump(tour)
+    audit.record(db, admin, request, "tour.route.set", "tour", tour.id, points=len(body.coordinates))
+    await db.commit()
+    return await get_tour_full(tour_id, db)
 
 
 @router.post("/tours/{tour_id}/publish", response_model=TourDetail)
 async def publish_tour(
-    tour_id: uuid.UUID, db: AsyncSession = Depends(get_db), _admin: User = Depends(get_current_admin)
+    tour_id: uuid.UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_current_admin),
 ):
-    tour = await db.get(Tour, tour_id)
-    if tour is None:
-        raise _api_error(status.HTTP_404_NOT_FOUND, "TOUR_NOT_FOUND", "Tour not found.")
-
-    stops_result = await db.execute(select(Stop).where(Stop.tour_id == tour.id))
-    stops = stops_result.scalars().all()
-    if not stops:
-        raise _api_error(
-            status.HTTP_400_BAD_REQUEST, "NO_STOPS", "Add at least one stop before publishing a tour."
-        )
+    await _write_limit(admin)
+    tour = await _get_tour(db, tour_id)
+    stops = await _active_stops(db, tour.id)
+    problems = publish_problems(tour, stops)
+    if problems:
+        code = "NO_STOPS" if not stops else "NOT_PUBLISHABLE"
+        raise _api_error(status.HTTP_400_BAD_REQUEST, code, " ".join(problems))
 
     first_publish = not tour.is_published
-    tour.is_published = True
     if first_publish:
+        tour.is_published = True
         await notifications.tour_published(db, tour)
+    _bump(tour)
+    audit.record(db, admin, request, "tour.publish", "tour", tour.id, version=tour.content_version, first=first_publish)
     await db.commit()
     await db.refresh(tour)
-    detail = TourDetail.model_validate(tour)
-    detail.stop_count = len(stops)
-    return detail
+    return await _detail(db, tour)
+
+
+@router.post("/tours/{tour_id}/unpublish", response_model=TourDetail)
+async def unpublish_tour(
+    tour_id: uuid.UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """Hides a walk from the catalogue and from new downloads. Existing purchases are untouched."""
+    await _write_limit(admin)
+    tour = await _get_tour(db, tour_id)
+    tour.is_published = False
+    audit.record(db, admin, request, "tour.unpublish", "tour", tour.id)
+    await db.commit()
+    await db.refresh(tour)
+    return await _detail(db, tour)
+
+
+# ---------------------------------------------------------------- stops
 
 
 @router.post("/tours/{tour_id}/stops", response_model=StopOut, status_code=status.HTTP_201_CREATED)
 async def add_stop(
     tour_id: uuid.UUID,
     body: StopCreate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
-    _admin: User = Depends(get_current_admin),
+    admin: User = Depends(get_current_admin),
 ):
-    tour = await db.get(Tour, tour_id)
-    if tour is None:
-        raise _api_error(status.HTTP_404_NOT_FOUND, "TOUR_NOT_FOUND", "Tour not found.")
-
-    stop = Stop(tour_id=tour_id, **body.model_dump())
+    await _write_limit(admin)
+    tour = await _get_tour(db, tour_id)
+    active = await _active_stops(db, tour_id)
+    data = body.model_dump()
+    if data["order_index"] is None:
+        data["order_index"] = (active[-1].order_index + 1) if active else 1
+    elif any(s.order_index == data["order_index"] for s in active):
+        raise _api_error(status.HTTP_409_CONFLICT, "ORDER_TAKEN", "A stop already has that position. Reorder instead.")
+    stop = Stop(tour_id=tour_id, **data)
     db.add(stop)
+    await db.flush()
+    _bump(tour)
+    await _guard_published(db, tour)
+    audit.record(db, admin, request, "stop.create", "stop", stop.id, tour_id=str(tour_id), name=stop.name)
     await db.commit()
     await db.refresh(stop)
     return stop
 
 
+@router.put("/tours/{tour_id}/stops/order", response_model=list[AdminStopOut])
+async def reorder_stops(
+    tour_id: uuid.UUID,
+    body: StopOrder,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """Send ALL active stop ids in the new order. Anything missing, extra or repeated is rejected."""
+    await _write_limit(admin)
+    tour = await _get_tour(db, tour_id)
+    active = await _active_stops(db, tour_id)
+    if len(set(body.stop_ids)) != len(body.stop_ids) or set(body.stop_ids) != {s.id for s in active}:
+        raise _api_error(status.HTTP_400_BAD_REQUEST, "ORDER_MISMATCH", "Send every current stop exactly once.")
+    by_id = {s.id: s for s in active}
+    # Two passes so the unique (tour, position) index is never violated mid-way.
+    for i, sid in enumerate(body.stop_ids):
+        by_id[sid].order_index = 10_000 + i
+    await db.flush()
+    for i, sid in enumerate(body.stop_ids, start=1):
+        by_id[sid].order_index = i
+    _bump(tour)
+    audit.record(db, admin, request, "stop.reorder", "tour", tour_id)
+    await db.commit()
+    return [AdminStopOut.model_validate(by_id[sid]) for sid in body.stop_ids]
+
+
+@router.put("/tours/{tour_id}/stops/{stop_id}", response_model=AdminStopOut)
+async def update_stop(
+    tour_id: uuid.UUID,
+    stop_id: uuid.UUID,
+    body: StopUpdate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    await _write_limit(admin)
+    tour = await _get_tour(db, tour_id)
+    stop = await _get_stop(db, tour_id, stop_id)
+    changes = body.model_dump(exclude_unset=True)
+    for field, value in changes.items():
+        if value is None and field in {"name", "lat", "lng", "trigger_radius_m"}:
+            raise _api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "INVALID_FIELD", f"{field} cannot be empty.")
+        setattr(stop, field, value)
+    _bump(tour)
+    await _guard_published(db, tour)
+    audit.record(db, admin, request, "stop.update", "stop", stop.id, tour_id=str(tour_id), fields=sorted(changes))
+    await db.commit()
+    await db.refresh(stop)
+    return AdminStopOut.model_validate(stop)
+
+
+@router.post("/tours/{tour_id}/stops/{stop_id}/archive", response_model=AdminStopOut)
+async def archive_stop(
+    tour_id: uuid.UUID,
+    stop_id: uuid.UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """Removes a stop from the walk without deleting it; past sessions still reference it."""
+    await _write_limit(admin)
+    tour = await _get_tour(db, tour_id)
+    stop = await _get_stop(db, tour_id, stop_id)
+    if stop.archived_at is None:
+        stop.archived_at = func.now()
+        await db.flush()
+        # close the gap so positions stay 1..n
+        for i, s in enumerate(await _active_stops(db, tour_id), start=1):
+            if s.order_index != i:
+                s.order_index = i
+        _bump(tour)
+        await _guard_published(db, tour)
+        audit.record(db, admin, request, "stop.archive", "stop", stop.id, tour_id=str(tour_id))
+    await db.commit()
+    await db.refresh(stop)
+    return AdminStopOut.model_validate(stop)
+
+
+@router.post("/tours/{tour_id}/stops/{stop_id}/restore", response_model=AdminStopOut)
+async def restore_stop(
+    tour_id: uuid.UUID,
+    stop_id: uuid.UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """Brings an archived stop back at the end of the walk; reorder afterwards if needed."""
+    await _write_limit(admin)
+    tour = await _get_tour(db, tour_id)
+    stop = await _get_stop(db, tour_id, stop_id)
+    if stop.archived_at is not None:
+        active = await _active_stops(db, tour_id)
+        stop.order_index = (active[-1].order_index + 1) if active else 1
+        stop.archived_at = None
+        _bump(tour)
+        await _guard_published(db, tour)
+        audit.record(db, admin, request, "stop.restore", "stop", stop.id, tour_id=str(tour_id))
+    await db.commit()
+    await db.refresh(stop)
+    return AdminStopOut.model_validate(stop)
+
+
+@router.post("/tours/{tour_id}/stops/{stop_id}/audio", response_model=AdminStopOut, status_code=status.HTTP_201_CREATED)
+async def upload_stop_audio(
+    tour_id: uuid.UUID,
+    stop_id: uuid.UUID,
+    request: Request,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """Attach an MP3 narration to a stop. The server names the file; nothing from the client reaches the path."""
+    await throttle(f"admin-upload:{admin.id}", settings.ADMIN_UPLOAD_LIMIT_PER_MINUTE)
+    tour = await _get_tour(db, tour_id)
+    stop = await _get_stop(db, tour_id, stop_id)
+    try:
+        stored, size = await save_mp3(file, f"tours/{tour_id}", stem=f"{stop_id}-{secrets.token_hex(6)}")
+    except UploadRejected as exc:
+        raise _api_error(exc.status_code, exc.code, exc.message) from exc
+    previous = stop.audio_filename
+    stop.audio_filename = stored
+    _bump(tour)
+    audit.record(db, admin, request, "stop.audio.upload", "stop", stop.id, tour_id=str(tour_id), size_bytes=size, replaced=previous)
+    await db.commit()  # old file is kept on disk (orphaned) so a rollback or a stale app never loses audio
+    await db.refresh(stop)
+    return AdminStopOut.model_validate(stop)
+
+
+# ---------------------------------------------------------------- legacy upload (kept for the seed/CLI flow)
+
+
+@router.post("/audio/upload", status_code=status.HTTP_201_CREATED)
+async def upload_audio(
+    request: Request,
+    file: UploadFile = File(...),
+    subfolder: str = Query(default="general", pattern=r"^[a-z0-9-]{1,60}$"),
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """Upload an MP3 into a neighbourhood folder. Prefer the per-stop upload; this keeps old tooling working.
+
+    The folder must be lowercase letters, digits and hyphens; the file name must be [a-zA-Z0-9_-]+.mp3.
+    Size, content type (magic bytes) and location are enforced by the shared upload helper."""
+    await throttle(f"admin-upload:{admin.id}", settings.ADMIN_UPLOAD_LIMIT_PER_MINUTE)
+    name = (file.filename or "").rsplit("/", 1)[-1]
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+\.mp3", name):
+        raise _api_error(status.HTTP_400_BAD_REQUEST, "INVALID_FILENAME", "Filename must match [a-zA-Z0-9_-]+.mp3.")
+    try:
+        stored, size = await save_mp3(file, subfolder, stem=name[: -len(".mp3")])
+    except UploadRejected as exc:
+        raise _api_error(exc.status_code, exc.code, exc.message) from exc
+    audit.record(db, admin, request, "audio.upload", "audio", stored, size_bytes=size)
+    await db.commit()
+    return {"filename": stored, "size_bytes": size}  # the server's disk path is not returned
+
+
+# ---------------------------------------------------------------- support / reporting
+
+
 @router.get("/purchases", response_model=list[PurchaseOut])
 async def list_purchases(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
-    _admin: User = Depends(get_current_admin),
 ):
-    result = await db.execute(select(Purchase).order_by(Purchase.created_at.desc()))
+    result = await db.execute(select(Purchase).order_by(Purchase.created_at.desc()).limit(limit).offset(offset))
     return result.scalars().all()
 
 
 @router.post("/sessions/{session_id}/reset", status_code=status.HTTP_204_NO_CONTENT)
 async def reset_session(
     session_id: uuid.UUID,
+    request: Request,
     db: AsyncSession = Depends(get_db),
-    _admin: User = Depends(get_current_admin),
+    admin: User = Depends(get_current_admin),
 ):
     """Support tool for GPS-trigger-bug recovery (Business Rules §4) — resets
     progress on a stuck session without requiring the user to repurchase."""
+    await _write_limit(admin)
     session = await db.get(TourSession, session_id)
     if session is None:
         raise _api_error(status.HTTP_404_NOT_FOUND, "SESSION_NOT_FOUND", "Session not found.")
@@ -180,67 +550,18 @@ async def reset_session(
             purchase.is_locked = False
             purchase.locked_at = None
 
+    audit.record(db, admin, request, "session.reset", "session", session.id)
     await db.commit()
 
 
-# The resolved root directory all audio uploads must live under.
-# Path.resolve() turns it absolute so the traversal check below is reliable.
-AUDIO_ROOT = Path("media/audio").resolve()
-
-# Strict allowlists for subfolder and filename — reject anything that
-# contains path separators, dots that could navigate up, etc.
-SUBFOLDER_RE = re.compile(r'^[a-z0-9-]+$')
-FILENAME_RE = re.compile(r'^[a-zA-Z0-9_-]+\.mp3$')
-
-
-@router.post("/audio/upload", status_code=status.HTTP_201_CREATED)
-async def upload_audio(
-    file: UploadFile = File(...),
-    subfolder: str = "general",
-    _admin: User = Depends(get_current_admin),
+@router.get("/audit", response_model=list[AuditOut])
+async def list_audit(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    entity_type: str | None = Query(default=None, max_length=40),
+    db: AsyncSession = Depends(get_db),
 ):
-    """Upload an MP3 narration file for a tour stop.
-
-    subfolder must be the neighbourhood slug (e.g. 'malleshwaram').
-    The filename must match exactly what is stored in stops.audio_filename.
-    Both are validated against strict allow-lists to prevent path traversal.
-    """
-    # Validate subfolder — only lowercase alphanumeric and hyphens allowed
-    if not SUBFOLDER_RE.match(subfolder):
-        raise _api_error(
-            status.HTTP_400_BAD_REQUEST,
-            "INVALID_SUBFOLDER",
-            "Subfolder must contain only lowercase letters, numbers, and hyphens.",
-        )
-
-    # Strip any path components from the filename then validate the bare name
-    safe_filename = os.path.basename(file.filename or "")
-    if not FILENAME_RE.match(safe_filename):
-        raise _api_error(
-            status.HTTP_400_BAD_REQUEST,
-            "INVALID_FILENAME",
-            "Filename must match [a-zA-Z0-9_-]+.mp3 with no path separators.",
-        )
-
-    folder_path = AUDIO_ROOT / subfolder
-    folder_path.mkdir(parents=True, exist_ok=True)
-    file_path = folder_path / safe_filename
-
-    # Defense-in-depth: verify the resolved path is still inside AUDIO_ROOT
-    # even after the regex checks above (handles edge cases like symlinks).
-    if not str(file_path.resolve()).startswith(str(AUDIO_ROOT)):
-        raise _api_error(
-            status.HTTP_400_BAD_REQUEST,
-            "PATH_TRAVERSAL_DETECTED",
-            "Invalid file path.",
-        )
-
-    content = await file.read()
-    async with aiofiles.open(file_path, "wb") as f:
-        await f.write(content)
-
-    return {
-        "filename": f"{subfolder}/{safe_filename}",
-        "path": str(file_path),
-        "size_bytes": len(content),
-    }
+    q = select(AdminAuditLog).order_by(AdminAuditLog.created_at.desc()).limit(limit).offset(offset)
+    if entity_type:
+        q = q.where(AdminAuditLog.entity_type == entity_type)
+    return (await db.execute(q)).scalars().all()

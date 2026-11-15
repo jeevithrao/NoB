@@ -205,7 +205,7 @@ async def list_my_purchases(
         row[0]: row[1]
         for row in (
             await db.execute(
-                select(Stop.tour_id, func.count(Stop.id)).where(Stop.tour_id.in_(tour_ids)).group_by(Stop.tour_id)
+                select(Stop.tour_id, func.count(Stop.id)).where(Stop.tour_id.in_(tour_ids), Stop.archived_at.is_(None)).group_by(Stop.tour_id)
             )
         ).all()
     }

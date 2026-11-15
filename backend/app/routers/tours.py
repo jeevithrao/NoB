@@ -171,7 +171,7 @@ async def get_tour(
 
     status_ = await _user_status_for_tour(db, current_user, tour)
     like_count = await _like_count(db, tour.id)
-    stops = (await db.execute(select(Stop).where(Stop.tour_id == tour.id).order_by(Stop.order_index))).scalars().all()
+    stops = (await db.execute(select(Stop).where(Stop.tour_id == tour.id, Stop.archived_at.is_(None)).order_by(Stop.order_index))).scalars().all()
 
     detail = TourDetail.model_validate(tour)
     detail.status = status_
@@ -240,7 +240,7 @@ async def get_tour_package(
                 _BOUND_TO_OTHER_DEVICE_MSG,
             )
 
-    stops_result = await db.execute(select(Stop).where(Stop.tour_id == tour.id).order_by(Stop.order_index))
+    stops_result = await db.execute(select(Stop).where(Stop.tour_id == tour.id, Stop.archived_at.is_(None)).order_by(Stop.order_index))
     stops = stops_result.scalars().all()
 
     stop_payload = [
@@ -260,6 +260,8 @@ async def get_tour_package(
     ]
 
     return TourPackage(
+        content_version=tour.content_version,
+        route=tour.route_geojson,
         tour_id=tour.id,
         name=tour.name,
         stops=stop_payload,
