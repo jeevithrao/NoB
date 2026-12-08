@@ -12,6 +12,11 @@ Changes relative to `design/07-api-specification.md`. Newest first. Fold into th
 - Auth responses return `{access_token, refresh_token, user}` (refresh token rotation not yet implemented).
 
 ## Unreleased
+### Admin content API (feat/admin-backend, migration 0012)
+- New: `GET /admin/tours` (incl. drafts, paged), `GET /admin/tours/{id}` (stops incl. archived, route, `problems` = what blocks publishing), `PUT /admin/tours/{id}/route` (GeoJSON LineString, max 5000 points), `POST /admin/tours/{id}/unpublish`, `PUT /admin/tours/{id}/stops/{stop_id}`, `PUT /admin/tours/{id}/stops/order`, `POST .../stops/{stop_id}/archive|restore`, `POST .../stops/{stop_id}/audio` (multipart MP3, server-named), `GET /admin/audit`.
+- Changed: `POST /admin/tours/{id}/stops` — `order_index` optional (append), `audio_filename` optional (draft stop); bounds on lat/lng/radius/text. `POST /admin/audio/upload` — size cap, MP3 magic-byte check, no disk path in the response. `GET /admin/purchases` — paged (`limit`, `offset`). Publish now fails (400 `NOT_PUBLISHABLE`) if a stop has no audio or the file is missing; edits to a live walk that would break it return 409 `WOULD_BREAK_PUBLISHED_TOUR`.
+- Changed (walker app): `GET /tours/{id}/package` adds `content_version` and `route`; `GET /tours/{id}` adds `content_version`. Archived stops are hidden from catalogue, package and counts; walk history keeps working.
+- Docs (`/docs`, `/redoc`, `/openapi.json`) exist only when `ENVIRONMENT=development`.
 ### Consent and operations (feat/hardening-and-consent)
 - **New** `GET /legal/versions` (public): `{terms_version, privacy_version}`, the versions currently in force.
 - **New** `POST /me/consent` `{terms_version, privacy_version}`: records that the user accepted the versions they were shown. `409 VERSION_MISMATCH` if either is out of date (reload and show the latest). Returns the user.

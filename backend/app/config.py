@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     # File storage
     AUDIO_DIR: str = "./media/audio"
     IMAGE_DIR: str = "./media/images"
+    MAX_AUDIO_UPLOAD_BYTES: int = 25 * 1024 * 1024  # one narration; nginx /admin/ allows a little more
+    ADMIN_WRITE_LIMIT_PER_MINUTE: int = 120
+    ADMIN_UPLOAD_LIMIT_PER_MINUTE: int = 20
     BASE_URL: str = "http://localhost:8000"
 
     # Payments

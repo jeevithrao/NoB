@@ -1,6 +1,317 @@
 {
   "components": {
     "schemas": {
+      "AdminStopOut": {
+        "properties": {
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
+          "audio_filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Filename"
+          },
+          "blurb": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blurb"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lng": {
+            "title": "Lng",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "narrative_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Narrative Text"
+          },
+          "order_index": {
+            "title": "Order Index",
+            "type": "integer"
+          },
+          "trigger_radius_m": {
+            "title": "Trigger Radius M",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "order_index",
+          "name",
+          "narrative_text",
+          "lat",
+          "lng",
+          "trigger_radius_m"
+        ],
+        "title": "AdminStopOut",
+        "type": "object"
+      },
+      "AdminTourFull": {
+        "properties": {
+          "city": {
+            "title": "City",
+            "type": "string"
+          },
+          "content_version": {
+            "title": "Content Version",
+            "type": "integer"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_published": {
+            "title": "Is Published",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "price_paise": {
+            "title": "Price Paise",
+            "type": "integer"
+          },
+          "problems": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route"
+          },
+          "stop_count": {
+            "default": 0,
+            "title": "Stop Count",
+            "type": "integer"
+          },
+          "stops": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AdminStopOut"
+            },
+            "title": "Stops",
+            "type": "array"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "city",
+          "is_published",
+          "content_version",
+          "price_paise"
+        ],
+        "title": "AdminTourFull",
+        "type": "object"
+      },
+      "AdminTourSummary": {
+        "properties": {
+          "city": {
+            "title": "City",
+            "type": "string"
+          },
+          "content_version": {
+            "title": "Content Version",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_published": {
+            "title": "Is Published",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "price_paise": {
+            "title": "Price Paise",
+            "type": "integer"
+          },
+          "stop_count": {
+            "default": 0,
+            "title": "Stop Count",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "city",
+          "is_published",
+          "content_version",
+          "price_paise"
+        ],
+        "title": "AdminTourSummary",
+        "type": "object"
+      },
+      "AuditOut": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "actor_id": {
+            "format": "uuid",
+            "title": "Actor Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "details": {
+            "title": "Details",
+            "type": "object"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "entity_type": {
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ip"
+          }
+        },
+        "required": [
+          "id",
+          "actor_id",
+          "action",
+          "entity_type",
+          "entity_id",
+          "details",
+          "ip",
+          "created_at"
+        ],
+        "title": "AuditOut",
+        "type": "object"
+      },
       "BindDeviceRequest": {
         "properties": {
           "device_identifier": {
@@ -26,6 +337,20 @@
           "file"
         ],
         "title": "Body_upload_audio_admin_audio_upload_post",
+        "type": "object"
+      },
+      "Body_upload_stop_audio_admin_tours__tour_id__stops__stop_id__audio_post": {
+        "properties": {
+          "file": {
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_stop_audio_admin_tours__tour_id__stops__stop_id__audio_post",
         "type": "object"
       },
       "BookingOut": {
@@ -1527,6 +1852,33 @@
         "title": "ReviewOut",
         "type": "object"
       },
+      "RouteIn": {
+        "description": "A GeoJSON LineString: {\"type\": \"LineString\", \"coordinates\": [[lng, lat], ...]}.",
+        "properties": {
+          "coordinates": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "maxItems": 5000,
+            "minItems": 2,
+            "title": "Coordinates",
+            "type": "array"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "coordinates"
+        ],
+        "title": "RouteIn",
+        "type": "object"
+      },
       "SavedTourCreate": {
         "properties": {
           "tour_id": {
@@ -1832,8 +2184,17 @@
       "StopCreate": {
         "properties": {
           "audio_filename": {
-            "title": "Audio Filename",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "pattern": "^[A-Za-z0-9_\\-/.]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Filename"
           },
           "blurb": {
             "anyOf": [
@@ -1862,6 +2223,8 @@
           "lat": {
             "anyOf": [
               {
+                "maximum": 90.0,
+                "minimum": -90.0,
                 "type": "number"
               },
               {
@@ -1873,6 +2236,8 @@
           "lng": {
             "anyOf": [
               {
+                "maximum": 180.0,
+                "minimum": -180.0,
                 "type": "number"
               },
               {
@@ -1882,12 +2247,15 @@
             "title": "Lng"
           },
           "name": {
+            "maxLength": 255,
+            "minLength": 1,
             "title": "Name",
             "type": "string"
           },
           "narrative_text": {
             "anyOf": [
               {
+                "maxLength": 20000,
                 "type": "string"
               },
               {
@@ -1897,24 +2265,51 @@
             "title": "Narrative Text"
           },
           "order_index": {
-            "title": "Order Index",
-            "type": "integer"
+            "anyOf": [
+              {
+                "maximum": 500.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Index"
           },
           "trigger_radius_m": {
             "default": 30,
+            "maximum": 500.0,
             "minimum": 20.0,
             "title": "Trigger Radius M",
             "type": "integer"
           }
         },
         "required": [
-          "order_index",
           "name",
           "lat",
-          "lng",
-          "audio_filename"
+          "lng"
         ],
         "title": "StopCreate",
+        "type": "object"
+      },
+      "StopOrder": {
+        "properties": {
+          "stop_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Stop Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "stop_ids"
+        ],
+        "title": "StopOrder",
         "type": "object"
       },
       "StopOut": {
@@ -2029,6 +2424,102 @@
           "name"
         ],
         "title": "StopPreview",
+        "type": "object"
+      },
+      "StopUpdate": {
+        "properties": {
+          "blurb": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blurb"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "maxLength": 16,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lat"
+          },
+          "lng": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lng"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "narrative_text": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Narrative Text"
+          },
+          "trigger_radius_m": {
+            "anyOf": [
+              {
+                "maximum": 500.0,
+                "minimum": 20.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Radius M"
+          }
+        },
+        "title": "StopUpdate",
         "type": "object"
       },
       "StopWithAudio": {
@@ -2157,6 +2648,7 @@
           "description": {
             "anyOf": [
               {
+                "maxLength": 10000,
                 "type": "string"
               },
               {
@@ -2241,6 +2733,8 @@
             "type": "array"
           },
           "name": {
+            "maxLength": 255,
+            "minLength": 1,
             "title": "Name",
             "type": "string"
           },
@@ -2340,6 +2834,11 @@
           "city": {
             "title": "City",
             "type": "string"
+          },
+          "content_version": {
+            "default": 1,
+            "title": "Content Version",
+            "type": "integer"
           },
           "cover_image": {
             "anyOf": [
@@ -2761,9 +3260,25 @@
       "TourPackage": {
         "description": "What the client downloads for fully-offline playback.",
         "properties": {
+          "content_version": {
+            "default": 1,
+            "title": "Content Version",
+            "type": "integer"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route"
           },
           "signed_url_expires_in": {
             "title": "Signed Url Expires In",
@@ -2872,6 +3387,7 @@
           "description": {
             "anyOf": [
               {
+                "maxLength": 10000,
                 "type": "string"
               },
               {
@@ -2988,6 +3504,8 @@
           "name": {
             "anyOf": [
               {
+                "maxLength": 255,
+                "minLength": 1,
                 "type": "string"
               },
               {
@@ -3258,7 +3776,7 @@
     },
     "/admin/audio/upload": {
       "post": {
-        "description": "Upload an MP3 narration file for a tour stop.\n\nsubfolder must be the neighbourhood slug (e.g. 'malleshwaram').\nThe filename must match exactly what is stored in stops.audio_filename.\nBoth are validated against strict allow-lists to prevent path traversal.",
+        "description": "Upload an MP3 into a neighbourhood folder. Prefer the per-stop upload; this keeps old tooling working.\n\nThe folder must be lowercase letters, digits and hyphens; the file name must be [a-zA-Z0-9_-]+.mp3.\nSize, content type (magic bytes) and location are enforced by the shared upload helper.",
         "operationId": "upload_audio_admin_audio_upload_post",
         "parameters": [
           {
@@ -3267,6 +3785,7 @@
             "required": false,
             "schema": {
               "default": "general",
+              "pattern": "^[a-z0-9-]{1,60}$",
               "title": "Subfolder",
               "type": "string"
             }
@@ -3308,6 +3827,88 @@
           }
         ],
         "summary": "Upload Audio",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/audit": {
+      "get": {
+        "operationId": "list_audit_admin_audit_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "entity_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Entity Type"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AuditOut"
+                  },
+                  "title": "Response List Audit Admin Audit Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Audit",
         "tags": [
           "admin"
         ]
@@ -3420,6 +4021,31 @@
     "/admin/purchases": {
       "get": {
         "operationId": "list_purchases_admin_purchases_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -3434,6 +4060,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [
@@ -3490,6 +4126,70 @@
       }
     },
     "/admin/tours": {
+      "get": {
+        "description": "Every tour including drafts (the public API never shows these).",
+        "operationId": "list_tours_admin_tours_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AdminTourSummary"
+                  },
+                  "title": "Response List Tours Admin Tours Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Tours",
+        "tags": [
+          "admin"
+        ]
+      },
       "post": {
         "operationId": "create_tour_admin_tours_post",
         "requestBody": {
@@ -3536,6 +4236,52 @@
       }
     },
     "/admin/tours/{tour_id}": {
+      "get": {
+        "operationId": "get_tour_full_admin_tours__tour_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTourFull"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Tour Full",
+        "tags": [
+          "admin"
+        ]
+      },
       "put": {
         "operationId": "update_tour_admin_tours__tour_id__put",
         "parameters": [
@@ -3641,6 +4387,65 @@
         ]
       }
     },
+    "/admin/tours/{tour_id}/route": {
+      "put": {
+        "description": "Store the walked line (GeoJSON LineString) with the tour; the app draws this instead of asking a router.",
+        "operationId": "set_route_admin_tours__tour_id__route_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RouteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTourFull"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Route",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/admin/tours/{tour_id}/stops": {
       "post": {
         "operationId": "add_stop_admin_tours__tour_id__stops_post",
@@ -3694,6 +4499,373 @@
           }
         ],
         "summary": "Add Stop",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/tours/{tour_id}/stops/order": {
+      "put": {
+        "description": "Send ALL active stop ids in the new order. Anything missing, extra or repeated is rejected.",
+        "operationId": "reorder_stops_admin_tours__tour_id__stops_order_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AdminStopOut"
+                  },
+                  "title": "Response Reorder Stops Admin Tours  Tour Id  Stops Order Put",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reorder Stops",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/tours/{tour_id}/stops/{stop_id}": {
+      "put": {
+        "operationId": "update_stop_admin_tours__tour_id__stops__stop_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stop_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Stop Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminStopOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Stop",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/tours/{tour_id}/stops/{stop_id}/archive": {
+      "post": {
+        "description": "Removes a stop from the walk without deleting it; past sessions still reference it.",
+        "operationId": "archive_stop_admin_tours__tour_id__stops__stop_id__archive_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stop_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Stop Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminStopOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Archive Stop",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/tours/{tour_id}/stops/{stop_id}/audio": {
+      "post": {
+        "description": "Attach an MP3 narration to a stop. The server names the file; nothing from the client reaches the path.",
+        "operationId": "upload_stop_audio_admin_tours__tour_id__stops__stop_id__audio_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stop_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Stop Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_stop_audio_admin_tours__tour_id__stops__stop_id__audio_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminStopOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upload Stop Audio",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/tours/{tour_id}/stops/{stop_id}/restore": {
+      "post": {
+        "description": "Brings an archived stop back at the end of the walk; reorder afterwards if needed.",
+        "operationId": "restore_stop_admin_tours__tour_id__stops__stop_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stop_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Stop Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminStopOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Restore Stop",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/tours/{tour_id}/unpublish": {
+      "post": {
+        "description": "Hides a walk from the catalogue and from new downloads. Existing purchases are untouched.",
+        "operationId": "unpublish_tour_admin_tours__tour_id__unpublish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TourDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Unpublish Tour",
         "tags": [
           "admin"
         ]

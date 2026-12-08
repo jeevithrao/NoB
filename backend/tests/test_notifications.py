@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 
 from app.models import Notification
 from tests.factories import make_admin, make_neighbourhood, make_tour
-from tests.helpers import auth, buy, complete_walk, signup, start_walk
+from tests.helpers import auth, buy, complete_walk, put_audio, signup, start_walk
 from tests.payments_helpers import checkout_signature
 
 
@@ -24,6 +24,7 @@ async def _publish_new_tour(client, admin_token, **fields):
     created = await client.post("/admin/tours", json={"name": f"Fresh {uuid.uuid4().hex[:5]}", "price_paise": 19900, "distance_km": 2.0, **fields}, headers=auth(admin_token))
     assert created.status_code == 201, created.text
     tour_id = created.json()["id"]
+    put_audio("x.mp3")
     await client.post(
         f"/admin/tours/{tour_id}/stops",
         json={"order_index": 1, "name": "S1", "lat": 12.97, "lng": 77.59, "audio_filename": "x.mp3"},

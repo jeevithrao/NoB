@@ -76,3 +76,20 @@ async def complete_walk(client, token: str, session_id):
     resp = await client.post(f"/sessions/{session_id}/complete", headers=auth(token))
     assert resp.status_code == 200, resp.text
     return resp.json()
+
+
+# A few bytes that start like an MP3 (ID3 tag): enough for the upload and publish checks.
+FAKE_MP3 = b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\xff\xfb\x90\x00" * 64
+
+
+def put_audio(*names: str) -> None:
+    """Create placeholder audio files under the test AUDIO_DIR so a tour can pass the publish check."""
+    import os
+
+    from app.config import settings
+
+    for name in names:
+        path = os.path.join(settings.AUDIO_DIR, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(FAKE_MP3)

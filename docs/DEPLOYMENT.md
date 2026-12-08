@@ -32,6 +32,13 @@ docker compose exec backend python -m app.seed   # demo data, staging only
 ```
 Razorpay webhook URL: `https://<domain>/webhooks/payment`.
 
+## Admin area security
+- Every `/admin` route sits behind a router-level admin check (role read from the database each request), is rate limited per admin, and is audited (`GET /admin/audit`).
+- nginx gives `/admin/` its own rate zone and a 30 MB body limit (everything else stays 2 MB); the app caps one MP3 at `MAX_AUDIO_UPLOAD_BYTES` (25 MB).
+- Docs/OpenAPI are disabled outside development; responses carry `nosniff`, `X-Frame-Options: DENY`, a locked CSP, and `no-store` on `/admin`.
+- Serve the future admin web app on its own subdomain and add only that origin to `ALLOWED_ORIGINS`. Before real use: put it behind Cloudflare Access (or add 2FA), use a strong unique admin password, and take nightly backups of the database and `backend/media` first (uploads are not recoverable otherwise).
+- Replaced audio files are kept on disk (orphaned) on purpose; clean up manually.
+
 ## Media
 Audio and images are served by the API only, after it checks the signed, expiring URL. nginx proxies `/media/` to the API with no `alias` on purpose: serving the folder from nginx would give the files to anyone who guesses a path. The API reads `AUDIO_DIR` and `IMAGE_DIR`; in Docker keep the defaults (`./media/audio`, `./media/images` under `/app`, which is the `./backend/media` volume).
 

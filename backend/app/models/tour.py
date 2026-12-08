@@ -38,6 +38,9 @@ class Tour(Base):
     difficulty: Mapped[str | None] = mapped_column(String(20))  # Easy | Moderate | Hard
     start_point: Mapped[str | None] = mapped_column(String(255))  # meeting point, e.g. "Sampige Road Metro Gate"
     tags: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    # The walked line (GeoJSON LineString) and a counter the app compares to know when to re-download.
+    route_geojson: Mapped[dict | None] = mapped_column(JSONB)
+    content_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
     price_paise: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     is_free: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_published: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)

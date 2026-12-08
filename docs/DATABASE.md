@@ -56,3 +56,9 @@ CI runs the upgrade → downgrade → upgrade round trip and a drift test (`test
 | Legacy SQL triggers (lock purchase on completion, deactivate old sessions) | Done in application code inside one transaction, covered by tests. |
 
 Legacy raw SQL is kept for reference at `docs/reference/Nob_schema_v2_legacy.sql`.
+
+
+## Migration 0012: admin content
+- `tours.route_geojson` (JSONB LineString, nullable), `tours.content_version` (int, bumped on every content change; the app re-downloads when it differs).
+- `stops.archived_at` (null = active). Stops are archived, never deleted. Position uniqueness is now a partial unique index `uq_stops_tour_order_active` on `(tour_id, order_index) WHERE archived_at IS NULL`. `stops.audio_filename` is nullable (draft stops).
+- `admin_audit_log`: who/what/when/ip, written in the same transaction as the change. A trigger rejects UPDATE and DELETE (append-only).
