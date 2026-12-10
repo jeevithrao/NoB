@@ -118,10 +118,63 @@
             ],
             "title": "Description"
           },
+          "difficulty": {
+            "anyOf": [
+              {
+                "enum": [
+                  "Easy",
+                  "Moderate",
+                  "Hard"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Difficulty"
+          },
+          "distance_km": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance Km"
+          },
+          "draft_editable": {
+            "default": false,
+            "title": "Draft Editable",
+            "type": "boolean"
+          },
+          "duration_min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Min"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "is_featured": {
+            "default": false,
+            "title": "Is Featured",
+            "type": "boolean"
+          },
+          "is_free": {
+            "default": false,
+            "title": "Is Free",
+            "type": "boolean"
           },
           "is_published": {
             "title": "Is Published",
@@ -130,6 +183,18 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "neighbourhood_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Neighbourhood Id"
           },
           "price_paise": {
             "title": "Price Paise",
@@ -154,6 +219,17 @@
             ],
             "title": "Route"
           },
+          "start_point": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Point"
+          },
           "stop_count": {
             "default": 0,
             "title": "Stop Count",
@@ -166,6 +242,17 @@
             },
             "title": "Stops",
             "type": "array"
+          },
+          "theme": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme"
           },
           "updated_at": {
             "anyOf": [
@@ -4293,6 +4380,23 @@
               "format": "uuid",
               "title": "Tour Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "draft_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Draft Version"
             }
           }
         ],

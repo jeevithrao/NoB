@@ -7,6 +7,7 @@ from playwright.sync_api import sync_playwright, expect
 ROOT=Path(__file__).resolve().parents[1]
 api=(ROOT/'src/api.js').read_text().replace('export class AdminError','class AdminError').replace('export function createAdminApi','function createAdminApi')
 app=re.sub(r'^import .*\n','',(ROOT/'src/app.js').read_text(),flags=re.M)
+editor=(ROOT/'src/editor.js').read_text().replace('export const ', 'const ').replace('export function ', 'function ')
 css=(ROOT/'styles.css').read_text()
 fixture=r'''
 window.mode={role:'admin',denied:false,expire:false,fail:false,many:false,logoutFail:false};
@@ -44,7 +45,7 @@ def mark(n):passed.append(n);print('PASS',n,flush=True)
 with sync_playwright() as p:
     exe=os.getenv('NOB_CHROMIUM');browser=p.chromium.launch(**({'executable_path':exe} if exe else {}));ctx=browser.new_context(viewport={'width':1280,'height':900});page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
     def boot():
-        page.goto('about:blank');page.set_content('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main id="app"></main></body></html>');page.add_style_tag(content=css);page.add_script_tag(content='(()=>{'+fixture+'\nconst API_BASE="https://nob-admin.test/api";\n'+api+'\n'+app+'\n})()')
+        page.goto('about:blank');page.set_content('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main id="app"></main></body></html>');page.add_style_tag(content=css);page.add_script_tag(content='(()=>{'+fixture+'\nconst API_BASE="https://nob-admin.test/api";\n'+api+'\n'+editor+'\n'+app+'\n})()')
     def mode(**kwargs):page.evaluate('(v)=>Object.assign(window.mode,v)',kwargs)
     def login(password='test-only'):
         page.get_by_label('Admin email').fill('admin@example.test');page.get_by_label('Password').fill(password);page.get_by_role('button',name='Sign in',exact=True).click()

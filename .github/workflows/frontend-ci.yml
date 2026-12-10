@@ -59,6 +59,8 @@ jobs:
         run: |
           npm test --prefix admin
           python admin/tests/browser_test.py
+          python admin/tests/inline_browser_test.py
+          python admin/tests/draft_browser_test.py
       - name: Prototype production build and browser regression
         run: |
           VITE_API_URL= npm run build --prefix frontend

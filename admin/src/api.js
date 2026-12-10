@@ -28,7 +28,8 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
       let data
       try { data = await res.json() } catch { throw new AdminError(res.ok ? 'Invalid API response.' : 'Server request failed.', res.status) }
       if (!res.ok) {
-        const message = res.status === 401 ? 'Sign-in failed or your session expired.' : res.status === 403 ? 'Administrator access is required.' : res.status === 429 ? 'Too many requests. Try again shortly.' : 'Server request failed. Please try again.'
+        const conflict = res.status === 409 ? 'Draft changed, is live, or has existing purchases. Reload the walk before editing.' : null
+        const message = conflict || (res.status === 401 ? 'Sign-in failed or your session expired.' : res.status === 403 ? 'Administrator access is required.' : res.status === 429 ? 'Too many requests. Try again shortly.' : res.status === 422 ? 'Check the draft fields and try again.' : 'Server request failed. Please try again.')
         throw new AdminError(message, res.status)
       }
       return data
@@ -52,11 +53,11 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
       return { email: result.user.email, full_name: result.user.full_name }
     } finally { signingIn = false }
   }
-  async function protectedGet(path) {
+  async function protectedGet(path, options = {}) {
     if (!token) throw new AdminError('Sign in first.', 401)
     const attempt = generation, bearer = token
     try {
-      const result = await request(path, { bearer })
+      const result = await request(path, { ...options, bearer })
       if (attempt !== generation) throw new AdminError('Session changed. Request discarded.', 401)
       return result
     } catch (e) {
@@ -76,9 +77,36 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200 || !Number.isSafeInteger(offset) || offset < 0) throw new AdminError('Invalid page.')
     return protectedGet(`${path}?limit=${limit}&offset=${offset}`).then(rows => { if (!Array.isArray(rows)) throw new AdminError('Invalid list response.'); return rows })
   }
-  const tour = id => {
+  const checkedId = id => {
     if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new AdminError('Invalid tour ID.')
+    return id
+  }
+  const tour = id => {
+    checkedId(id)
     return protectedGet(`/admin/tours/${id}`).then(data => { if (!data || data.id !== id || !Array.isArray(data.problems) || !Array.isArray(data.stops)) throw new AdminError('Invalid tour response.'); return data })
   }
-  return Object.freeze({ login, logout, isSignedIn: () => Boolean(token), tours: (limit = 25, offset = 0) => page('/admin/tours', limit, offset), tour, purchases: (limit = 25, offset = 0) => page('/admin/purchases', limit, offset), audit: (limit = 25, offset = 0) => page('/admin/audit', limit, offset) })
+  const permitted = new Set(['name','city','description','price_paise','is_free','duration_min','distance_km','theme','difficulty','start_point','neighbourhood_id','is_featured'])
+  const draftBody = body => {
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => !permitted.has(k))) throw new AdminError('Invalid draft fields.')
+    return body
+  }
+  const draftResult = (data, id = null) => {
+    if (!data || data.is_published !== false || (id && data.id !== id)) throw new AdminError('Draft save could not be confirmed. Reload before retrying.')
+    checkedId(data.id)
+    return data
+  }
+  const createDraft = body => protectedGet('/admin/tours', { method: 'POST', body: draftBody(body) }).then(data => draftResult(data))
+  const updateDraft = (id, version, body) => {
+    checkedId(id)
+    if (!Number.isSafeInteger(version) || version < 1) throw new AdminError('A valid draft version is required.')
+    return protectedGet(`/admin/tours/${id}?draft_version=${version}`, { method: 'PUT', body: draftBody(body) }).then(data => draftResult(data, id))
+  }
+  const neighbourhoods = city => {
+    if (typeof city !== 'string' || !city.trim() || city.length > 100) throw new AdminError('Enter a valid city.')
+    return protectedGet(`/neighbourhoods?${new URLSearchParams({city:city.trim(),include_empty:'true'})}`).then(rows => {
+      if (!Array.isArray(rows)) throw new AdminError('Invalid neighbourhood response.')
+      return rows
+    })
+  }
+  return Object.freeze({ login, logout, createDraft, updateDraft, neighbourhoods, isSignedIn: () => Boolean(token), tours: (limit = 25, offset = 0) => page('/admin/tours', limit, offset), tour, purchases: (limit = 25, offset = 0) => page('/admin/purchases', limit, offset), audit: (limit = 25, offset = 0) => page('/admin/audit', limit, offset) })
 }

@@ -61,6 +61,63 @@ async def _get_tour(db: AsyncSession, tour_id: uuid.UUID) -> Tour:
     return tour
 
 
+async def _draft_has_history(db: AsyncSession, tour_id: uuid.UUID) -> bool:
+    # Protect hidden tours that may still have old downloaded packages.
+    published = await db.scalar(select(AdminAuditLog.id).where(
+        AdminAuditLog.entity_type == "tour", AdminAuditLog.entity_id == str(tour_id),
+        AdminAuditLog.action.in_(("tour.publish", "tour.unpublish")),
+    ).limit(1))
+    if published is not None:
+        return True
+    if await db.scalar(select(Purchase.id).where(Purchase.tour_id == tour_id).limit(1)) is not None:
+        return True
+    return await db.scalar(select(TourSession.id).where(TourSession.tour_id == tour_id).limit(1)) is not None
+
+
+async def _get_tour_for_write(db: AsyncSession, tour_id: uuid.UUID, draft_version: int | None = None) -> Tour:
+    # Serialize all admin content writes, including publishing, on the tour row.
+    # OF Tour avoids locking the nullable joined neighbourhood relationship.
+    result = await db.execute(select(Tour).where(Tour.id == tour_id).with_for_update(of=Tour)
+                              .execution_options(populate_existing=True))
+    tour = result.unique().scalar_one_or_none()
+    if tour is None:
+        raise _api_error(status.HTTP_404_NOT_FOUND, "TOUR_NOT_FOUND", "Tour not found.")
+    if draft_version is not None:
+        if tour.is_published or await _draft_has_history(db, tour_id):
+            raise _api_error(status.HTTP_409_CONFLICT, "DRAFT_NOT_EDITABLE",
+                             "Live or previously published or purchased walks are protected.")
+        if tour.content_version != draft_version:
+            raise _api_error(status.HTTP_409_CONFLICT, "DRAFT_VERSION_MISMATCH",
+                             "This draft has changed. Reload before editing.")
+    return tour
+
+
+async def _validate_draft_details(db: AsyncSession, tour: Tour, changes: dict) -> None:
+    # Additional checks for the guarded studio client; preserve the legacy API.
+    def value(key):
+        return changes.get(key, getattr(tour, key))
+    def invalid(message):
+        raise _api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "INVALID_DRAFT_DETAILS", message)
+    name, city = value("name"), value("city")
+    if not name or not name.strip() or len(name) > 255 or not city or not city.strip() or len(city) > 100:
+        invalid("A valid walk name and city are required.")
+    price, free = value("price_paise"), value("is_free")
+    if price is None or free is None or not 0 <= price <= 2147483647 or (free and price != 0) or (not free and price == 0):
+        invalid("Use zero price for a free walk and a positive price for a paid walk.")
+    duration, distance = value("duration_min"), value("distance_km")
+    if duration is not None and not 1 <= duration <= 1440:
+        invalid("Duration must be 1–1440 minutes.")
+    if distance is not None and not 0 < distance <= 999.99:
+        invalid("Distance must be greater than 0 and at most 999.99 km.")
+    if value("is_featured") is None:
+        invalid("Featured status cannot be empty.")
+    hood_id = value("neighbourhood_id")
+    if hood_id is not None:
+        hood = await db.get(Neighbourhood, hood_id)
+        if hood is None or hood.city != city:
+            invalid("Choose a neighbourhood in the selected city.")
+
+
 async def _get_stop(db: AsyncSession, tour_id: uuid.UUID, stop_id: uuid.UUID) -> Stop:
     stop = await db.get(Stop, stop_id)
     if stop is None or stop.tour_id != tour_id:  # a stop id from another tour is a 404, not an edit
@@ -217,6 +274,15 @@ async def get_tour_full(tour_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     return AdminTourFull(
         **summary.model_dump(exclude={"stop_count"}),
         description=tour.description,
+        neighbourhood_id=tour.neighbourhood_id,
+        duration_min=tour.duration_min,
+        distance_km=tour.distance_km,
+        is_free=tour.is_free,
+        is_featured=tour.is_featured,
+        theme=tour.theme,
+        difficulty=tour.difficulty,
+        start_point=tour.start_point,
+        draft_editable=not tour.is_published and not await _draft_has_history(db, tour.id),
         route=tour.route_geojson,
         stop_count=len(active),
         stops=[AdminStopOut.model_validate(s) for s in all_stops],
@@ -247,12 +313,15 @@ async def update_tour(
     tour_id: uuid.UUID,
     body: TourUpdate,
     request: Request,
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     await _write_limit(admin)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
     changes = body.model_dump(exclude_unset=True)
+    if draft_version is not None:
+        await _validate_draft_details(db, tour, changes)
     await _require_neighbourhood(db, changes.get("neighbourhood_id"))
     for field, value in changes.items():
         setattr(tour, field, value)
@@ -274,7 +343,7 @@ async def set_route(
 ):
     """Store the walked line (GeoJSON LineString) with the tour; the app draws this instead of asking a router."""
     await _write_limit(admin)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id)
     tour.route_geojson = body.model_dump()
     _bump(tour)
     audit.record(db, admin, request, "tour.route.set", "tour", tour.id, points=len(body.coordinates))
@@ -290,7 +359,7 @@ async def publish_tour(
     admin: User = Depends(get_current_admin),
 ):
     await _write_limit(admin)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id)
     stops = await _active_stops(db, tour.id)
     problems = publish_problems(tour, stops)
     if problems:
@@ -317,7 +386,7 @@ async def unpublish_tour(
 ):
     """Hides a walk from the catalogue and from new downloads. Existing purchases are untouched."""
     await _write_limit(admin)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id)
     tour.is_published = False
     audit.record(db, admin, request, "tour.unpublish", "tour", tour.id)
     await db.commit()
@@ -337,7 +406,7 @@ async def add_stop(
     admin: User = Depends(get_current_admin),
 ):
     await _write_limit(admin)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id)
     active = await _active_stops(db, tour_id)
     data = body.model_dump()
     if data["order_index"] is None:
@@ -365,7 +434,7 @@ async def reorder_stops(
 ):
     """Send ALL active stop ids in the new order. Anything missing, extra or repeated is rejected."""
     await _write_limit(admin)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id)
     active = await _active_stops(db, tour_id)
     if len(set(body.stop_ids)) != len(body.stop_ids) or set(body.stop_ids) != {s.id for s in active}:
         raise _api_error(status.HTTP_400_BAD_REQUEST, "ORDER_MISMATCH", "Send every current stop exactly once.")
@@ -392,7 +461,7 @@ async def update_stop(
     admin: User = Depends(get_current_admin),
 ):
     await _write_limit(admin)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id)
     stop = await _get_stop(db, tour_id, stop_id)
     changes = body.model_dump(exclude_unset=True)
     for field, value in changes.items():
@@ -417,7 +486,7 @@ async def archive_stop(
 ):
     """Removes a stop from the walk without deleting it; past sessions still reference it."""
     await _write_limit(admin)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id)
     stop = await _get_stop(db, tour_id, stop_id)
     if stop.archived_at is None:
         stop.archived_at = func.now()
@@ -444,7 +513,7 @@ async def restore_stop(
 ):
     """Brings an archived stop back at the end of the walk; reorder afterwards if needed."""
     await _write_limit(admin)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id)
     stop = await _get_stop(db, tour_id, stop_id)
     if stop.archived_at is not None:
         active = await _active_stops(db, tour_id)
@@ -469,7 +538,7 @@ async def upload_stop_audio(
 ):
     """Attach an MP3 narration to a stop. The server names the file; nothing from the client reaches the path."""
     await throttle(f"admin-upload:{admin.id}", settings.ADMIN_UPLOAD_LIMIT_PER_MINUTE)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id)
     stop = await _get_stop(db, tour_id, stop_id)
     try:
         stored, size = await save_mp3(file, f"tours/{tour_id}", stem=f"{stop_id}-{secrets.token_hex(6)}")
