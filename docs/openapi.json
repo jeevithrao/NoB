@@ -4563,6 +4563,23 @@
               "title": "Tour Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "draft_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Draft Version"
+            }
           }
         ],
         "requestBody": {
@@ -4621,6 +4638,23 @@
               "format": "uuid",
               "title": "Tour Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "draft_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Draft Version"
             }
           }
         ],
@@ -4694,6 +4728,23 @@
               "title": "Stop Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "draft_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Draft Version"
+            }
           }
         ],
         "requestBody": {
@@ -4763,6 +4814,23 @@
               "title": "Stop Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "draft_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Draft Version"
+            }
           }
         ],
         "responses": {
@@ -4799,6 +4867,59 @@
       }
     },
     "/admin/tours/{tour_id}/stops/{stop_id}/audio": {
+      "get": {
+        "description": "Authenticated admin narration preview; no permanent public URL is issued.",
+        "operationId": "preview_stop_audio_admin_tours__tour_id__stops__stop_id__audio_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stop_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Stop Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "audio/mpeg": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview Stop Audio",
+        "tags": [
+          "admin"
+        ]
+      },
       "post": {
         "description": "Attach an MP3 narration to a stop. The server names the file; nothing from the client reaches the path.",
         "operationId": "upload_stop_audio_admin_tours__tour_id__stops__stop_id__audio_post",
@@ -4821,6 +4942,23 @@
               "format": "uuid",
               "title": "Stop Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "draft_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Draft Version"
             }
           }
         ],
@@ -4890,6 +5028,23 @@
               "format": "uuid",
               "title": "Stop Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "draft_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Draft Version"
             }
           }
         ],

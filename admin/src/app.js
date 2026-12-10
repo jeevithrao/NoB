@@ -1,6 +1,6 @@
 import { API_BASE } from './config.js'
 import { createAdminApi } from './api.js'
-import { draftFields, validateDraft } from './editor.js'
+import { draftFields, validateDraft, stopFields, validateStop, activeOrder, moveStop } from './editor.js'
 
 const root = document.querySelector('#app')
 const state = { user: null, section: 'walks', status: 'all', query: '', offset: 0, rows: [], selected: null, editor: null, loading: false, error: '', notice: '' }
@@ -23,6 +23,7 @@ function el(tag, attrs = {}, ...children) {
 }
 const button = (label, fn, attrs = {}) => el('button', { type: 'button', ...attrs, on: { click: fn } }, label)
 function reset() {
+  disposeStopEditor(state.editor)
   viewVersion++; detailVersion++
   Object.assign(state, { user: null, section: 'walks', status: 'all', query: '', offset: 0, rows: [], selected: null, editor: null, loading: false, error: '' })
 }
@@ -77,6 +78,7 @@ function leaveEditor() {
   if (!e) return true
   if (e.busy) return false
   if (e.dirty && !window.confirm('Discard unsaved draft changes?')) return false
+  disposeStopEditor(e)
   state.editor = null
   return true
 }
@@ -152,6 +154,100 @@ function renderEditor(e) {
     el('div',{class:'editor-actions'},el('button',{type:'submit',class:'primary',disabled:e.busy||e.uncertain||e.hoodBusy},e.busy?'Saving…':'Save draft'),button('Cancel',closeEditor,{class:'secondary',disabled:e.busy})))
   return el('section',{class:'panel editor-panel','aria-labelledby':'editor-heading'},el('div',{class:'panel-title'},el('h2',{id:'editor-heading',tabindex:'-1'},e.id?'Edit draft details':'New draft'),el('span',{class:'status draft'},e.id?`Draft · v${e.version}`:'Unpublished')),el('p',{class:'muted'},'Save details without publishing. Existing live, previously published or previously purchased walks cannot be edited in this checkpoint.'),form)
 }
+function disposeStopEditor(e) {
+  if (e?.kind === 'stops' && e.audioUrl) { URL.revokeObjectURL(e.audioUrl); e.audioUrl = null }
+}
+function openStopEditor(tour) {
+  if (!state.user || state.editor || tour.is_published !== false || tour.draft_editable !== true) return
+  state.editor = {kind:'stops',tour,order:activeOrder(tour.stops),mode:'list',dirty:false,busy:false,uncertain:false,error:'',message:'',audioUrl:null,file:null,dragId:null}
+  render();root.querySelector('#stop-heading')?.focus()
+}
+function stopMode(e, mode, stop = null) {
+  if (e.busy || e.uncertain || (e.dirty && !window.confirm('Discard unsaved stop changes?'))) return
+  disposeStopEditor(e)
+  e.mode=mode; e.stop=stop; e.form=mode==='form'?stopFields(stop || {}):null; e.file=null; e.error=''; e.message=''; e.dirty=false; e.order=activeOrder(e.tour.stops);render();root.querySelector('#stop-heading')?.focus()
+}
+function closeStops(e) {
+  const id=e.tour.id
+  if (!leaveEditor()) return
+  // Even an ambiguous response requires fresh server state before further edits.
+  openTour(id)
+}
+function changeOrder(e,from,to) {
+  if(e.busy||e.uncertain)return
+  e.order=moveStop(e.order,from,to);e.dirty=JSON.stringify(e.order)!==JSON.stringify(activeOrder(e.tour.stops));e.error='';e.message='';render()
+}
+async function saveStopMutation(e,operation,message) {
+  if(state.editor!==e||e.busy||e.uncertain||e.tour.draft_editable!==true)return
+  e.busy=true;e.error='';e.message='';render()
+  let wrote=false
+  try {
+    await operation(e.tour.id,e.tour.content_version);wrote=true
+    if(state.editor!==e||!state.user)return
+    const latest=await api.tour(e.tour.id)
+    if(state.editor!==e||!state.user)return
+    if(!Number.isSafeInteger(latest.content_version)||latest.content_version<=e.tour.content_version)throw Error('Could not confirm the new version.')
+    state.selected=latest;state.rows=state.rows.map(row=>row.id===latest.id?{...row,...latest}:row)
+    disposeStopEditor(e);e.tour=latest;e.order=activeOrder(latest.stops);e.mode='list';e.stop=null;e.form=null;e.file=null;e.dirty=false;e.message=message
+    if(latest.draft_editable!==true||latest.is_published!==false)e.uncertain=true
+  } catch(error) {
+    if(state.editor!==e)return
+    if(wrote||error.status===409||error.status===0||error.status>=500||error.status===undefined){e.uncertain=true;e.error=error.message+' Close and reopen the walk to inspect the current server state before retrying.'}
+    else e.error=error.message
+  } finally {if(state.editor===e){e.busy=false;render();if(e.error)root.querySelector('#stop-error')?.focus();else root.querySelector('#stop-heading')?.focus()}}
+}
+function saveStopForm(e) {
+  let body
+  try{body=validateStop(e.form)}catch(error){e.error=error.message;render();root.querySelector('#stop-error')?.focus();return}
+  const sid=e.stop?.id
+  saveStopMutation(e,(tid,v)=>sid?api.updateStop(tid,sid,v,body):api.createStop(tid,v,body),sid?'Stop updated.':'Stop added.')
+}
+async function loadStopAudio(e) {
+  if(e.busy||e.uncertain||!e.stop?.audio_filename)return
+  e.busy=true;e.error='';disposeStopEditor(e);render()
+  try {
+    const blob=await api.previewAudio(e.tour.id,e.stop.id)
+    if(state.editor===e&&state.user)e.audioUrl=URL.createObjectURL(blob)
+  }catch(error){if(state.editor===e)e.error=error.message}
+  finally{if(state.editor===e){e.busy=false;render()}}
+}
+function renderStopEditor(e) {
+  const blocked=e.busy||e.uncertain||e.tour.draft_editable!==true
+  const panel=el('section',{class:'panel editor-panel','aria-labelledby':'stop-heading'},el('div',{class:'panel-title'},el('h2',{id:'stop-heading',tabindex:'-1'},e.mode==='form'?(e.stop?'Edit stop':'Add stop'):e.mode==='audio'?'Stop audio':'Manage draft stops'),el('span',{class:'status draft'},`Draft · v${e.tour.content_version}`)),el('p',{class:'muted'},e.tour.name+' · Changes stay unpublished. Archive instead of deleting.'))
+  if(e.error)panel.append(el('p',{id:'stop-error',tabindex:'-1',role:'alert',class:'notice error'},e.error))
+  if(e.message)panel.append(notice(e.message))
+  if(e.uncertain)panel.append(notice('Editing paused until you reload this walk.'))
+  if(e.mode==='form'){
+    const field=(key,label,attrs={})=>el('div',{class:'edit-field'},el('label',{for:'stop-'+key},label),el('input',{id:'stop-'+key,value:e.form[key],disabled:blocked,...attrs,on:{input:ev=>{e.form[key]=ev.target.value;e.dirty=true}}}))
+    panel.append(el('form',{class:'draft-form',on:{submit:ev=>{ev.preventDefault();if(!blocked)saveStopForm(e)}}},el('div',{class:'edit-grid'},field('name','Stop name',{required:true,maxlength:255}),field('trigger_radius_m','Trigger radius (m)',{required:true,inputmode:'numeric'}),field('lat','Latitude',{required:true,inputmode:'decimal'}),field('lng','Longitude',{required:true,inputmode:'decimal'}),field('blurb','Short blurb',{maxlength:255})),el('div',{class:'edit-field'},el('label',{for:'stop-narrative'},'Narration text'),el('textarea',{id:'stop-narrative',rows:5,maxlength:20000,disabled:blocked,on:{input:ev=>{e.form.narrative_text=ev.target.value;e.dirty=true}}},e.form.narrative_text)),el('div',{class:'editor-actions'},el('button',{class:'primary',type:'submit',disabled:blocked},e.busy?'Saving…':'Save stop'),button('Back to stops',()=>stopMode(e,'list'),{class:'secondary',disabled:blocked}))))
+  }else if(e.mode==='audio'){
+    panel.append(el('h3',{},e.stop.name),el('p',{class:'muted'},e.stop.audio_filename?'A narration is attached.':'No narration attached.'))
+    if(e.stop.audio_filename)panel.append(button(e.busy?'Working…':'Load audio preview',()=>loadStopAudio(e),{class:'secondary',disabled:blocked}))
+    if(e.audioUrl)panel.append(el('audio',{controls:true,preload:'metadata',src:e.audioUrl,'aria-label':'Narration audio',class:'stop-audio'}))
+    const fileInput=el('input',{id:'stop-audio-file',type:'file',accept:'.mp3,audio/mpeg',disabled:blocked,on:{change:ev=>{e.file=ev.target.files[0]||null;e.dirty=Boolean(e.file);e.error='';render()}}})
+    panel.append(el('div',{class:'edit-field'},el('label',{for:'stop-audio-file'},'MP3 narration (max 25 MB)'),fileInput,el('p',{class:'fine'},e.file?`${e.file.name} · ${e.file.size} bytes`:'Select the narration to upload.')),
+      el('div',{class:'editor-actions'},button(e.busy?'Working…':'Upload narration',()=>{
+        if(!e.file||blocked)return
+        if(!/\.mp3$/i.test(e.file.name)||!e.file.size||e.file.size>25*1024*1024){e.error='Choose a nonempty MP3 file no larger than 25 MB.';render();return}
+        if(e.stop.audio_filename&&!window.confirm('Replace the attached narration? The previous file is retained by the server.'))return
+        const file=e.file;const sid=e.stop.id;saveStopMutation(e,(tid,v)=>api.uploadAudio(tid,sid,v,file),'Narration uploaded.')
+      },{class:'primary',disabled:blocked||!e.file}),button('Back to stops',()=>stopMode(e,'list'),{class:'secondary',disabled:blocked})))
+  }else{
+    const byId=new Map(e.tour.stops.map(s=>[s.id,s]))
+    const list=el('ol',{class:'stop-list','aria-label':'Active stop order'})
+    for(const [i,id] of e.order.entries()){
+      const s=byId.get(id);if(!s)continue
+      const controls=el('div',{class:'stop-actions'},button('↑',()=>changeOrder(e,i,i-1),{class:'secondary','aria-label':`Move ${s.name} up`,disabled:blocked||i===0}),button('↓',()=>changeOrder(e,i,i+1),{class:'secondary','aria-label':`Move ${s.name} down`,disabled:blocked||i===e.order.length-1}),button('Edit',()=>stopMode(e,'form',s),{class:'secondary','aria-label':`Edit ${s.name}`,disabled:blocked||e.dirty}),button('Audio',()=>stopMode(e,'audio',s),{class:'secondary','aria-label':`Audio for ${s.name}`,disabled:blocked||e.dirty}),button('Archive',()=>{if(window.confirm(`Archive ${s.name}?`))saveStopMutation(e,(tid,v)=>api.setArchived(tid,s.id,v,true),'Stop archived.')},{class:'secondary','aria-label':`Archive ${s.name}`,disabled:blocked||e.dirty}))
+      const handle=el('span',{class:'drag-handle',draggable:!blocked?'true':'false',title:'Drag to reorder',on:{dragstart:ev=>{if(blocked){ev.preventDefault();return}e.dragId=id;ev.dataTransfer.effectAllowed='move';ev.dataTransfer.setData('text/plain',id)},dragend:()=>{e.dragId=null}}},'⋮⋮')
+      list.append(el('li',{class:'stop-row',on:{dragover:ev=>{if(!blocked&&e.dragId){ev.preventDefault();ev.dataTransfer.dropEffect='move'}},drop:ev=>{ev.preventDefault();const from=e.order.indexOf(e.dragId);e.dragId=null;if(!blocked&&from>=0)changeOrder(e,from,i)}}},el('div',{class:'stop-name'},handle,el('span',{},String(i+1).padStart(2,'0')),el('div',{},el('strong',{},s.name),el('p',{class:'fine'},s.audio_filename?'Audio attached':'Audio missing'))),controls))
+    }
+    panel.append(el('h3',{},'Active stops'),e.order.length?list:el('p',{class:'empty'},'No active stops.'),el('p',{class:'fine'},'Drag handles or use the up/down buttons, then save the order.'),el('div',{class:'editor-actions'},button('Add stop',()=>stopMode(e,'form'),{class:'primary',disabled:blocked||e.dirty||e.order.length>=200}),button('Save order',()=>saveStopMutation(e,(tid,v)=>api.reorderStops(tid,v,e.order),'Stop order saved.'),{class:'secondary',disabled:blocked||!e.dirty}),button('Reset order',()=>{e.order=activeOrder(e.tour.stops);e.dirty=false;render()},{class:'secondary',disabled:blocked||!e.dirty})),el('h3',{},'Archived stops'))
+    const archived=e.tour.stops.filter(s=>s.archived_at)
+    panel.append(archived.length?el('ul',{class:'stop-list'},archived.map(s=>el('li',{class:'stop-row'},el('strong',{},s.name),button('Restore',()=>{if(window.confirm(`Restore ${s.name} at the end of the walk?`))saveStopMutation(e,(tid,v)=>api.setArchived(tid,s.id,v,false),'Stop restored.')},{class:'secondary','aria-label':`Restore ${s.name}`,disabled:blocked||e.dirty||e.order.length>=200})))):el('p',{class:'empty'},'No archived stops.'))
+  }
+  panel.append(el('div',{class:'editor-actions stop-close'},button('Close stop manager',()=>closeStops(e),{class:'secondary',disabled:e.busy})))
+  return panel
+}
 const cell = value => el('td', {}, value ?? '—')
 function table(headers, rows) {
   return el('div', { class: 'table-wrap', tabindex: '0', role: 'region', 'aria-label': 'Results table' }, el('table', {}, el('thead', {}, el('tr', {}, headers.map(h => el('th', { scope: 'col' }, h)))), el('tbody', {}, rows)))
@@ -173,6 +269,7 @@ function renderDetail() {
   panel.append(el('p', { class: 'muted' }, `${d.city ?? '—'} · Version ${d.content_version ?? '—'} · ${d.is_published ? 'Live' : 'Draft'}`), el('p', { class: 'description' }, d.description || 'No description yet.'), el('h3', {}, 'Publishing checklist'))
   panel.append(d.problems.length ? el('ul', { class: 'blockers' }, d.problems.map(p => el('li', {}, p))) : notice('No publishing blockers reported by the server.'))
   panel.append(d.draft_editable === true && d.is_published === false ? button('Edit draft details', () => openEditor(d), { class: 'primary' }) : el('p', { class: 'fine' }, 'Read-only: live, previously published or previously purchased walks are protected.'), el('h3', {}, 'Stops'))
+  if (d.draft_editable === true && d.is_published === false) panel.append(button('Manage draft stops', () => openStopEditor(d), {class:'secondary stop-entry'}))
   panel.append(d.stops.length ? table(['Order', 'Stop', 'Audio', 'State'], d.stops.map(s => el('tr', {}, cell(s.order_index), cell(s.name), cell(s.audio_filename ? 'Attached' : 'Missing'), cell(s.archived_at ? 'Archived' : 'Active')))) : el('p', { class: 'empty' }, 'No stops yet.'))
   panel.append(el('h3', {}, 'Saved route'), el('p', { class: 'muted' }, Array.isArray(d.route?.coordinates) ? `${d.route.coordinates.length} recorded points` : 'No stored route.'))
   return panel
@@ -182,7 +279,7 @@ function renderDashboard() {
   const name = menu.find(([k]) => k === state.section)?.[1] || 'Walks'
   const sidebar = el('aside', { class: 'sidebar' }, el('div', { class: 'brand' }, el('strong', {}, 'NoB.'), el('span', {}, 'ADMIN STUDIO')), el('nav', { 'aria-label': 'Admin navigation' }, menu.map(([k, label]) => button(label, () => { if (!leaveEditor()) return; state.status = 'all'; state.query = ''; loadSection(k, 0) }, { class: 'nav-button', disabled: state.editor?.busy, 'aria-current': state.section === k ? 'page' : null }))), el('div', { class: 'account' }, el('p', {}, state.user.full_name || state.user.email || 'Administrator'), button('Sign out', signOut, { class: 'secondary', disabled: state.editor?.busy })))
   const main = el('div', { class: 'workspace' }, el('header', { class: 'topline' }, el('div', {}, el('p', { class: 'eyebrow' }, 'Content operations'), el('h1', {}, name)), el('span', { class: 'tag' }, 'Draft studio')))
-  if (state.editor) { main.append(renderEditor(state.editor)); return el('div', { class: 'dashboard' }, sidebar, main) }
+  if (state.editor) { main.append(state.editor.kind === 'stops' ? renderStopEditor(state.editor) : renderEditor(state.editor)); return el('div', { class: 'dashboard' }, sidebar, main) }
   const results = el('div', { id: 'results' })
   const showWalkResults = () => { results.replaceChildren(walkTable()); root.querySelector('#result-count').textContent = `${filteredRows().length} of ${state.rows.length} on this page` }
   if (state.section === 'walks' && !state.loading && !state.error) {

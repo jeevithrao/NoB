@@ -43,3 +43,25 @@ export function validateDraft(form) {
     theme: bounded(form.theme, 'Theme', 50), difficulty, start_point: bounded(form.start_point, 'Start point', 255),
     neighbourhood_id, is_featured: form.is_featured === true }
 }
+
+// Coordinates are decimal degrees, and the server stores seven fractional digits.
+export function stopFields(stop = {}) {
+  return {name:stop.name ?? '', lat:String(stop.lat ?? ''), lng:String(stop.lng ?? ''), trigger_radius_m:String(stop.trigger_radius_m ?? 30), blurb:stop.blurb ?? '', narrative_text:stop.narrative_text ?? ''}
+}
+export function validateStop(form) {
+  const coordinate = (v,label,max) => {
+    const s=String(v ?? '').trim()
+    if (!/^-?\d{1,3}(?:\.\d{1,7})?$/.test(s) || Math.abs(Number(s))>max) throw Error(`${label} must be between -${max} and ${max} (up to seven decimal places).`)
+    return Number(s)
+  }
+  const radius=String(form.trigger_radius_m ?? '').trim()
+  if (!/^\d{1,3}$/.test(radius) || +radius<20 || +radius>500) throw Error('Trigger radius must be 20–500 whole metres.')
+  return {name:bounded(form.name,'Stop name',255,true),lat:coordinate(form.lat,'Latitude',90),lng:coordinate(form.lng,'Longitude',180),trigger_radius_m:Number(radius),blurb:bounded(form.blurb,'Short blurb',255),narrative_text:bounded(form.narrative_text,'Narration text',20000)}
+}
+export function activeOrder(stops) {
+  return stops.filter(s=>!s.archived_at).sort((a,b)=>a.order_index-b.order_index).map(s=>s.id)
+}
+export function moveStop(ids, from, to) {
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from<0 || to<0 || from>=ids.length || to>=ids.length) return [...ids]
+  const copy=[...ids]; const [id]=copy.splice(from,1);copy.splice(to,0,id);return copy
+}

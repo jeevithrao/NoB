@@ -9,11 +9,13 @@ Security rules for this file:
 - Writes and uploads are rate limited per admin.
 - A tour can only be published (or stay published) while it passes `publish_problems`.
 """
+import os
 import re
 import secrets
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -402,13 +404,19 @@ async def add_stop(
     tour_id: uuid.UUID,
     body: StopCreate,
     request: Request,
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     await _write_limit(admin)
-    tour = await _get_tour_for_write(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
     active = await _active_stops(db, tour_id)
     data = body.model_dump()
+    if draft_version is not None:
+        if not body.name.strip() or body.audio_filename is not None or body.order_index is not None:
+            raise _api_error(422, "INVALID_DRAFT_STOP", "Use a stop name and upload narration separately.")
+        if len(active) >= 200:
+            raise _api_error(409, "STOP_LIMIT", "A draft may have at most 200 active stops.")
     if data["order_index"] is None:
         data["order_index"] = (active[-1].order_index + 1) if active else 1
     elif any(s.order_index == data["order_index"] for s in active):
@@ -429,12 +437,13 @@ async def reorder_stops(
     tour_id: uuid.UUID,
     body: StopOrder,
     request: Request,
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     """Send ALL active stop ids in the new order. Anything missing, extra or repeated is rejected."""
     await _write_limit(admin)
-    tour = await _get_tour_for_write(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
     active = await _active_stops(db, tour_id)
     if len(set(body.stop_ids)) != len(body.stop_ids) or set(body.stop_ids) != {s.id for s in active}:
         raise _api_error(status.HTTP_400_BAD_REQUEST, "ORDER_MISMATCH", "Send every current stop exactly once.")
@@ -457,13 +466,19 @@ async def update_stop(
     stop_id: uuid.UUID,
     body: StopUpdate,
     request: Request,
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     await _write_limit(admin)
-    tour = await _get_tour_for_write(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
     stop = await _get_stop(db, tour_id, stop_id)
     changes = body.model_dump(exclude_unset=True)
+    if draft_version is not None:
+        if stop.archived_at is not None:
+            raise _api_error(409, "STOP_ARCHIVED", "Restore the stop before editing.")
+        if "name" in changes and not (changes["name"] or "").strip():
+            raise _api_error(422, "INVALID_DRAFT_STOP", "A stop name is required.")
     for field, value in changes.items():
         if value is None and field in {"name", "lat", "lng", "trigger_radius_m"}:
             raise _api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "INVALID_FIELD", f"{field} cannot be empty.")
@@ -481,13 +496,16 @@ async def archive_stop(
     tour_id: uuid.UUID,
     stop_id: uuid.UUID,
     request: Request,
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     """Removes a stop from the walk without deleting it; past sessions still reference it."""
     await _write_limit(admin)
-    tour = await _get_tour_for_write(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
     stop = await _get_stop(db, tour_id, stop_id)
+    if draft_version is not None and stop.archived_at is not None:
+        raise _api_error(409, "STOP_ARCHIVED", "This stop is already archived.")
     if stop.archived_at is None:
         stop.archived_at = func.now()
         await db.flush()
@@ -508,15 +526,20 @@ async def restore_stop(
     tour_id: uuid.UUID,
     stop_id: uuid.UUID,
     request: Request,
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     """Brings an archived stop back at the end of the walk; reorder afterwards if needed."""
     await _write_limit(admin)
-    tour = await _get_tour_for_write(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
     stop = await _get_stop(db, tour_id, stop_id)
+    if draft_version is not None and stop.archived_at is None:
+        raise _api_error(409, "STOP_ACTIVE", "This stop is already active.")
     if stop.archived_at is not None:
         active = await _active_stops(db, tour_id)
+        if draft_version is not None and len(active) >= 200:
+            raise _api_error(409, "STOP_LIMIT", "A draft may have at most 200 active stops.")
         stop.order_index = (active[-1].order_index + 1) if active else 1
         stop.archived_at = None
         _bump(tour)
@@ -533,13 +556,16 @@ async def upload_stop_audio(
     stop_id: uuid.UUID,
     request: Request,
     file: UploadFile = File(...),
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     """Attach an MP3 narration to a stop. The server names the file; nothing from the client reaches the path."""
     await throttle(f"admin-upload:{admin.id}", settings.ADMIN_UPLOAD_LIMIT_PER_MINUTE)
-    tour = await _get_tour_for_write(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
     stop = await _get_stop(db, tour_id, stop_id)
+    if draft_version is not None and stop.archived_at is not None:
+        raise _api_error(409, "STOP_ARCHIVED", "Restore the stop before uploading audio.")
     try:
         stored, size = await save_mp3(file, f"tours/{tour_id}", stem=f"{stop_id}-{secrets.token_hex(6)}")
     except UploadRejected as exc:
@@ -551,6 +577,23 @@ async def upload_stop_audio(
     await db.commit()  # old file is kept on disk (orphaned) so a rollback or a stale app never loses audio
     await db.refresh(stop)
     return AdminStopOut.model_validate(stop)
+
+
+@router.get("/tours/{tour_id}/stops/{stop_id}/audio", response_class=FileResponse,
+            responses={200: {"content": {"audio/mpeg": {}}}})
+async def preview_stop_audio(
+    tour_id: uuid.UUID,
+    stop_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    """Authenticated admin narration preview; no permanent public URL is issued."""
+    stop = await _get_stop(db, tour_id, stop_id)
+    path = resolve_media_file(f"audio/{stop.audio_filename}") if stop.audio_filename else None
+    if path is None:
+        raise _api_error(404, "AUDIO_NOT_FOUND", "No narration is attached.")
+    if os.path.getsize(path) > settings.MAX_AUDIO_UPLOAD_BYTES:
+        raise _api_error(413, "FILE_TOO_LARGE", "Narration exceeds the preview size limit.")
+    return FileResponse(path, media_type="audio/mpeg", headers={"Cache-Control": "private, no-store"})
 
 
 # ---------------------------------------------------------------- legacy upload (kept for the seed/CLI flow)

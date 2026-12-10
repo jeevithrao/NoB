@@ -16,19 +16,25 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
   const device = deviceId || `admin-${globalThis.crypto.randomUUID()}`
   let token = null, generation = 0, signingIn = false, signingOut = false
   const clear = () => { token = null; generation++ }
-  async function request(path, { method = 'GET', body, bearer = null } = {}) {
-    const headers = { Accept: 'application/json' }
+  async function request(path, { method = 'GET', body, bearer = null, multipart = false, audio = false, deadline = timeoutMs } = {}) {
+    const headers = { Accept: audio ? 'audio/mpeg' : 'application/json' }
     if (bearer) headers.Authorization = `Bearer ${bearer}`
-    if (body !== undefined) headers['Content-Type'] = 'application/json'
+    if (body !== undefined && !multipart) headers['Content-Type'] = 'application/json'
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    const timer = setTimeout(() => controller.abort(), deadline)
     try {
-      const res = await fetcher(root + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal })
+      const res = await fetcher(root + path, { method, headers, body: body === undefined ? undefined : multipart ? body : JSON.stringify(body), cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal })
+      if (audio && res.ok) {
+        if (!/^audio\/mpeg(?:;|$)/i.test(res.headers.get('Content-Type') || '')) throw new AdminError('Invalid audio response.')
+        const blob = await res.blob()
+        if (!blob.size || blob.size > 25 * 1024 * 1024) throw new AdminError('Audio preview exceeds the supported size or is empty.')
+        return blob
+      }
       if (res.status === 204) return null
       let data
       try { data = await res.json() } catch { throw new AdminError(res.ok ? 'Invalid API response.' : 'Server request failed.', res.status) }
       if (!res.ok) {
-        const conflict = res.status === 409 ? 'Draft changed, is live, or has existing purchases. Reload the walk before editing.' : null
+        const conflict = res.status === 413 ? 'Audio exceeds the upload limit.' : res.status === 415 ? 'The selected file is not a valid MP3.' : res.status === 409 ? 'Draft changed, is live, or has existing purchases. Reload the walk before editing.' : null
         const message = conflict || (res.status === 401 ? 'Sign-in failed or your session expired.' : res.status === 403 ? 'Administrator access is required.' : res.status === 429 ? 'Too many requests. Try again shortly.' : res.status === 422 ? 'Check the draft fields and try again.' : 'Server request failed. Please try again.')
         throw new AdminError(message, res.status)
       }
@@ -108,5 +114,40 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
       return rows
     })
   }
-  return Object.freeze({ login, logout, createDraft, updateDraft, neighbourhoods, isSignedIn: () => Boolean(token), tours: (limit = 25, offset = 0) => page('/admin/tours', limit, offset), tour, purchases: (limit = 25, offset = 0) => page('/admin/purchases', limit, offset), audit: (limit = 25, offset = 0) => page('/admin/audit', limit, offset) })
+  const stopPath = (tid, sid = null) => `/admin/tours/${checkedId(tid)}/stops${sid === null ? '' : `/${checkedId(sid)}`}`
+  const guard = (path, version) => {
+    if (!Number.isSafeInteger(version) || version < 1) throw new AdminError('A valid draft version is required.')
+    return `${path}?draft_version=${version}`
+  }
+  const stopFieldsOnly = body => {
+    const keys = ['name','lat','lng','trigger_radius_m','blurb','narrative_text']
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k=>!keys.includes(k))) throw new AdminError('Invalid stop fields.')
+    return body
+  }
+  const checkStop = (data, id = null) => {
+    if (!data || (id && data.id !== id)) throw new AdminError('Stop save could not be confirmed. Reload before retrying.')
+    checkedId(data.id)
+    return data
+  }
+  const createStop = (tid, version, body) => protectedGet(guard(stopPath(tid),version), {method:'POST',body:stopFieldsOnly(body)}).then(data=>checkStop(data))
+  const updateStop = (tid, sid, version, body) => protectedGet(guard(stopPath(tid,sid),version), {method:'PUT',body:stopFieldsOnly(body)}).then(data=>checkStop(data,sid))
+  const reorderStops = (tid, version, ids) => {
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > 200 || new Set(ids).size !== ids.length) throw new AdminError('Send every active stop once.')
+    ids.forEach(checkedId)
+    return protectedGet(guard(`${stopPath(tid)}/order`,version), {method:'PUT',body:{stop_ids:ids}}).then(data=>{
+      if (!Array.isArray(data) || data.length!==ids.length || data.some((s,i)=>s.id!==ids[i])) throw new AdminError('Stop order could not be confirmed. Reload before retrying.')
+      return data
+    })
+  }
+  const setArchived = (tid, sid, version, archive) => {
+    if (typeof archive !== 'boolean') throw new AdminError('Invalid archive action.')
+    return protectedGet(guard(`${stopPath(tid,sid)}/${archive?'archive':'restore'}`,version), {method:'POST'}).then(data=>checkStop(data,sid))
+  }
+  const uploadAudio = (tid, sid, version, file) => {
+    if (!(file instanceof Blob) || !file.size || file.size > 25*1024*1024 || !/\.mp3$/i.test(file.name || '')) throw new AdminError('Choose a nonempty MP3 file no larger than 25 MB.')
+    const data = new FormData(); data.append('file',file,file.name)
+    return protectedGet(guard(`${stopPath(tid,sid)}/audio`,version), {method:'POST',body:data,multipart:true,deadline:120000}).then(x=>checkStop(x,sid))
+  }
+  const previewAudio = (tid,sid) => protectedGet(`${stopPath(tid,sid)}/audio`,{audio:true,deadline:60000})
+  return Object.freeze({ login, logout, createDraft, updateDraft, neighbourhoods, createStop, updateStop, reorderStops, setArchived, uploadAudio, previewAudio, isSignedIn: () => Boolean(token), tours: (limit = 25, offset = 0) => page('/admin/tours', limit, offset), tour, purchases: (limit = 25, offset = 0) => page('/admin/purchases', limit, offset), audit: (limit = 25, offset = 0) => page('/admin/audit', limit, offset) })
 }

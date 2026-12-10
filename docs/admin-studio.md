@@ -1,6 +1,6 @@
-# NoB Admin Studio — CP1.2
+# NoB Admin Studio — CP1.3
 
-This checkpoint is draft-only; no publish, unpublish, live-edit, stop or audio mutation UI is enabled. The prior read-only screens for audit history and purchases are retained.
+This checkpoint is draft-only; no publish, unpublish or live-edit UI is enabled. The prior read-only screens for audit history and purchases are retained.
 
 ## Running the admin UI locally
 
@@ -28,4 +28,12 @@ Open http://localhost:4174 and sign in with a dedicated development administrato
 
 Playwright Chromium must be installed. Mock tests do not prove actual API compatibility; CI runs real PostgreSQL regressions and a live browser test that creates and edits a draft in the disposable database only. Do not deploy until CI and the security gate pass. The remaining moderate npm findings must be assessed before release.
 
-Next: draft stop management, audio preview/upload, route editor and GPX import, walker preview and publishing. Live modifications remain deferred until immutable walk-version safety is verified.
+Next: route editor and GPX import, walker preview and publishing. Live modifications remain deferred until immutable walk-version safety is verified.
+
+## Draft stop and audio manager
+
+Open an editable draft, then choose Manage draft stops. Add or edit coordinates, radius, blurb and narration text. Reorder by dragging a handle or using up/down controls, then explicitly save. Archive and restore preserve stop identities. Active stop count is limited to 200 in the guarded studio path.
+
+Every studio stop mutation sends draft_version and is checked inside the tour row lock. Archived stops cannot be edited or receive audio through guarded operations. Existing unguarded legacy admin calls retain their contract. No new migration or public walker changes. Audio uploads use multipart MP3, at most 25 MB in the UI, with server-side validation. Replacement retains old media files. Audio preview requires an admin bearer token, returns private/no-store audio, and is played from a temporary blob URL. Preview decoding has a generated silence fixture; no production audio is used.
+
+Run python admin/tests/stop_browser_test.py for isolated browser tests. The real CI live test creates a disposable draft, exercises stop edits, order, archival, restoration and MP3 upload/decoding. No production writes.
