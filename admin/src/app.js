@@ -34,6 +34,7 @@ function renderLogin() {
   const form = el('form', { on: { submit: async e => {
     e.preventDefault(); if (authBusy) return
     authBusy = true; state.notice = ''; submit.disabled = true; submit.textContent = 'Signing in…'
+    root.querySelector('[role="alert"]')?.remove()
     const secret = password.value; password.value = ''; email.disabled = true; password.disabled = true
     try { state.user = await api.login(email.value, secret); state.notice = ''; await loadSection() }
     catch (error) { reset(); state.notice = error.message; }

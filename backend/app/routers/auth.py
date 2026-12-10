@@ -3,6 +3,7 @@
 Endpoints:
   POST /auth/signup          — email/password registration
   POST /auth/login           — email/password login
+  POST /auth/admin/login     — admin-only email/password login
   POST /auth/google          — Google Sign-In (Phase 2)
   POST /auth/request-otp     — request a 6-digit email OTP (Phase 2)
   POST /auth/verify-otp      — verify OTP and get tokens (Phase 2)
@@ -135,6 +136,22 @@ async def login(body: LoginRequest, request: Request, db: AsyncSession = Depends
     if user is None or not verify_password(body.password, user.password_hash):
         raise _api_error(status.HTTP_401_UNAUTHORIZED, "INVALID_CREDENTIALS", "Incorrect email or password.")
 
+    return await _issue_tokens(db, user, body.device_identifier)
+
+
+
+@router.post("/admin/login", response_model=TokenResponse)
+async def admin_login(body: LoginRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    """Reject non-admin accounts before issuing tokens or invalidating sessions."""
+    email = body.email.strip().lower()
+    # Share the normal login throttle: the new route must not double the guess budget.
+    await _throttle(request, "login", email)
+    result = await db.execute(select(User).where(func.lower(User.email) == email))
+    user = result.scalar_one_or_none()
+    if user is None or not verify_password(body.password, user.password_hash):
+        raise _api_error(status.HTTP_401_UNAUTHORIZED, "INVALID_CREDENTIALS", "Incorrect email or password.")
+    if user.role != "admin":
+        raise _api_error(status.HTTP_403_FORBIDDEN, "ADMIN_REQUIRED", "Admin role required.")
     return await _issue_tokens(db, user, body.device_identifier)
 
 

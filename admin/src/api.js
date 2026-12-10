@@ -1,7 +1,6 @@
 /** Admin API client. Access token is held only in this closure, never in browser storage.
- * Existing /auth/login issues a session for any valid account. Only the backend's
- * /admin/* authorization proves admin access. A separate admin-only auth endpoint
- * is recommended before launch to prevent non-admin login side effects.
+ * The dedicated admin login checks role before issuing tokens. The server-side
+ * /admin/* authorization probe remains a defense-in-depth check.
  */
 export class AdminError extends Error {
   constructor(message, status = 0) { super(message); this.name = 'AdminError'; this.status = status }
@@ -43,7 +42,7 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
     signingIn = true
     const attempt = ++generation
     try {
-      const result = await request('/auth/login', { method: 'POST', body: { email: email.trim(), password, device_identifier: device } })
+      const result = await request('/auth/admin/login', { method: 'POST', body: { email: email.trim(), password, device_identifier: device } })
       if (result?.user?.role !== 'admin' || typeof result.access_token !== 'string' || !result.access_token) throw new AdminError('Administrator access is required.', 403)
       // Verify server-enforced authorization before committing a token to the admin session.
       const probe = await request('/admin/tours?limit=1&offset=0', { bearer: result.access_token })

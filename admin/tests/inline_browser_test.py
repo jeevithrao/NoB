@@ -20,7 +20,7 @@ window.fetch=async(url,opt)=>{
   const u=new URL(url),path=u.pathname.replace(/^\/api/,''),mode=window.mode;
   window.calls.push({method:opt.method,path,auth:opt.headers.Authorization??null});
   const res=(x,status=200)=>new Response(status===204?null:JSON.stringify(x),{status});
-  if(path==='/auth/login'){
+  if(path==='/auth/admin/login'){
     const b=JSON.parse(opt.body);if(b.password!=='test-only')return res({},401);
     if(b.email!=='admin@example.test'||!b.device_identifier.startsWith('admin-'))throw Error('Bad login contract');
     return res({access_token:'fixture-token',refresh_token:'fixture-refresh',user:{role:mode.role,email:b.email,full_name:'Admin Tester'}});
@@ -68,7 +68,7 @@ with sync_playwright() as p:
     page.get_by_role('button',name='Audit log',exact=True).click();expect(page.get_by_text('tour.publish')).to_be_visible();mark('Audit log')
     mode(many=True);page.get_by_role('button',name='Walks',exact=True).click();expect(page.get_by_role('button',name='Next page')).to_be_enabled();page.get_by_role('button',name='Next page').click();expect(page.get_by_text('Page 2')).to_be_visible();expect(page.get_by_role('button',name='Next page')).to_be_disabled();page.get_by_role('button',name='Previous page').click();expect(page.get_by_text('Page 1')).to_be_visible();mode(many=False);mark('Pagination boundaries')
     page.set_viewport_size({'width':390,'height':844});page.get_by_role('button',name='Walks',exact=True).click();expect(page.get_by_role('button',name='Gandhi Bazaar')).to_be_visible();assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1');page.emulate_media(reduced_motion='reduce');assert page.get_by_role('button',name='Sign out').evaluate("el=>getComputedStyle(el).transitionDuration==='0s'");mark('Mobile width and reduced motion')
-    assert page.evaluate("calls.every(c=>c.method==='GET'||['/auth/login','/auth/logout'].includes(c.path))");mark('No content mutation requests')
+    assert page.evaluate("calls.every(c=>c.method==='GET'||['/auth/admin/login','/auth/logout'].includes(c.path))");mark('No content mutation requests')
     boot();login_visible();assert page.evaluate('storageReads===0');mark('Fresh document has no remembered session')
     login();heading('Walks');mode(expire=True);page.get_by_role('button',name='Audit log',exact=True).click();login_visible();expect(page.get_by_role('alert')).to_contain_text('session expired');mode(expire=False);mark('Expired session clears UI')
     login();heading('Walks');mode(logoutFail=True);page.get_by_role('button',name='Sign out').click();login_visible();expect(page.get_by_role('alert')).to_contain_text('Server logout could not be confirmed');mode(logoutFail=False);mark('Logout failure clears local state')

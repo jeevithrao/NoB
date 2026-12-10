@@ -27,7 +27,7 @@ try:
             headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type','Access-Control-Allow-Methods':'GET,POST,OPTIONS','Cache-Control':'no-store'}
             def send(data,status=200): route.fulfill(status=status,headers=headers,content_type='application/json',body='' if status==204 else json.dumps(data))
             if req.method=='OPTIONS': return send({},204)
-            if path=='/auth/login':
+            if path=='/auth/admin/login':
                 payload=req.post_data_json
                 assert payload['email']=='admin@example.test' and payload['device_identifier'].startswith('admin-')
                 if payload['password']!='test-only': return send({},401)
@@ -59,7 +59,7 @@ try:
         page.goto(url); login_visible(); assert not calls; mark('Unauthenticated UI makes no API call')
         login('wrong'); expect(page.get_by_role('alert')).to_contain_text('Sign-in failed'); login_visible(); mark('Invalid credentials rejected')
         mode['role']='user'; login(); expect(page.get_by_role('alert')).to_contain_text('Administrator access'); login_visible(); mark('Non-admin denied in UI')
-        mode['role']='admin';mode['probe_denied']=True;login();expect(page.get_by_role('alert')).to_contain_text('Administrator access');mode['probe_denied']=False;mark('Server authorization failure denies access')
+        mode['role']='admin';mode['probe_denied']=True;login();login_visible();expect(page.get_by_role('alert')).to_contain_text('Administrator access');mode['probe_denied']=False;mark('Server authorization failure denies access')
         login();heading('Walks');expect(page.get_by_role('button',name='Gandhi Bazaar')).to_be_visible();mark('Admin login and live/draft walk list')
         assert page.evaluate('localStorage.length===0 && sessionStorage.length===0'); assert not ctx.cookies();mark('No tokens in local/session storage or cookies')
         assert page.evaluate('window.xss===undefined');expect(page.get_by_text('Cubbon Park <script>window.xss=1</script>',exact=True)).to_be_visible();mark('Server text rendered literally, no script injection')
@@ -74,7 +74,7 @@ try:
         login();heading('Walks');mode['logout_fail']=True;page.get_by_role('button',name='Sign out').click();login_visible();expect(page.get_by_role('alert')).to_contain_text('Server logout could not be confirmed');mode['logout_fail']=False;mark('Logout clears local state even when server fails')
         login();heading('Walks');page.get_by_role('button',name='Sign out').click();login_visible();mark('Successful logout')
         assert not errors, errors
-        assert all(m in ('GET','OPTIONS') or path in ('/auth/login','/auth/logout') for m,path,_ in calls)
+        assert all(m in ('GET','OPTIONS') or path in ('/auth/admin/login','/auth/logout') for m,path,_ in calls)
         mark('No unexpected page errors or content mutation requests')
         browser.close()
 finally:
