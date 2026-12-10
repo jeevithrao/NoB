@@ -1,0 +1,56 @@
+name: dependency-candidate
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/dependency-candidate.yml'
+      - 'frontend/**'
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Resolve candidate dependency versions without lifecycle scripts
+        working-directory: frontend
+        run: |
+          npm install --package-lock-only --ignore-scripts --save-dev --save-exact vite@7.3.8 vite-plugin-pwa@2.0.0
+          npm update --package-lock-only --ignore-scripts cross-spawn terser serialize-javascript
+          npm audit --json > audit-candidate-full.json || true
+          npm audit --omit=dev --json > audit-candidate-production.json || true
+          npm ci
+      - name: Build production PWA and verify offline shell artifacts
+        working-directory: frontend
+        env:
+          VITE_API_URL: ''
+        run: |
+          npm run build
+          test -s dist/sw.js
+          test -s dist/manifest.webmanifest
+          test -s dist/index.html
+      - name: Browser regression with candidate dependencies
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+          bash scripts/ci-browser.sh prototype
+      - name: Enforce security gate
+        run: python3 scripts/audit_gate.py frontend/audit-candidate-full.json frontend/audit-candidate-production.json
+      - name: Preserve candidate lock and audit reports for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-candidate
+          path: |
+            frontend/package.json
+            frontend/package-lock.json
+            frontend/audit-candidate-full.json
+            frontend/audit-candidate-production.json
+            ci-logs/
+          if-no-files-found: error
