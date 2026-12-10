@@ -16,8 +16,8 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",
-    "vite": "^5.4.11",
-    "vite-plugin-pwa": "^0.20.5",
+    "vite": "7.3.8",
+    "vite-plugin-pwa": "2.0.0",
     "workbox-build": "^7.4.1",
     "workbox-window": "^7.4.1"
   }
