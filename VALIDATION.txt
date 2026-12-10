@@ -1,0 +1,9 @@
+NoB review candidate — actual checks, 2026-12-10
+PASS 16/16 Node admin API unit tests (mocked fetch)
+PASS 19/19 Chromium isolated UI scenarios (actual app JS/CSS inlined in about:blank; deterministic fetch mock; not HTTP module loading or live backend)
+PASS 11/11 pytest audit gate unit tests (synthetic reports)
+PASS JS syntax for admin source modules; Python syntax for three admin browser scripts; bash syntax; YAML parse of CI/Compose; all four CI jobs present
+PASS refusal of invalid script mode and mismatched asynchronous database URL
+BLOCKED: full mocked HTTP browser test navigation returned ERR_BLOCKED_BY_ADMINISTRATOR in this execution environment; the inline fixture passed separately. Docker and psql unavailable here; npm registry and direct GitHub git network inaccessible. No actual Docker, npm audit, React build, real PostgreSQL, backend regression, live admin test, or physical device test executed in this turn. CI workflows prepared but not run.
+KNOWN: Existing /auth/login issues sessions before UI role check; dedicated server-side admin authentication required before launch. Page-local filtering and counts only. No admin content writes implemented.
+APPROVAL: Review candidate only. GitHub access not tested via a write operation because user requires approval before writes. No remote or user-local files were modified. No production approval.
