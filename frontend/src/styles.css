@@ -1626,3 +1626,51 @@ button.toggle::before { content: ''; position: absolute; inset: -12px -4px; }   
 }
 .srow:not([role="button"]), .avatar-ring, .stamp-slot[role="img"], .ticket-card, .ticket-perf, .ticket-qr-section { cursor: default; }
 .explore-chips-wrap { scroll-padding-left: 14px; }
+
+/* NoB UX polish — additive, no palette or navigation changes. */
+.phone, .nav-row { -webkit-tap-highlight-color: transparent; }
+.phone :is(button, a, [role="button"], [role="radio"], .leaflet-container),
+.nav-row button { -webkit-tap-highlight-color: transparent; }
+/* Pointer focus is not keyboard focus. Text inputs keep their own focus styles. */
+.phone :is(button, a, [role="button"], [role="radio"]):focus:not(:focus-visible),
+.nav-row button:focus:not(:focus-visible) { outline: none; }
+.phone :is(button, a, [role="button"], [role="radio"]):focus-visible,
+.nav-row button:focus-visible { outline: 3px solid var(--color-ink) !important; outline-offset: 2px; }
+.phone .stack-card:focus-visible, .phone .tab-item:focus-visible { outline-offset: -3px; }
+/* Respect the existing stacked card layout; make browsing discoverable without swiping. */
+.stack-wrap { touch-action: pan-y; }
+.nob-featured-controls { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 0 0 4px; }
+.nob-featured-controls .stack-dots { margin: 0; }
+.nob-featured-indicator { display: grid; justify-items: center; gap: 6px; flex: 1; max-width: 150px; }
+.nob-featured-count { font: 600 12px var(--font-ui); color: var(--color-stone); font-variant-numeric: tabular-nums; }
+.nob-carousel-btn { display: grid; place-items: center; width: 44px; height: 44px; flex: 0 0 44px; border-radius: 50%; border: 1px solid rgba(46,37,32,.25); background: var(--paper); color: var(--color-ink); transition: background-color 160ms, transform 160ms, border-color 160ms; }
+.nob-carousel-btn:disabled { opacity: .4; cursor: default; }
+.nob-carousel-btn:not(:disabled):active { transform: scale(.94); background: var(--bg); }
+.nob-featured-empty { padding: 20px 14px; text-align: center; color: var(--text-soft); border: 1px dashed rgba(46,37,32,.28); border-radius: 8px; font-size: 13px; line-height: 1.5; }
+/* Art Deco-inspired detail, limited to editorial headings and the existing stamp. */
+.stack-label { display: flex; align-items: center; gap: 9px; }
+.stack-label::after { content: ''; height: 1px; flex: 1; background: linear-gradient(90deg, var(--color-rust), transparent); opacity: .35; }
+.complete-stamp { box-shadow: 0 0 0 4px var(--paper), 0 0 0 5px rgba(139,74,44,.24); }
+/* Blueprint-style route detail, without altering Leaflet or GPS events. */
+.walk-line-track { font-variant-numeric: tabular-nums; }
+.wl-line { background: repeating-linear-gradient(90deg, rgba(46,37,32,.24) 0 4px, transparent 4px 7px); }
+.walk-hc .wl-line { background: repeating-linear-gradient(90deg, rgba(46,37,32,.35) 0 4px, transparent 4px 7px); }
+.nob-audio-state { display: flex; align-items: center; gap: 6px; }
+.nob-audio-state::before { content: ''; flex: 0 0 7px; height: 7px; border: 1px solid var(--color-rust); border-radius: 50%; }
+.nob-audio-state.is-playing::before { background: var(--color-rust); }
+/* Motion stays local to actions, never to the map or moving GPS markers. */
+.explore-card .photo, .card-img .photo { transition: opacity 220ms ease, transform 280ms cubic-bezier(.22,.61,.36,1); }
+@media (hover: hover) and (pointer: fine) {
+  .explore-card:hover .photo, .stack-card[tabindex="0"]:hover .photo { transform: scale(1.035); }
+  .nob-carousel-btn:not(:disabled):hover { border-color: var(--color-rust); background: var(--bg); }
+}
+.explore-search-input:focus ~ .explore-chips-wrap { opacity: 1; }
+.explore-clear { min-height: 44px; padding-inline: 8px; }
+.explore-count { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) {
+  .nob-carousel-btn, .explore-card .photo, .card-img .photo { transition: none !important; }
+  .nob-carousel-btn:not(:disabled):active, .explore-card:hover .photo, .stack-card[tabindex="0"]:hover .photo { transform: none; }
+}
+@media (forced-colors: active) {
+  .phone :is(button, a, [role="button"], [role="radio"]):focus-visible, .nav-row button:focus-visible { outline-color: Highlight !important; }
+}

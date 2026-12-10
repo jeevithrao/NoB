@@ -766,28 +766,45 @@ const cardStyle = (off, n) =>
 function Home({ go, openNb, startWalk }) {
   const [cur, setCur] = useState(0)
   const [booking, setBooking] = useState(null)
-  const startX = useRef(null)
+  const startPoint = useRef(null)
   const moved = useRef(false)
   const wrapRef = useRef(null)
   const unread = notificationsData.filter(n => n.unread).length
   useEffect(() => {
-    const end = x => {
-      if (startX.current == null) return
-      const dx = x - startX.current
-      startX.current = null
-      if (Math.abs(dx) > 40) { moved.current = true; setCur(c => (dx < 0 ? Math.min(c + 1, walks.length - 1) : Math.max(c - 1, 0))) }
+    const end = (x, y) => {
+      if (!startPoint.current) return
+      const dx = x - startPoint.current.x
+      const dy = y - startPoint.current.y
+      startPoint.current = null
+      if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+        moved.current = true
+        setCur(c => Math.max(0, Math.min(Math.max(0, walks.length - 1), c + (dx < 0 ? 1 : -1))))
+      }
     }
-    const mu = e => end(e.clientX)
-    const te = e => end(e.changedTouches[0].clientX)
+    const mu = e => end(e.clientX, e.clientY)
+    const te = e => { const p = e.changedTouches[0]; if (p) end(p.clientX, p.clientY) }
+    const cancel = () => { startPoint.current = null; moved.current = false }
     document.addEventListener('mouseup', mu)
     document.addEventListener('touchend', te)
-    return () => { document.removeEventListener('mouseup', mu); document.removeEventListener('touchend', te) }
+    document.addEventListener('touchcancel', cancel)
+    window.addEventListener('blur', cancel)
+    return () => {
+      document.removeEventListener('mouseup', mu)
+      document.removeEventListener('touchend', te)
+      document.removeEventListener('touchcancel', cancel)
+      window.removeEventListener('blur', cancel)
+    }
   }, [])
   // keep keyboard focus on the front card when arrow keys change it
   useEffect(() => { const w = wrapRef.current; if (w && w.contains(document.activeElement)) { const c = w.querySelector(`[data-i="${cur}"]`); c && c.focus({ preventScroll: true }) } }, [cur])
+  const selectFeatured = delta => {
+    moved.current = false
+    setCur(c => Math.max(0, Math.min(Math.max(0, walks.length - 1), c + delta)))
+  }
+  useEffect(() => { setCur(c => Math.min(c, Math.max(0, walks.length - 1))) }, [walks.length])
   const stackKeys = e => {
-    if (e.key === 'ArrowRight') { e.preventDefault(); setCur(c => Math.min(c + 1, walks.length - 1)) }
-    if (e.key === 'ArrowLeft') { e.preventDefault(); setCur(c => Math.max(c - 1, 0)) }
+    if (e.key === 'ArrowRight') { e.preventDefault(); selectFeatured(1) }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); selectFeatured(-1) }
   }
   return (
     <Phone tab="home" go={go} caption="Home — swipe cards · tap to get a walk" overlay={booking && <Sheet walk={booking} onClose={() => setBooking(null)} onStart={() => startWalk(booking)} />}>
@@ -804,13 +821,14 @@ function Home({ go, openNb, startWalk }) {
 
         <div className="stack-section">
           <div className="stack-label">Featured walks</div>
+          {walks.length > 0 ? <>
           <div className="stack-wrap" ref={wrapRef} role="group" aria-roledescription="carousel" aria-label="Featured walks" onKeyDown={stackKeys}>
             {walks.map((w, i) => (
               <div key={w.id} className="stack-card" data-i={i} style={cardStyle(i - cur, walks.length)}
                 role="button" tabIndex={i === cur ? 0 : -1} aria-hidden={i === cur ? undefined : true} aria-label={`Get ${w.t}, ${w.tag}, ${w.price}, ${w.distance}, ${w.duration}`}
                 onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setBooking(w) } }}
-                onMouseDown={e => { moved.current = false; startX.current = e.clientX }}
-                onTouchStart={e => { moved.current = false; startX.current = e.touches[0].clientX }}
+                onMouseDown={e => { moved.current = false; startPoint.current = { x: e.clientX, y: e.clientY } }}
+                onTouchStart={e => { moved.current = false; const p = e.touches[0]; if (p) startPoint.current = { x: p.clientX, y: p.clientY } }}
                 onClick={() => { if (moved.current) { moved.current = false; return } setBooking(w) }}>
                 <div className="card-img" style={{ background: w.bg }}>
                   <Photo slug={w.neighbourhood} fallback={<div className="card-icon">{w.icon}</div>} />
@@ -828,9 +846,15 @@ function Home({ go, openNb, startWalk }) {
               </div>
             ))}
           </div>
-          <div className="stack-dots" aria-hidden="true">{walks.map((w, i) => <div key={w.id} className={cx('stack-dot', i === cur && 'active')} />)}</div>
-          <span className="sr-only" aria-live="polite">Walk {cur + 1} of {walks.length}: {walks[cur].t}</span>
-          <div className="swipe-hint" style={{ marginTop: 6 }}>← swipe to browse →</div>
+          <div className="nob-featured-controls" role="group" aria-label="Browse featured walks">
+            <button className="nob-carousel-btn" type="button" aria-label="Previous featured walk" disabled={cur <= 0} onClick={() => selectFeatured(-1)}><Ic i={ArrowLeft} size={19} /></button>
+            <div className="nob-featured-indicator">
+              <span className="nob-featured-count" aria-live="polite" aria-atomic="true">{Math.min(cur + 1, walks.length)} / {walks.length}<span className="sr-only"> · {walks[cur]?.t || ''}</span></span>
+              <div className="stack-dots" aria-hidden="true">{walks.map((w, i) => <div key={w.id} className={cx('stack-dot', i === cur && 'active')} />)}</div>
+            </div>
+            <button className="nob-carousel-btn" type="button" aria-label="Next featured walk" disabled={cur >= walks.length - 1} onClick={() => selectFeatured(1)}><Ic i={ChevronRight} size={19} /></button>
+          </div>
+          </> : <div className="nob-featured-empty" role="status">New walks are being prepared. Explore again soon.</div>}
         </div>
 
         <div className="nbhood-strip-section">
@@ -865,7 +889,7 @@ const filterGroups = {
 }
 const emptyFilters = { neighbourhood: [], duration: [], price: [], theme: [] }
 function matches(w, q, f) {
-  if (q && ![w.t, w.tag, w.theme].some(s => s.toLowerCase().includes(q))) return false
+  if (q && ![w.t, w.tag, w.theme, w.neighbourhood].some(s => String(s ?? '').toLowerCase().includes(q))) return false
   if (f.neighbourhood.length && !f.neighbourhood.includes(w.tag)) return false
   if (f.theme.length && !f.theme.includes(w.theme)) return false
   if (f.price.length) {
@@ -881,14 +905,13 @@ function matches(w, q, f) {
   return true
 }
 function Explore({ go, openWalk }) {
-  const [loading, setLoading] = useState(true)
   const [val, setVal] = useState('')
-  const [q, setQ] = useState('')
+  const q = val.trim().toLowerCase()
   const [f, setF] = useState(emptyFilters)
-  useEffect(() => { const t = setTimeout(() => setLoading(false), 600); return () => clearTimeout(t) }, [])
-  useEffect(() => { const t = setTimeout(() => setQ(val.trim().toLowerCase()), 150); return () => clearTimeout(t) }, [val])
+  // Catalogue is already hydrated by App. Do not show a synthetic loading delay.
+  const loading = false
   const toggle = (g, o) => setF(p => ({ ...p, [g]: p[g].includes(o) ? p[g].filter(x => x !== o) : [...p[g], o] }))
-  const clear = () => { setF(emptyFilters); setVal(''); setQ('') }
+  const clear = () => { setF(emptyFilters); setVal('') }
   const active = Object.values(f).some(a => a.length) || !!q
   const visible = walks.filter(w => matches(w, q, f))   // non-matching walks are removed, so results reflow
   return (
@@ -914,7 +937,7 @@ function Explore({ go, openWalk }) {
           {loading ? [0, 1, 2, 3].map(i => <div key={i} className="skeleton" style={{ height: 145, borderRadius: 10 }} />) : (
             <>
               {visible.map((w, i) => (
-                <div key={w.id} className="explore-card stagger-item" role="button" tabIndex={0} style={{ animationDelay: i * 40 + 'ms' }}
+                <div key={w.id} className="explore-card stagger-item" role="button" tabIndex={0} style={{ animationDelay: Math.min(i, 5) * 35 + 'ms' }}
                   onClick={() => openWalk(w)} onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), openWalk(w))}>
                   <div className="explore-card-img" style={{ background: w.bg }}>
                     <Photo slug={w.neighbourhood} fallback={<div className="explore-card-emoji">{w.icon}</div>} />
@@ -1567,7 +1590,7 @@ function WalkPlayer({ walk: w, go, live }) {
           </div>
         </div>
         <div className="audio-card">
-          <div className="audio-stop-label">NOW PLAYING · STOP {String(cur + 1).padStart(2, '0')}</div>
+          <div className={cx('audio-stop-label nob-audio-state', playing && !ended && 'is-playing')} role="status" aria-live="polite">{ended ? 'STORY FINISHED' : playing ? 'NOW PLAYING' : 'PAUSED'} · STOP {String(cur + 1).padStart(2, '0')}</div>
           <div className="audio-stop-name">{stop.n}</div>
           <div className="audio-prog-wrap">
             <input className="audio-seek" type="range" min={0} max={Math.round(total)} step={1} value={Math.round(t)} aria-label="Seek audio" aria-valuetext={`${fmtTime(t)} of ${fmtTime(total)}`}
@@ -1787,7 +1810,7 @@ function Complete({ walk: w, go, toPassport }) {
           <div className="display" style={{ fontSize: 24, fontWeight: 800, marginBottom: 4 }}>Walk complete.</div>
           <div style={{ fontSize: 13, color: 'var(--text-soft)', lineHeight: 1.5, marginBottom: 18 }}>
             {w.t}<br />
-            <span style={{ ...mono, fontSize: 11 }}>Tour locked · purchased once</span>
+            <span style={{ ...mono, fontSize: 11 }}>{sm?.offline ? 'Saved on this device · sync pending' : 'Tour locked · purchased once'}</span>
           </div>
           <div className="complete-stats">
             {(sm ? [[`${sm.stops_visited}/${sm.stop_count}`, 'Stops'], [`${sm.distance_km}km`, 'Walked'], [`${sm.duration_min}m`, 'Duration'], [sm.avg_rating == null ? '–' : Number(sm.avg_rating).toFixed(1) + ' ★', 'Avg rating']] : [[String(w.stops.length), 'Stops'], [w.distance.replace(' ', ''), 'Walked'], [w.duration.replace(' min', 'm'), 'Duration'], [w.rating + ' ★', 'Avg rating']]).map(([v, k]) => <div className="cstat" key={k}><div className="cv">{v}</div><div className="ck">{k}</div></div>)}
