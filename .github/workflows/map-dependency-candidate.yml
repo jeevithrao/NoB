@@ -1,0 +1,88 @@
+name: map-dependency-candidate
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/map-dependency-candidate.yml'
+      - 'frontend/src/offline-map-contract.js'
+      - 'frontend/tests/offline-map-contract.test.js'
+      - 'frontend/package*.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Resolve isolated exact dependency candidate
+        working-directory: frontend
+        run: |
+          npm ci
+          npm install --save-exact --ignore-scripts maplibre-gl@6.21.0 pmtiles@4.5.0
+          npm ci
+          npm test
+          npm audit --json > audit-map-full.json || true
+          npm audit --omit=dev --json > audit-map-production.json || true
+          python ../scripts/audit_gate.py audit-map-full.json audit-map-production.json
+      - name: Production build with candidate imports
+        working-directory: frontend
+        run: |
+          cat > map-candidate.html <<'EOF'
+          <!doctype html><html><head><meta charset="utf-8"></head><body><div id="map" style="width:320px;height:320px"></div><script type="module" src="/src/map-candidate.js"></script></body></html>
+          EOF
+          cat > src/map-candidate.js <<'EOF'
+          import maplibregl from 'maplibre-gl'
+          import 'maplibre-gl/dist/maplibre-gl.css'
+          import {Protocol, PMTiles} from 'pmtiles'
+          import {createLocalMapSource} from './offline-map-contract.js'
+          const sha='a'.repeat(64)
+          const m={schema:1,region:'bengaluru',revision:'fixture',format:'pmtiles-v3-mvt',layerSchema:'protomaps-v4',bounds:[77.4,12.8,77.8,13.2],minZoom:8,maxZoom:15,bytes:256,sha256:sha,path:'/maps/bengaluru/fixture/'+sha+'.pmtiles',attribution:'© OpenStreetMap contributors',license:'ODbL-1.0',sourceDate:'2026-12-01'}
+          const source=createLocalMapSource(m,new Blob([new Uint8Array(256)]))
+          const archive=new PMTiles(source)
+          const protocol=new Protocol()
+          protocol.add(archive)
+          maplibregl.addProtocol('pmtiles',protocol.tile)
+          const map=new maplibregl.Map({container:'map',center:[77.6,12.9],zoom:14,style:{version:8,sources:{},layers:[{id:'background',type:'background',paint:{'background-color':'#F0E8DB'}}]},attributionControl:false})
+          map.once('load',async()=>{const r=await source.getBytes(0,16);if(r.data.byteLength!==16)throw Error('local range read failed');window.candidateReady=true;map.remove();maplibregl.removeProtocol('pmtiles')})
+          EOF
+          cat > map-candidate.config.mjs <<'EOF'
+          import {defineConfig} from 'vite'
+          export default defineConfig({build:{outDir:'map-candidate-dist',rollupOptions:{input:'map-candidate.html'}}})
+          EOF
+          npx --no-install vite build --config map-candidate.config.mjs
+      - name: Chromium WebGL and PMTiles adapter smoke
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+          python -m http.server 4178 --bind 127.0.0.1 --directory frontend/map-candidate-dist > /tmp/map-candidate-server.log 2>&1 &
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:4178/map-candidate.html >/dev/null && break; sleep 1; done
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              browser=p.chromium.launch(args=['--use-angle=swiftshader','--enable-unsafe-swiftshader'])
+              ctx=browser.new_context()
+              ctx.route('**/*',lambda r:r.continue_() if r.request.url.startswith('http://127.0.0.1:4178/') else r.abort())
+              page=ctx.new_page()
+              errors=[]
+              page.on('pageerror',lambda e:errors.append(str(e)))
+              page.goto('http://127.0.0.1:4178/map-candidate.html')
+              page.wait_for_function('window.candidateReady===true',timeout=30000)
+              assert not errors,errors
+              browser.close()
+          print('PASS: MapLibre WebGL load, PMTiles protocol registration and local source range read')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: map-dependency-candidate
+          path: |
+            frontend/package.json
+            frontend/package-lock.json
+            frontend/audit-map-*.json
