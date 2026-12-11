@@ -434,7 +434,7 @@ async def refund_purchase(
       - not a completed purchase . 400 PURCHASE_NOT_COMPLETED
       - any stop visited, or walk completed ... 409 REFUND_NOT_ELIGIBLE
       - older than the window ... 409 REFUND_WINDOW_EXPIRED
-      - gateway failure ......... 502 GATEWAY_ERROR (nothing is changed; safe to retry)
+      - gateway failure ......... 502 GATEWAY_ERROR (local status unchanged; provider outcome may be uncertain)
     """
     purchase = await _owned_purchase(db, purchase_id, current_user, lock=True)
     sessions = (
