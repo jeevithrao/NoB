@@ -64,6 +64,8 @@ jobs:
           python admin/tests/stop_browser_test.py
           python admin/tests/route_browser_test.py
           python admin/tests/publication_browser_test.py
+      - name: Walker download storage unit tests
+        run: npm test --prefix frontend
       - name: Prototype production build and browser regression
         run: |
           VITE_API_URL= npm run build --prefix frontend

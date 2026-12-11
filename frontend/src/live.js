@@ -2,6 +2,7 @@
 // With it, `hydrate*` fetch from the API and swap the contents of the SAME arrays the screens already import,
 // so the screen code stays almost untouched. Screens re-render because App bumps a version after each hydrate.
 import { createApi, formatPrice } from './api'
+import { scopedAudioKey, commitDownload } from './download-store.js'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
 
 export const LIVE = Boolean(import.meta.env.VITE_API_URL)
@@ -121,27 +122,33 @@ export const lastWalk = { summary: null }
 // Download every stop's audio once, keep it in the Cache API (keyed WITHOUT the signature so a later,
 // freshly signed URL still hits it) and hand back playable blob URLs. This fixes two things at once:
 // signed URLs expire after an hour but a walk can run longer, and the walk works with no signal.
-export async function prepareAudio(stops, onProgress = () => {}) {
+export const releaseAudio = audio => Object.values(audio || {}).forEach(url => URL.revokeObjectURL(url))
+export async function prepareAudio(stops, onProgress = () => {}, { owner, tourId, contentVersion } = {}) {
   const store = typeof caches !== 'undefined' ? await caches.open('nob-audio-v1').catch(() => null) : null
+  if (!store && contentVersion != null) throw Object.assign(new Error('Offline audio storage is unavailable. Free some space or use a supported browser.'), { nob: true })
   const out = {}
   let done = 0
-  for (const s of stops) {
-    const url = api.mediaUrl(s.audioUrl)
-    const key = url.split('?')[0]
-    let res = store ? await store.match(key) : null
-    if (!res) {
-      let net
-      try { net = await fetch(url) } catch (e) { throw Object.assign(new Error(`Can't download the audio for "${s.n}". Check your connection and try again.`), { nob: true, network: true }) }
-      if (!net.ok) throw Object.assign(new Error(net.status === 404
-        ? `The audio for "${s.n}" is missing on the server. Ask the team to generate the walk audio.`
-        : `The audio for "${s.n}" could not be downloaded (error ${net.status}).`), { nob: true })
-      if (store) await store.put(key, net.clone())
-      res = net
+  try {
+    for (const s of stops) {
+      const url = api.mediaUrl(s.audioUrl)
+      const key = scopedAudioKey(url, owner, tourId, contentVersion)
+      let res = store ? await store.match(key) : null
+      if (!res) {
+        let net
+        try { net = await fetch(url) } catch (e) { throw Object.assign(new Error(`Can't download the audio for "${s.n}". Check your connection and try again.`), { nob: true, network: true }) }
+        if (!net.ok) throw Object.assign(new Error(net.status === 404
+          ? `The audio for "${s.n}" is missing on the server. Ask the team to generate the walk audio.`
+          : `The audio for "${s.n}" could not be downloaded (error ${net.status}).`), { nob: true })
+        if (store) await store.put(key, net.clone())
+        res = net
+      }
+      const blob = await res.blob()
+      if (!blob.size) throw Object.assign(new Error('An audio file is empty. Download the walk again.'), { nob: true })
+      out[s.id] = URL.createObjectURL(blob)
+      onProgress(++done, stops.length)
     }
-    out[s.id] = URL.createObjectURL(await res.blob())
-    onProgress(++done, stops.length)
-  }
-  return out
+    return out
+  } catch (e) { releaseAudio(out); throw e }
 }
 
 // Google Identity Services, loaded on demand (only when VITE_GOOGLE_CLIENT_ID is set).
@@ -202,9 +209,20 @@ const PKG = 'nob.pkg.', PENDING = 'nob.pending'
 const lsGet = k => { try { return JSON.parse(localStorage.getItem(k)) } catch { return null } }
 const lsSet = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)) } catch {} }
 const pkgKey = id => PKG + (profile.user?.id || 'anon') + '.' + id
-export const savePackage = (tourId, stops, session) => lsSet(pkgKey(tourId), { stops, sessionId: session?.id || null, stops_visited: session?.stops_visited || 0, savedAt: Date.now() })
+export const savePackage = (tourId, candidate, session, owner = profile.user?.id) => {
+  if (!owner || profile.user?.id !== owner) throw Object.assign(new Error('Sign in again before saving a walk.'), { nob: true })
+  return commitDownload(localStorage, pkgKey(tourId), candidate, session)
+}
 export const loadPackage = tourId => lsGet(pkgKey(tourId))
-export const dropPackage = async tourId => { lsSet(pkgKey(tourId), null) }
+export const dropPackage = async tourId => {
+  const owner = profile.user?.id, pkg = loadPackage(tourId)
+  lsSet(pkgKey(tourId), null)
+  // Versioned keys belong to a specific walker, tour and content version.
+  // Legacy URL-only cache entries may be shared: do not delete them here.
+  if (owner && pkg?.contentVersion != null) {
+    try { const c = await caches.open('nob-audio-v1'); for (const st of pkg.stops) await c.delete(scopedAudioKey(api.mediaUrl(st.audioUrl), owner, tourId, pkg.contentVersion)) } catch {}
+  }
+}
 export const isNetworkError = e => !!e && !e.status && (e instanceof TypeError || e.network === true)
 
 export const getPending = () => { const p = lsGet(PENDING); return p && p.userId === (profile.user?.id || 'anon') ? p : null }
@@ -237,9 +255,7 @@ export function syncPending() {
     if (p.completed) {
       await api.sessions.complete(p.sessionId)
       summary = await api.sessions.summary(p.sessionId)
-      const pkg = loadPackage(p.tourId)
       await dropPackage(p.tourId)
-      try { const c = await caches.open('nob-audio-v1'); for (const st of (pkg?.stops || [])) await c.delete(api.mediaUrl(st.audioUrl).split('?')[0]) } catch {}
     }
     clearPending()
     return summary

@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef, useLayoutEffect, useId, Fragment } from 'react'
 import L from 'leaflet'
+import { normalizeDownload, pickDownload, stageDownload } from './download-store.js'
 import 'leaflet/dist/leaflet.css'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
 import { REMOTE, WIKI, localPhoto, wikiImage, altFor } from './images'
-import { LIVE, api, profile, hydrateCatalog, hydrateUser, clearUserData, onSessionEnded, friendlyError, downloadJson, uid, lastWalk, prepareAudio, savePackage, loadPackage, walkRoute, dropPackage, addPending, syncPending, getPending, isNetworkError, GOOGLE_ID, loadGoogle, openCheckout } from './live'
+import { LIVE, api, profile, hydrateCatalog, hydrateUser, clearUserData, onSessionEnded, friendlyError, downloadJson, uid, lastWalk, prepareAudio, releaseAudio, savePackage, loadPackage, walkRoute, dropPackage, addPending, syncPending, getPending, isNetworkError, GOOGLE_ID, loadGoogle, openCheckout } from './live'
 import { User, Search, Bell, Home as HomeIcon, Compass, Settings as SettingsIcon, ArrowLeft, Eye, EyeOff, MapPin, Smartphone, CreditCard, Star, X, Lock, Play, Pause, Ticket, BookOpen, Download, Heart, MessageCircle, Map as MapIcon, CheckCircle2, Pencil, Trash2, FileText, Wallet, Mail, Info, LogOut, BarChart3, ChevronRight, WifiOff, Footprints, Languages, Activity, RotateCcw, RotateCw, Crosshair, Maximize2 } from 'lucide-react'
 const Ic = ({ i: I, size = 18 }) => <I size={size} strokeWidth={1.8} aria-hidden="true" />
 
@@ -1732,45 +1733,57 @@ function StartGate({ walk: w, stop, onStart, go }) {
 function Walk({ walk: w, go }) {
   const [st, setSt] = useState(LIVE ? { s: 'loading', msg: 'Preparing your walk…' } : { s: 'demo' })
   const [tryN, setTryN] = useState(0)
-  // The session (and so "walk started") only begins when the walker taps Start at the starting point.
-  const begin = async (stops, audio, saved) => {
+  const ownedAudio = useRef(null)
+  useEffect(() => () => releaseAudio(ownedAudio.current), [])
+  // Session pinning and offline event reconciliation are introduced together
+  // in the later CP2 checkpoint. This slice retains the legacy start API.
+  const begin = async (candidate, audio, owner) => {
     let session
     try {
       session = await api.sessions.start(w.id)
-      savePackage(w.id, stops, session)
+      savePackage(w.id, candidate, session, owner)
     } catch (e) {
-      if (!(isNetworkError(e) && saved)) throw e
+      if (!(isNetworkError(e) && candidate)) throw e
       const pend = getPending()
-      session = { id: (pend && pend.tourId === w.id && pend.sessionId) || saved.sessionId, stops_visited: saved.stops_visited, offline: true }
+      session = { id: (pend && pend.tourId === w.id && pend.sessionId) || candidate.sessionId, stops_visited: candidate.stops_visited, offline: true }
     }
-    setSt({ s: 'ready', live: { stops, audio, session } })
+    if (profile.user?.id !== owner) return
+    setSt({ s: 'ready', live: { stops: candidate.stops, audio, session, contentVersion: candidate.contentVersion ?? null, route: candidate.route ?? null } })
   }
   useEffect(() => {
     if (!LIVE) return
     let dead = false
+    releaseAudio(ownedAudio.current); ownedAudio.current = null
     setSt({ s: 'loading', msg: 'Preparing your walk…' })
     ;(async () => {
       try {
-        const saved = loadPackage(w.id)
-        let stops
+        const owner = profile.user?.id
+        if (!owner) throw Object.assign(new Error('Sign in before downloading a walk.'), { nob: true })
+        const saved = loadPackage(w.id), pending = getPending()
+        let fresh = null
         try {
-          const pkg = await api.tours.package(w.id)
-          stops = pkg.stops.map(x => ({ id: x.id, e: x.icon, n: x.name, d: x.blurb, coords: [x.lat, x.lng], radius: x.trigger_radius_m, audioUrl: x.audio_url }))
+          fresh = normalizeDownload(w.id, await api.tours.package(w.id))
         } catch (e) {
           if (!(isNetworkError(e) && saved)) throw e
-          stops = saved.stops   // offline: use the copy saved on this phone
         }
-        const audio = await prepareAudio(stops, (i, n) => { if (!dead) setSt({ s: 'loading', msg: `Downloading audio… ${i} of ${n}` }) })
-        if (dead) return
-        savePackage(w.id, stops, saved ? { id: saved.sessionId, stops_visited: saved.stops_visited } : null)
-        const resuming = (saved && saved.stops_visited > 0) || bookingsData.upcoming.some(b => b.walkName === w.t && b.walkStatus === 'in_progress')
-        if (resuming) await begin(stops, audio, saved)
-        else setSt({ s: 'gate', stops, audio, saved })
+        if (dead || profile.user?.id !== owner) return
+        const candidate = pickDownload(fresh, saved, pending, w.id)
+        const {saved: next,audio} = await stageDownload(candidate, {
+          prepare: c => prepareAudio(c.stops, (i,n) => { if (!dead) setSt({ s: 'loading', msg: `Downloading audio… ${i} of ${n}` }) }, {owner,tourId:w.id,contentVersion:c.contentVersion}),
+          commit: c => savePackage(w.id,c,null,owner),
+          isCurrent: () => !dead && profile.user?.id === owner,
+          release: releaseAudio,
+        })
+        if (dead || profile.user?.id !== owner) { releaseAudio(audio); return }
+        ownedAudio.current = audio
+        const resuming = Boolean(next.sessionId || next.stops_visited > 0 || bookingsData.upcoming.some(b => b.tourId === w.id && b.walkStatus === 'in_progress'))
+        if (resuming) await begin(next, audio, owner)
+        else setSt({ s: 'gate', candidate: next, audio, owner })
       } catch (e) { if (!dead) setSt({ s: 'error', e }) }
     })()
     return () => { dead = true }
   }, [w.id, tryN])
-  if (st.s === 'gate') return <StartGate walk={w} stop={st.stops[0]} go={go} onStart={() => begin(st.stops, st.audio, st.saved).catch(e => { setSt({ s: 'error', e }) })} />
+  if (st.s === 'gate') return <StartGate walk={w} stop={st.candidate.stops[0]} go={go} onStart={() => begin(st.candidate, st.audio, st.owner).catch(e => { setSt({ s: 'error', e }) })} />
   if (st.s === 'demo') return <WalkPlayer walk={w} go={go} />
   if (st.s === 'ready') return <WalkPlayer walk={w} go={go} live={st.live} />
   const e = st.e
