@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import smtplib
+import ssl
 from dataclasses import dataclass, field
 from email.message import EmailMessage as MimeMessage
 from typing import Protocol
@@ -58,7 +59,7 @@ class SmtpBackend:
         mime.set_content(message.body)
         with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as smtp:
             if settings.SMTP_USE_TLS:
-                smtp.starttls()
+                smtp.starttls(context=ssl.create_default_context())
             if settings.SMTP_USERNAME:
                 smtp.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD or "")
             smtp.send_message(mime)
@@ -73,10 +74,12 @@ def get_email_backend() -> EmailBackend:
         choice = settings.EMAIL_BACKEND
         if choice == "smtp":
             _backend = SmtpBackend()
-        elif choice == "memory":
+        elif choice == "memory" and settings.ENVIRONMENT == "development":
             _backend = MemoryBackend()
-        else:
+        elif choice == "console" and settings.ENVIRONMENT == "development":
             _backend = ConsoleBackend()
+        else:
+            raise RuntimeError("Unsupported email backend configuration")
     return _backend
 
 
