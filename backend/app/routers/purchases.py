@@ -42,7 +42,7 @@ async def _active_purchase(db: AsyncSession, user_id: uuid.UUID, tour_id: uuid.U
             Purchase.user_id == user_id,
             Purchase.tour_id == tour_id,
             Purchase.status.in_(["pending", "completed"]),
-        )
+        ).with_for_update(of=Purchase).execution_options(populate_existing=True)
     )
     return result.scalar_one_or_none()
 
