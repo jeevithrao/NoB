@@ -6645,7 +6645,7 @@
     },
     "/purchases/{purchase_id}/verify": {
       "post": {
-        "description": "Called by the app right after Razorpay Checkout succeeds, with the three\nvalues the SDK returns. The signature proves the payment, so the user gets\ninstant confirmation; the webhook later is a harmless no-op.",
+        "description": "Called by the app right after Razorpay Checkout succeeds, with the three\nvalues the SDK returns. Confirm capture and amount with the gateway before\ngranting access; a pending payment can be reconciled later.",
         "operationId": "verify_checkout_purchases__purchase_id__verify_post",
         "parameters": [
           {
