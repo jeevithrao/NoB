@@ -466,7 +466,7 @@ async def refund_purchase(
         await db.commit()
         purchase = await _owned_purchase(db, purchase_id, current_user, lock=True)
         try:
-            await payments.refund_payment(purchase.gateway_payment_id, purchase.amount_paise)
+            purchase.gateway_refund_id = await payments.refund_payment(purchase.gateway_payment_id, purchase.amount_paise)
         except payments.GatewayError as exc:
             raise _api_error(status.HTTP_502_BAD_GATEWAY, "GATEWAY_ERROR", str(exc))
 
