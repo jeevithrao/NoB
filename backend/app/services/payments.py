@@ -118,9 +118,20 @@ async def refund_payment(payment_id: str, amount_paise: int) -> None:
         async with _client() as client:
             resp = await client.post(f"/payments/{payment_id}/refund", json={"amount": amount_paise})
         resp.raise_for_status()
-    except httpx.HTTPError as exc:
+        refund = resp.json()
+        if (
+            not isinstance(refund, dict)
+            or not isinstance(refund.get("id"), str)
+            or not refund["id"]
+            or refund.get("payment_id") != payment_id
+            or type(refund.get("amount")) is not int
+            or refund["amount"] != amount_paise
+            or refund.get("status") != "processed"
+        ):
+            raise ValueError("Refund not confirmed as processed")
+    except (httpx.HTTPError, ValueError) as exc:
         logger.error("Razorpay refund failed for payment %s: %s", payment_id, exc)
-        raise GatewayError("The refund could not be processed. Please try again.") from exc
+        raise GatewayError("Refund outcome could not be confirmed. Contact support before retrying.") from exc
 
 
 def checkout_config(purchase: Purchase) -> dict:
