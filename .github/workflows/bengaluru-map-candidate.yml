@@ -5,6 +5,9 @@ on:
       - '.github/workflows/bengaluru-map-candidate.yml'
       - 'scripts/build_bengaluru_map.py'
       - 'scripts/test_build_bengaluru_map.py'
+      - 'frontend/src/offline-map-*.js'
+      - 'frontend/tests/offline-map-*.test.js'
+      - 'frontend/e2e/offline_map_storage.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,6 +41,18 @@ jobs:
           if(blob.length!==manifest.bytes||createHash('sha256').update(blob).digest('hex')!==manifest.sha256)throw Error('Archive integrity mismatch')
           console.log('PASS: actual archive and frontend manifest contract')
           JS
+      - name: Actual archive browser storage regression
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+          mkdir -p map-release/src
+          cp frontend/src/offline-map-contract.js frontend/src/offline-map-store.js map-release/src/
+          printf '<!doctype html><title>NoB offline map storage test</title>' > map-release/index.html
+          python -m http.server 4179 --bind 127.0.0.1 --directory map-release > /tmp/map-storage-server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; rm -rf map-release/src map-release/index.html' EXIT
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:4179/ >/dev/null && break; sleep 1; done
+          python frontend/e2e/offline_map_storage.py
       - uses: actions/upload-artifact@v4
         with:
           name: bengaluru-pilot-map
