@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useLayoutEffect, useId, Fragment } from 'react'
 import L from 'leaflet'
-import { normalizeDownload, pickDownload, stageDownload } from './download-store.js'
+import { normalizeDownload, pickDownload, stageDownload, mapGeometry } from './download-store.js'
 import 'leaflet/dist/leaflet.css'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
 import { REMOTE, WIKI, localPhoto, wikiImage, altFor } from './images'
@@ -1384,14 +1384,16 @@ const STORY_SECS = 220   // PLACEHOLDER: every stop's audio is 3:40 until real a
 const pinIcon = (i, state) => L.divIcon({ className: `wmark ${state}`, html: `<span>${i + 1}</span>`, iconSize: [32, 32], iconAnchor: [16, 16] })
 
 // Real map (Leaflet + OpenStreetMap tiles, no API key). Draws the route, numbered stops and, if allowed, the walker.
-function WalkMap({ stops, cur, user, locOff }) {
+function WalkMap({ stops, route, cur, user, locOff }) {
   const reduced = useReducedMotion()
   const el = useRef(null)
   const map = useRef(null)
   const marks = useRef([])
   const me = useRef(null)
   const [tilesOk, setTilesOk] = useState(true)
-  const pts = stops.map(s => s.coords)
+  const geometry = mapGeometry(stops, route)
+  const fitPoints = geometry.bounds
+  const fallback = geometry.source === 'straight'
   useEffect(() => {
     const m = L.map(el.current, { zoomControl: false, scrollWheelZoom: false, attributionControl: true, zoomSnap: 0.1, zoomDelta: 0.5, zoomAnimation: !reduced, fadeAnimation: !reduced, markerZoomAnimation: !reduced })
     map.current = m
@@ -1399,17 +1401,19 @@ function WalkMap({ stops, cur, user, locOff }) {
     let errs = 0
     tiles.on('tileerror', () => { if (++errs >= 3) setTilesOk(false) })
     tiles.on('tileload', () => { errs = 0; setTilesOk(true) })
-    const casing = L.polyline(pts, { color: '#2E2520', weight: 8, opacity: .9, lineJoin: 'round' }).addTo(m)   // dark casing
-    const line = L.polyline(pts, { color: '#E8845F', weight: 4, opacity: 1, lineJoin: 'round' }).addTo(m)     // route
-    // straight line first, then the real walking route along the streets once we have it
-    let gone = false
-    if (LIVE) walkRoute(pts, { persist: true }).then(r => { if (r && !gone && map.current) { casing.setLatLngs(r.line); line.setLatLngs(r.line) } })
+    // The package is the authority for this walk. Never recalculate its route.
+    if (geometry.line.length > 1) {
+      const dash = fallback ? '5 8' : null
+      L.polyline(geometry.line, { color: '#2E2520', weight: 8, opacity: .9, lineJoin: 'round', dashArray: dash, smoothFactor: 0, interactive: false }).addTo(m)
+      L.polyline(geometry.line, { className: 'nob-active-route', color: '#E8845F', weight: 4, opacity: 1, lineJoin: 'round', dashArray: dash, smoothFactor: 0, interactive: false }).addTo(m)
+    }
     marks.current = stops.map((s, i) => L.marker(s.coords, { icon: pinIcon(i, 'todo'), keyboard: false, interactive: false }).addTo(m))
-    m.fitBounds(L.latLngBounds(pts), { padding: [30, 30] })
+    const fitRoute = () => { if (fitPoints.length) m.fitBounds(L.latLngBounds(fitPoints), { padding: [30, 30], maxZoom: 18, animate: false }) }
+    fitRoute()
     // the container is sized by flex layout after mount: re-measure and re-fit whenever its size changes
-    const ro = new ResizeObserver(() => { m.invalidateSize(); m.fitBounds(L.latLngBounds(pts), { padding: [30, 30], animate: false }) })
+    const ro = new ResizeObserver(() => { m.invalidateSize(); fitRoute() })
     ro.observe(el.current)
-    return () => { gone = true; ro.disconnect(); m.remove(); map.current = null; me.current = null }
+    return () => { ro.disconnect(); m.remove(); map.current = null; me.current = null }
   }, [])
   useEffect(() => { marks.current.forEach((mk, i) => mk.setIcon(pinIcon(i, i < cur ? 'done' : i === cur ? 'now' : 'todo'))) }, [cur])
   useEffect(() => {
@@ -1418,11 +1422,12 @@ function WalkMap({ stops, cur, user, locOff }) {
     if (!me.current) me.current = L.marker(user, { icon: L.divIcon({ className: 'wuser', html: '<i></i>', iconSize: [22, 22], iconAnchor: [11, 11] }), keyboard: false, interactive: false, zIndexOffset: 1000 }).addTo(m)
     else me.current.setLatLng(user)
   }, [user])
-  const fit = () => map.current && map.current.fitBounds(L.latLngBounds(pts), { padding: [30, 30] })
+  const fit = () => map.current && fitPoints.length && map.current.fitBounds(L.latLngBounds(fitPoints), { padding: [30, 30], maxZoom: 18, animate: !reduced })
   const locate = () => map.current && user && map.current.setView(user, 17)
   return (
-    <div className="walk-map-live" role="region" aria-label="Walk map">
+    <div className="walk-map-live" role="region" aria-label="Walk map" data-route-source={geometry.source}>
       <div ref={el} className="walk-map-canvas" />
+      {LIVE && fallback && <div className="nob-route-fallback" role="status">Straight-line stop guide · not walking directions</div>}
       {locOff && <div className="map-chip" role="status"><MapPin size={13} aria-hidden="true" /> Location is off: showing the route only</div>}
       {!tilesOk && <div className="map-offline" role="status"><WifiOff size={13} aria-hidden="true" /> No map tiles (offline)</div>}
       <div className="map-btns">
@@ -1579,7 +1584,7 @@ function WalkPlayer({ walk: w, go, live }) {
           onEnded={() => { setAudioDone(true); setPlaying(false); queue('audio_finished', stop.id) }} />}
         <div className={cx('gps-banner', gps && 'show')} role="status"><Ic i={WifiOff} size={15} /> Signal lost — we'll resume when you're back in range</div>
         <div className="walk-hdr"><span className="wname">{w.t}</span><span className="wpill">Stop {cur + 1} / {stops.length}</span></div>
-        <WalkMap stops={stops} cur={cur} user={user} locOff={loc === 'denied' || loc === 'unavailable'} />
+        <WalkMap stops={stops} route={live?.route} cur={cur} user={user} locOff={loc === 'denied' || loc === 'unavailable'} />
         <div className="walk-line-wrap">
           <div className="walk-line-track">
             {stops.map((_, i) => (

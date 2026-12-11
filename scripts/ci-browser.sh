@@ -53,4 +53,5 @@ if [[ $mode == live ]]; then
   wait_http http://localhost:4174/ "${pids[-1]}"
   export NOB_ADMIN_URL=http://localhost:4174
   python admin/tests/live_test.py | tee ci-logs/admin-live.log
+  python frontend/e2e/saved_route.py | tee ci-logs/saved-route-live.log
 fi

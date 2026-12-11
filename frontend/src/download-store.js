@@ -52,3 +52,11 @@ export async function stageDownload(candidate,{prepare,commit,isCurrent=()=>true
     return {saved,audio}
   }catch(e){release(audio);throw e}
 }
+
+// Leaflet expects [latitude, longitude]; GeoJSON stores the opposite order.
+export function mapGeometry(stops,route){
+  const stopPoints=stops.map(s=>s.coords).filter(p=>Array.isArray(p)&&p.length===2&&validPoint([p[1],p[0]])).map(p=>[...p])
+  const recorded=route?.type==='LineString'&&Array.isArray(route.coordinates)&&route.coordinates.length>=2&&route.coordinates.length<=5000&&route.coordinates.every(validPoint)&&route.coordinates.some(p=>p[0]!==route.coordinates[0][0]||p[1]!==route.coordinates[0][1])
+  const line=recorded?route.coordinates.map(([lng,lat])=>[lat,lng]):stopPoints
+  return {source:recorded?'recorded':'straight',line,bounds:[...line,...stopPoints]}
+}
