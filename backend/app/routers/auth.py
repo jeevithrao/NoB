@@ -48,7 +48,7 @@ from app.schemas.auth import (
 )
 from app.schemas.user import UserOut
 from app.services import otp as otp_service
-from app.services.email import send_otp_email, send_password_reset_email
+from app.services.email import EmailDeliveryError, send_otp_email, send_password_reset_email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -245,7 +245,10 @@ async def request_otp(body: OtpRequestBody, request: Request, db: AsyncSession =
     except otp_service.OtpError as exc:
         raise _otp_http_error(exc)
 
-    await send_otp_email(email, raw_otp, settings.OTP_TTL_SECONDS // 60)
+    try:
+        await send_otp_email(email, raw_otp, settings.OTP_TTL_SECONDS // 60)
+    except EmailDeliveryError:
+        logger.warning("Sign-in email delivery unavailable")
 
     response: dict[str, str] = {"message": "If that email can receive codes, a code is on its way."}
     if settings.ENVIRONMENT == "development" and settings.EXPOSE_DEV_OTP:
@@ -303,7 +306,11 @@ async def forgot_password(body: ForgotPasswordRequest, request: Request, db: Asy
         await db.execute(select(User.id).where(func.lower(User.email) == email, User.deleted_at.is_(None)))
     ).first()
     if exists is not None:
-        await send_password_reset_email(email, raw_code, settings.OTP_TTL_SECONDS // 60)
+        try:
+            await send_password_reset_email(email, raw_code, settings.OTP_TTL_SECONDS // 60)
+        except EmailDeliveryError:
+            # Keep the public response identical for known and unknown accounts.
+            logger.warning("Password reset email delivery unavailable")
 
     response: dict[str, str] = {"message": "If that email has an account, a reset code is on its way."}
     if settings.ENVIRONMENT == "development" and settings.EXPOSE_DEV_OTP:
