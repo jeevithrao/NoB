@@ -305,8 +305,8 @@ async def verify_checkout(
     current_user: User = Depends(get_current_user),
 ):
     """Called by the app right after Razorpay Checkout succeeds, with the three
-    values the SDK returns. The signature proves the payment, so the user gets
-    instant confirmation; the webhook later is a harmless no-op."""
+    values the SDK returns. Confirm capture and amount with the gateway before
+    granting access; a pending payment can be reconciled later."""
     purchase = await _owned_purchase(db, purchase_id, current_user, lock=True)
     if settings.MOCK_PAYMENTS:
         raise _api_error(status.HTTP_400_BAD_REQUEST, "MOCK_MODE_ACTIVE", "Not used while MOCK_PAYMENTS=true.")
@@ -314,7 +314,25 @@ async def verify_checkout(
         body.razorpay_order_id, body.razorpay_payment_id, body.razorpay_signature
     ):
         raise _api_error(status.HTTP_400_BAD_REQUEST, "INVALID_SIGNATURE", "Payment signature is invalid.")
-    await payments.apply_payment_result(db, purchase, payment_id=body.razorpay_payment_id, succeeded=True)
+    if purchase.status in ("completed", "refunded"):
+        return purchase
+    try:
+        captured = await payments.fetch_captured_payment(body.razorpay_order_id)
+    except payments.GatewayError as exc:
+        raise _api_error(status.HTTP_502_BAD_GATEWAY, "GATEWAY_ERROR", str(exc))
+    if (
+        captured
+        and captured.get("id") == body.razorpay_payment_id
+        and captured.get("order_id") == purchase.gateway_order_id
+        and captured.get("status") == "captured"
+        and captured.get("currency") == settings.PAYMENT_CURRENCY
+        and type(captured.get("amount")) is int
+        and captured["amount"] == purchase.amount_paise
+    ):
+        await payments.apply_payment_result(
+            db, purchase, payment_id=body.razorpay_payment_id,
+            succeeded=True, amount_paise=captured["amount"]
+        )
     await db.commit()
     await db.refresh(purchase)
     return purchase
