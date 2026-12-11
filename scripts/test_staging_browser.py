@@ -88,9 +88,19 @@ with sync_playwright() as p:
         assert full.status==200 and full.body()==MP3
         assert full.headers.get("cache-control")=="no-store"
         partial=api.get(signed,headers={"Range":"bytes=0-15"})
-        assert partial.status==206 and partial.body()==MP3[:16]
+        assert partial.status==206 and partial.body()==MP3[:16],(partial.status,len(partial.body()),partial.headers.get("content-range"))
         assert partial.headers.get("content-range")==f"bytes 0-15/{len(MP3)}"
-        assert api.get(signed.split("?")[0]+"?exp=1&sig=invalid").status==403
+        assert partial.headers.get("cache-control")=="no-store"
+        suffix=api.get(signed,headers={"Range":"bytes=-16"})
+        assert suffix.status==206 and suffix.body()==MP3[-16:],(suffix.status,len(suffix.body()))
+        assert suffix.headers.get("content-range")==f"bytes {len(MP3)-16}-{len(MP3)-1}/{len(MP3)}"
+        outside=api.get(signed,headers={"Range":f"bytes={len(MP3)}-"})
+        assert outside.status==416,outside.status
+        assert outside.headers.get("content-range")==f"bytes */{len(MP3)}"
+        invalid=signed.split("?")[0]+"?exp=1&sig=invalid"
+        assert api.get(invalid).status==403
+        assert api.get(invalid,headers={"Range":"bytes=0-15"}).status==403
+        assert api.get(signed.split("?")[0],headers={"Range":"bytes=0-15"}).status in (403,422)
     check_audio()
     print("PASS: authorized MP3, byte range and signature rejection through gateway",flush=True)
     ctx=browser.new_context(viewport={"width":390,"height":844},geolocation={"latitude":12.9774,"longitude":77.5951,"accuracy":3},permissions=["geolocation"],reduced_motion="reduce",service_workers="allow")
