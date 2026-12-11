@@ -67,8 +67,25 @@ export function moveStop(ids, from, to) {
 }
 
 // Route editing uses decimal WGS84 longitude/latitude pairs.
-export function routePoint(lng,lat){
-  const parse=(v,max)=>{if(typeof v!=='number'&&(typeof v!=='string'||!v.trim()||!/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(v.trim())))throw Error('Enter valid decimal coordinates.');const n=Number(v);if(!Number.isFinite(n)||Math.abs(n)>max)throw Error('Coordinate is out of range.');return Math.round(n*1e7)/1e7}
+export function routePoint(lng,lat) {
+  const parse=(v,max)=>{
+    if(typeof v!=='number'&&(typeof v!=='string'||!v.trim()||!/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(v.trim())))throw Error('Enter valid decimal coordinates.')
+    const n=Number(v)
+    if(!Number.isFinite(n)||Math.abs(n)>max)throw Error('Coordinate is out of range.')
+    // Round the decimal digits, not the binary floating-point product.
+    // Numeric canvas inputs use their shortest decimal representation.
+    const decimal=String(typeof v==='number'?n:v.trim())
+    const negative=decimal.startsWith('-')
+    const [mantissa,exponent='0']=decimal.replace(/^[-+]/,'').split('e')
+    const [integer,fraction='']=mantissa.split('.')
+    const digits=integer+fraction,position=integer.length+Number(exponent)
+    const whole=position<=0?'0':digits.slice(0,position).padEnd(position,'0')
+    const tail=position<=0?'0'.repeat(-position)+digits:digits.slice(position)
+    const magnitude=Number(whole)
+    if(magnitude>max||(magnitude===max&&/[1-9]/.test(tail)))throw Error('Coordinate is out of range.')
+    const units=magnitude*1e7+Number(tail.slice(0,7).padEnd(7,'0'))+(tail[7]>='5'?1:0)
+    return units===0?0:(negative?-units:units)/1e7
+  }
   return [parse(lng,180),parse(lat,90)]
 }
 
