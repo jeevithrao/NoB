@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from staging_monitor_schedule import publish
+from staging_monitor_schedule import publish, alert_key
 
 @unittest.skipUnless(os.name == "posix", "Linux operator filesystem required")
 class ReportTests(unittest.TestCase):
@@ -34,6 +34,21 @@ class ReportTests(unittest.TestCase):
                     publish(root, {"status":"critical"})
             self.assertEqual(json.loads((root/"latest.json").read_text())["status"], "healthy")
             self.assertEqual(len(list(root.iterdir())), 1)
+
+class AlertTests(unittest.TestCase):
+    def test_unchanged_measurements(self):
+        a = {"status":"degraded","checks":{"disk":{"status":"degraded","percent":81}}}
+        b = {"status":"degraded","checks":{"disk":{"status":"degraded","percent":85}}}
+        self.assertEqual(alert_key(a), alert_key(b))
+        b["checks"]["disk"]["status"] = "critical"
+        b["status"] = "critical"
+        self.assertNotEqual(alert_key(a), alert_key(b))
+
+    def test_recovery_and_changed_check(self):
+        a = {"status":"critical","checks":{"db":{"status":"critical"}}}
+        b = {"status":"critical","checks":{"gateway":{"status":"critical"}}}
+        self.assertNotEqual(alert_key(a), alert_key(b))
+        self.assertNotEqual(alert_key(a), alert_key({"status":"healthy"}))
 
 if __name__ == "__main__":
     unittest.main()
