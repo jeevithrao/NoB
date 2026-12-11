@@ -22,7 +22,7 @@ export function pickDownload(fresh,saved,pending,tourId){
   if(!fresh){if(!saved?.stops?.length)throw downloadError('No saved walk is available offline. Connect to download it.');return saved}
   if(active){
     if(!validVersion(saved.contentVersion)||saved.contentVersion!==fresh.contentVersion)return saved
-    return {...fresh,sessionId:saved.sessionId||null,sessionVersion:saved.sessionVersion,stops_visited:saved.stops_visited||0}
+    return {...fresh,sessionId:saved.sessionId||null,...(saved.sessionVersion===undefined?{}:{sessionVersion:saved.sessionVersion}),stops_visited:saved.stops_visited||0}
   }
   return fresh
 }
@@ -40,7 +40,7 @@ export function commitDownload(storage,key,candidate,session=null){
   let current
   try{current=JSON.parse(storage.getItem(key)||'null')}catch{throw downloadError('Saved walk storage cannot be read. Your download was not replaced.')}
   if(current?.sessionId&&(current.sessionId!==next.sessionId||(current.contentVersion??null)!==(next.contentVersion??null)))throw downloadError('An existing walk session is protected. Reopen the walk before changing its download.')
-  if(current?.sessionId&&current.sessionId===next.sessionId){next.stops_visited=Math.max(next.stops_visited,current.stops_visited||0);if(next.sessionVersion===undefined)next.sessionVersion=current.sessionVersion}
+  if(current?.sessionId&&current.sessionId===next.sessionId){next.stops_visited=Math.max(next.stops_visited,current.stops_visited||0);if(next.sessionVersion===undefined&&current.sessionVersion!==undefined)next.sessionVersion=current.sessionVersion}
   try{storage.setItem(key,JSON.stringify(next))}catch{throw downloadError('Not enough offline storage. Your previous download was not replaced.')}
   return next
 }
