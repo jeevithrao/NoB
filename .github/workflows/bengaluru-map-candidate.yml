@@ -9,6 +9,8 @@ on:
       - 'frontend/tests/offline-map-*.test.js'
       - 'frontend/e2e/offline_map_storage.py'
       - 'frontend/e2e/offline_map_renderer.py'
+      - 'frontend/e2e/offline_map_settings.py'
+      - 'frontend/src/OfflineMapSettings.jsx'
       - 'frontend/package*.json'
   workflow_dispatch:
 permissions:
@@ -84,6 +86,31 @@ jobs:
           trap 'kill "$server" 2>/dev/null || true' EXIT
           for i in $(seq 1 20); do curl -fsS http://127.0.0.1:4180/map-renderer-test.html >/dev/null && break; sleep 1; done
           python e2e/offline_map_renderer.py
+      - name: Test offline map Settings with actual archive
+        run: |
+          cd frontend
+          cat > map-settings-test.html <<'HTML'
+          <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div><script type="module" src="/src/map-settings-test.jsx"></script></body></html>
+          HTML
+          cat > src/map-settings-test.jsx <<'JS'
+          import React from 'react'
+          import {createRoot} from 'react-dom/client'
+          import OfflineMapSettings from './OfflineMapSettings.jsx'
+          import './styles.css'
+          createRoot(document.getElementById('root')).render(<OfflineMapSettings/>)
+          JS
+          cat > map-settings-test.config.mjs <<'JS'
+          import {defineConfig} from 'vite'
+          import react from '@vitejs/plugin-react'
+          export default defineConfig({plugins:[react()],build:{outDir:'map-settings-dist',rollupOptions:{input:'map-settings-test.html'}}})
+          JS
+          npx --no-install vite build --config map-settings-test.config.mjs
+          cp -r ../map-release/maps map-settings-dist/
+          python -m http.server 4181 --bind 127.0.0.1 --directory map-settings-dist > /tmp/map-settings-server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:4181/map-settings-test.html >/dev/null && break; sleep 1; done
+          python e2e/offline_map_settings.py
       - uses: actions/upload-artifact@v4
         with:
           name: bengaluru-pilot-map

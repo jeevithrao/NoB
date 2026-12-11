@@ -3,6 +3,7 @@ import L from 'leaflet'
 import { normalizeDownload, pickDownload, stageDownload, mapGeometry } from './download-store.js'
 import { checkSession } from './walk-outbox.js'
 import { getOfflineMap } from './offline-map-store.js'
+import OfflineMapSettings from './OfflineMapSettings.jsx'
 import 'leaflet/dist/leaflet.css'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
 import { REMOTE, WIKI, localPhoto, wikiImage, altFor } from './images'
@@ -2011,6 +2012,7 @@ function Settings({ go }) {
           <Row icon={<Ic i={MapPin} />} title="GPS tracking" sub="Required for audio triggers" right={<Toggle on label="GPS tracking" />} />
           <Row icon={<Ic i={Bell} />} title="Notifications" sub="Walk reminders & updates" right={<Toggle label="Notifications" on={LIVE ? !!(profile.user && profile.user.notifications_enabled) : false} onChange={n => pref({ notificationsEnabled: n })} />} />
         </div>
+        {LIVE && import.meta.env.VITE_OFFLINE_MAPS !== 'false' && <OfflineMapSettings />}
         <div className="settings-section" style={{ marginTop: 12 }}>
           <h2>Privacy &amp; Preferences</h2>
           <Row icon={<Ic i={BarChart3} />} title="Analytics sharing" sub="Help improve the app (opt-in)" right={<Toggle label="Analytics sharing" on={LIVE ? !!(profile.user && profile.user.analytics_opt_in) : false} onChange={n => pref({ analyticsOptIn: n })} />} />

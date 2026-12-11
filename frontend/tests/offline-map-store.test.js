@@ -63,3 +63,11 @@ test('cancellation and concurrent removal never activate an incomplete or stale 
  await assert.rejects(downloadOfflineMap({repository,fetchImpl:async path=>{if(!path.endsWith('manifest.json'))await removeOfflineMap({repository});return fetchFor(next)(path)}}))
  assert.equal(await getOfflineMap({repository}),null)
 })
+
+test('a changed release is rejected before fetching archive bytes',async()=>{
+ const old=fixture(),next=fixture('v2',2),repository=memory(old)
+ const calls=[]
+ await assert.rejects(downloadOfflineMap({repository,expectedManifest:old.manifest,fetchImpl:async path=>{calls.push(path);return fetchFor(next)(path)}}),/release changed/)
+ assert.equal(calls.length,1)
+ assert.equal((await repository.read()).release,old)
+})

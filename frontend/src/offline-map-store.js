@@ -90,16 +90,24 @@ export function openMapRepository(indexedDBImpl=globalThis.indexedDB){
   })
 }
 
-export async function downloadOfflineMap({repository,fetchImpl=globalThis.fetch,signal,onProgress=()=>{}}={}){
+export async function fetchMapManifest({fetchImpl=globalThis.fetch,signal}={}){
+  checkAbort(signal)
+  const response=await fetchImpl(MANIFEST_PATH,{signal,redirect:'error',cache:'no-store',credentials:'same-origin'})
+  const raw=await readBounded(response,16384,signal)
+  let m
+  try{m=validateMapManifest(JSON.parse(await raw.text()))}catch(e){throw manifestError('No valid offline map release is available.')}
+  checkAbort(signal)
+  return m
+}
+
+export async function downloadOfflineMap({repository,fetchImpl=globalThis.fetch,signal,onProgress=()=>{},expectedManifest}={}){
   const own=!repository,repo=repository||await openMapRepository()
   try{
     checkAbort(signal)
     const before=await repo.read()
     const options={signal,redirect:'error',cache:'no-store',credentials:'same-origin'}
-    const response=await fetchImpl(MANIFEST_PATH,options)
-    const raw=await readBounded(response,16384,signal)
-    let m
-    try{m=validateMapManifest(JSON.parse(await raw.text()))}catch(e){throw manifestError('No valid offline map release is available.')}
+    const m=await fetchMapManifest({fetchImpl,signal})
+    if(expectedManifest&&JSON.stringify(validateMapManifest(expectedManifest))!==JSON.stringify(m))throw manifestError('Map release changed. Check availability again before downloading.')
     checkAbort(signal)
     // Never replace a verified identical archive merely to refresh metadata.
     if(before.release?.manifest?.sha256===m.sha256){
