@@ -25,6 +25,19 @@ def publish(directory, report):
         if os.path.exists(name):
             os.unlink(name)
 
+def alert_key(report):
+    return (report["status"], tuple(sorted((name, check["status"], check.get("reason", "")) for name, check in report.get("checks", {}).items() if check["status"] != "healthy")))
+
+def previous_report(directory):
+    try:
+        path = directory / "latest.json"
+        if path.is_symlink():
+            return None
+        with path.open() as stream:
+            return json.load(stream)
+    except (OSError, ValueError):
+        return None
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("backup-root", "cert", "report-dir"):
@@ -34,8 +47,14 @@ def main():
     try:
         report = snapshot(args.project, args.backup_root, args.cert)
         report["checked_utc"] = dt.datetime.now(dt.timezone.utc).isoformat()
+        previous = previous_report(args.report_dir)
+        try:
+            changed = previous is None or alert_key(previous) != alert_key(report)
+        except (KeyError, TypeError, AttributeError):
+            changed = True
         publish(args.report_dir, report)
-        print("NoB monitoring:", report["status"])
+        if changed:
+            print("NoB monitoring:", report["status"])
         return LEVEL[report["status"]]
     except Exception:
         print("NoB monitoring: critical (runner failed)")
