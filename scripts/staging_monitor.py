@@ -7,6 +7,8 @@ import re
 import shutil
 import subprocess
 import time
+import ssl
+import urllib.request
 from pathlib import Path
 from staging_backup import compose, verify
 
@@ -32,7 +34,7 @@ def backup_status(root, project):
         raise ValueError("future backup")
     return {"status": "critical" if age >= 48 else "degraded" if age >= 24 else "healthy", "age_hours": round(age, 2), "integrity": "verified"}
 
-def snapshot(project, root):
+def snapshot(project, root, cert):
     cmd = compose(project)
     checks = {}
     def check(name, fn):
@@ -47,6 +49,13 @@ def snapshot(project, root):
         state = json.loads(run("docker", "inspect", "--format", "{{json .State}}", cid))
         healthy = state["Running"] and state.get("Health", {}).get("Status", "healthy") == "healthy"
         return {"status": "healthy" if healthy else "critical"}
+    def https(host, port):
+        context = ssl.create_default_context(cafile=str(cert))
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context))
+        with opener.open(f"https://{host}:{port}/", timeout=5) as response:
+            if response.status != 200 or response.geturl() != f"https://{host}:{port}/":
+                raise ValueError("unexpected response")
+        return {"status": "healthy"}
     def database():
         start = time.monotonic()
         result = run(*cmd, "exec", "-T", "db", "psql", "-U", "nob_staging", "-d", "nob_staging", "-Atqc", "SELECT 1")
@@ -68,6 +77,8 @@ def snapshot(project, root):
         return {"status": "degraded" if count else "healthy", "matching_lines": count, "window_minutes": 15}
     for name in ("db", "backend", "gateway"):
         check(name, lambda name=name: service(name))
+    check("walker_https", lambda: https("walker.nob.test", 8443))
+    check("admin_https", lambda: https("admin.nob.test", 9443))
     check("database_query", database)
     check("host_memory", memory)
     check("host_disk", lambda: disk("/"))
@@ -80,9 +91,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", required=True)
     parser.add_argument("--backup-root", required=True, type=Path)
+    parser.add_argument("--cert", required=True, type=Path)
     args = parser.parse_args()
     try:
-        report = snapshot(args.project, args.backup_root)
+        report = snapshot(args.project, args.backup_root, args.cert)
     except Exception:
         report = {"status": "critical", "reason": "monitor_failed"}
     print(json.dumps(report, sort_keys=True))
