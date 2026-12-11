@@ -437,6 +437,24 @@ async def refund_purchase(
       - gateway failure ......... 502 GATEWAY_ERROR (local status unchanged; provider outcome may be uncertain)
     """
     purchase = await _owned_purchase(db, purchase_id, current_user, lock=True)
+    # Recover an earlier attempt even if the original eligibility window has expired.
+    if (not settings.MOCK_PAYMENTS and purchase.status == "completed"
+            and purchase.refund_requested_at is not None and purchase.gateway_payment_id):
+        try:
+            refund_id = await payments.find_processed_refund(purchase.gateway_payment_id, purchase.amount_paise)
+        except payments.GatewayError:
+            refund_id = None
+        if refund_id is None:
+            raise _api_error(status.HTTP_409_CONFLICT, "REFUND_REVIEW_REQUIRED", "A refund was already requested. Contact support to confirm its outcome.")
+        purchase.gateway_refund_id = refund_id
+        purchase.status = "refunded"
+        purchase.is_locked = False
+        purchase.locked_at = None
+        purchase.device_id = None
+        await db.commit()
+        await db.refresh(purchase)
+        return purchase
+
     sessions = (
         await db.execute(
             select(TourSession).where(
