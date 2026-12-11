@@ -457,7 +457,9 @@ async def refund_purchase(
             f"Refunds are only available within {settings.REFUND_WINDOW_DAYS} days of purchase.",
         )
 
-    if not settings.MOCK_PAYMENTS and purchase.gateway_payment_id:
+    if not settings.MOCK_PAYMENTS and purchase.amount_paise > 0:
+        if not purchase.gateway_payment_id:
+            raise _api_error(status.HTTP_409_CONFLICT, "PAYMENT_REFERENCE_MISSING", "Payment reference unavailable. Contact support.")
         try:
             await payments.refund_payment(purchase.gateway_payment_id, purchase.amount_paise)
         except payments.GatewayError as exc:
