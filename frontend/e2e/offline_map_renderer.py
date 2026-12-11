@@ -12,9 +12,16 @@ with sync_playwright() as p:
     ctx.route('**/*',request)
     page=ctx.new_page()
     errors=[]
+    console=[]
     page.on('pageerror',lambda e:errors.append(str(e)))
+    page.on('console',lambda m:console.append(f"{m.type}: {m.text}") if m.type in ('error','warning') else None)
     page.goto(URL+'map-renderer-test.html')
-    page.wait_for_function('window.ready === true',timeout=60000)
+    try:
+        page.wait_for_function('window.ready === true || window.failed === true || !!window.initError',timeout=60000)
+        assert page.evaluate('window.ready === true'),page.evaluate('({failed:window.failed,reason:window.failureReason,init:window.initError})')
+    except Exception:
+        print('Renderer initialization diagnostics:',errors,console,flush=True)
+        raise
     page.wait_for_function("""()=>{const m=window.renderer.map;return m.loaded() && m.queryRenderedFeatures({layers:['roads']}).length>0 && m.queryRenderedFeatures({layers:['buildings']}).length>0}""",timeout=60000)
     assert page.locator('.nob-vector-stop').count()==2
     assert page.locator('.nob-vector-stop.now').inner_text()=='1'

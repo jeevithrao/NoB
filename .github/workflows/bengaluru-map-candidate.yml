@@ -67,9 +67,11 @@ jobs:
           import {createOfflineRenderer} from './offline-map-renderer.js'
           const stops=[{coords:[12.9774,77.5951]},{coords:[12.9788,77.594]}]
           const route={type:'LineString',coordinates:[[77.5951,12.9774],[77.5946,12.9781],[77.594,12.9788]]}
-          await downloadOfflineMap()
-          const release=await getOfflineMap({points:stops.map(s=>s.coords)})
-          window.renderer=createOfflineRenderer({container:document.getElementById('map'),release,stops,route,cur:0,user:stops[0].coords,reduced:true,onReady:()=>window.ready=true,onFailure:()=>window.failed=true})
+          try {
+            await downloadOfflineMap()
+            const release=await getOfflineMap({points:stops.map(s=>s.coords)})
+            window.renderer=createOfflineRenderer({container:document.getElementById('map'),release,stops,route,cur:0,user:stops[0].coords,reduced:true,onReady:()=>window.ready=true,onFailure:e=>{window.failureReason=String(e?.message||e);window.failed=true;console.error(e)}})
+          } catch(e) { window.initError=String(e?.stack||e);console.error(e);throw e }
           JS
           cat > map-renderer-test.config.mjs <<'JS'
           import {defineConfig} from 'vite'
