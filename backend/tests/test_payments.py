@@ -238,7 +238,7 @@ async def test_webhook_is_disabled_in_mock_mode(client):
 
 async def test_status_poll_recovers_a_lost_webhook(client, razorpay):
     user, _, body = await _start(client, razorpay)
-    razorpay.payments_by_order[body["gateway_order_id"]] = [{"id": "pay_9", "status": "captured", "amount": 19900}]
+    razorpay.payments_by_order[body["gateway_order_id"]] = [{"id": "pay_9", "order_id": body["gateway_order_id"], "currency": "INR", "status": "captured", "amount": 19900}]
     resp = await client.get(f"/purchases/{body['purchase_id']}", headers=auth(user["access_token"]))
     assert resp.status_code == 200 and resp.json()["status"] == "completed"
 
