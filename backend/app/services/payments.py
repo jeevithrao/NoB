@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import re
 import uuid
 
 import httpx
@@ -52,7 +53,7 @@ def _hmac_hex(secret: str, message: bytes) -> str:
 
 def verify_checkout_signature(order_id: str, payment_id: str, signature: str) -> bool:
     """Razorpay Checkout returns signature = HMAC_SHA256(order_id|payment_id, key_secret)."""
-    if not settings.RAZORPAY_KEY_SECRET or not signature:
+    if not settings.RAZORPAY_KEY_SECRET or not isinstance(signature, str) or not re.fullmatch(r'[0-9a-f]{64}', signature):
         return False
     expected = _hmac_hex(settings.RAZORPAY_KEY_SECRET, f"{order_id}|{payment_id}".encode())
     return hmac.compare_digest(expected, signature)
@@ -60,7 +61,7 @@ def verify_checkout_signature(order_id: str, payment_id: str, signature: str) ->
 
 def verify_webhook_signature(raw_body: bytes, signature: str | None) -> bool:
     """Webhooks carry X-Razorpay-Signature = HMAC_SHA256(raw body, webhook secret)."""
-    if not settings.RAZORPAY_WEBHOOK_SECRET or not signature:
+    if not settings.RAZORPAY_WEBHOOK_SECRET or not isinstance(signature, str) or not re.fullmatch(r'[0-9a-f]{64}', signature):
         return False
     expected = _hmac_hex(settings.RAZORPAY_WEBHOOK_SECRET, raw_body)
     return hmac.compare_digest(expected, signature)
