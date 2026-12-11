@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useLayoutEffect, useId, Fragment } from 'r
 import L from 'leaflet'
 import { normalizeDownload, pickDownload, stageDownload, mapGeometry } from './download-store.js'
 import { checkSession } from './walk-outbox.js'
+import { getOfflineMap } from './offline-map-store.js'
 import 'leaflet/dist/leaflet.css'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
 import { REMOTE, WIKI, localPhoto, wikiImage, altFor } from './images'
@@ -1384,8 +1385,8 @@ const STORY_SECS = 220   // PLACEHOLDER: every stop's audio is 3:40 until real a
 
 const pinIcon = (i, state) => L.divIcon({ className: `wmark ${state}`, html: `<span>${i + 1}</span>`, iconSize: [32, 32], iconAnchor: [16, 16] })
 
-// Real map (Leaflet + OpenStreetMap tiles, no API key). Draws the route, numbered stops and, if allowed, the walker.
-function WalkMap({ stops, route, cur, user, locOff }) {
+// Route-only Leaflet fallback stays usable without WebGL or downloaded tiles.
+function RouteOnlyWalkMap({ stops, route, cur, user, locOff, mapStatus }) {
   const reduced = useReducedMotion()
   const el = useRef(null)
   const map = useRef(null)
@@ -1398,10 +1399,14 @@ function WalkMap({ stops, route, cur, user, locOff }) {
   useEffect(() => {
     const m = L.map(el.current, { zoomControl: false, scrollWheelZoom: false, attributionControl: true, zoomSnap: 0.1, zoomDelta: 0.5, zoomAnimation: !reduced, fadeAnimation: !reduced, markerZoomAnimation: !reduced })
     map.current = m
-    const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(m)
-    let errs = 0
-    tiles.on('tileerror', () => { if (++errs >= 3) setTilesOk(false) })
-    tiles.on('tileload', () => { errs = 0; setTilesOk(true) })
+    // Prototype retains its preview tiles. An active live walk never requests
+    // external basemap tiles, even when the local archive is unavailable.
+    if (!LIVE) {
+      const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(m)
+      let errs = 0
+      tiles.on('tileerror', () => { if (++errs >= 3) setTilesOk(false) })
+      tiles.on('tileload', () => { errs = 0; setTilesOk(true) })
+    }
     // The package is the authority for this walk. Never recalculate its route.
     if (geometry.line.length > 1) {
       const dash = fallback ? '5 8' : null
@@ -1419,24 +1424,79 @@ function WalkMap({ stops, route, cur, user, locOff }) {
   useEffect(() => { marks.current.forEach((mk, i) => mk.setIcon(pinIcon(i, i < cur ? 'done' : i === cur ? 'now' : 'todo'))) }, [cur])
   useEffect(() => {
     const m = map.current
-    if (!m || !user) return
+    if (!m) return
+    if (!user || locOff) { me.current?.remove(); me.current = null; return }
     if (!me.current) me.current = L.marker(user, { icon: L.divIcon({ className: 'wuser', html: '<i></i>', iconSize: [22, 22], iconAnchor: [11, 11] }), keyboard: false, interactive: false, zIndexOffset: 1000 }).addTo(m)
     else me.current.setLatLng(user)
-  }, [user])
+  }, [user, locOff])
   const fit = () => map.current && fitPoints.length && map.current.fitBounds(L.latLngBounds(fitPoints), { padding: [30, 30], maxZoom: 18, animate: !reduced })
   const locate = () => map.current && user && map.current.setView(user, 17)
   return (
-    <div className="walk-map-live" role="region" aria-label="Walk map" data-route-source={geometry.source}>
+    <div className="walk-map-live" role="region" aria-label="Walk map" data-map-mode={LIVE ? 'route-only' : 'prototype'} data-route-source={geometry.source}>
       <div ref={el} className="walk-map-canvas" />
       {LIVE && fallback && <div className="nob-route-fallback" role="status">Straight-line stop guide · not walking directions</div>}
-      {locOff && <div className="map-chip" role="status"><MapPin size={13} aria-hidden="true" /> Location is off: showing the route only</div>}
-      {!tilesOk && <div className="map-offline" role="status"><WifiOff size={13} aria-hidden="true" /> No map tiles (offline)</div>}
+      {LIVE ? <div className="map-chip" role="status"><WifiOff size={13} aria-hidden="true" /> {mapStatus || 'Basemap unavailable · route only'}{locOff ? ' · Location off' : ''}</div> : locOff && <div className="map-chip" role="status"><MapPin size={13} aria-hidden="true" /> Location is off: showing the route only</div>}
+      {!LIVE && !tilesOk && <div className="map-offline" role="status"><WifiOff size={13} aria-hidden="true" /> No map tiles (offline)</div>}
       <div className="map-btns">
         <button type="button" className="map-btn" aria-label="Fit whole route" onClick={fit}><Ic i={Maximize2} size={18} /></button>
-        <button type="button" className="map-btn" aria-label="Centre on my location" disabled={!user} onClick={locate}><Ic i={Crosshair} size={18} /></button>
+        <button type="button" className="map-btn" aria-label="Centre on my location" disabled={!user || locOff} onClick={locate}><Ic i={Crosshair} size={18} /></button>
       </div>
     </div>
   )
+}
+
+
+// The vector renderer is lazy-loaded only when a verified, covering archive exists.
+function OfflineWalkMap({stops, route, cur, user, locOff, selected, onFailure}) {
+  const reduced=useReducedMotion()
+  const el=useRef(null), controller=useRef(null)
+  const [ready,setReady]=useState(false)
+  const geometry=mapGeometry(stops,route)
+  useEffect(()=>{
+    setReady(false)
+    let active=true
+    try {
+      controller.current=selected.create({container:el.current,release:selected.release,stops,route,cur,user:locOff?null:user,reduced,onFailure:()=>{if(active)onFailure()},onReady:()=>{if(active)setReady(true)}})
+    } catch(e) { if(active)onFailure() }
+    return ()=>{active=false;controller.current?.destroy();controller.current=null}
+  },[selected,stops,route,reduced])
+  useEffect(()=>controller.current?.setProgress(cur),[cur,selected])
+  useEffect(()=>controller.current?.setUser(locOff?null:user),[user,locOff,selected])
+  return <div className="walk-map-live" role="region" aria-label="Walk map" data-map-mode="offline-vector" data-route-source={geometry.source}>
+    <div ref={el} className="walk-map-canvas nob-vector-canvas" />
+    <div className="map-chip" role="status"><MapPin size={13} aria-hidden="true"/> {ready?'Offline map · labels unavailable':'Opening saved map…'}{locOff?' · Location off':''}</div>
+    {geometry.source==='straight'&&<div className="nob-route-fallback" role="status">Straight-line stop guide · not walking directions</div>}
+    <div className="nob-map-attribution"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a> · <a href="https://docs.protomaps.com/basemaps/downloads" target="_blank" rel="noreferrer">Protomaps</a></div>
+    <div className="map-btns">
+      <button type="button" className="map-btn" aria-label="Fit whole route" onClick={()=>controller.current?.fit()}><Ic i={Maximize2} size={18}/></button>
+      <button type="button" className="map-btn" aria-label="Centre on my location" disabled={!user||locOff} onClick={()=>controller.current?.locate(user)}><Ic i={Crosshair} size={18}/></button>
+    </div>
+  </div>
+}
+
+function WalkMap(props){
+  const {stops,route}=props
+  const enabled=LIVE&&import.meta.env.VITE_OFFLINE_MAPS!=='false'
+  const [selected,setSelected]=useState(null)
+  const [status,setStatus]=useState(enabled?'Checking saved map…':'Basemap unavailable · route only')
+  useEffect(()=>{
+    if(!enabled)return
+    const ctl=new AbortController()
+    setSelected(null)
+    setStatus('Checking saved map…')
+    ;(async()=>{
+      try{
+        const release=await getOfflineMap({points:mapGeometry(stops,route).bounds,signal:ctl.signal})
+        if(ctl.signal.aborted)return
+        if(!release){setStatus('No covering offline map · route only');return}
+        const {createOfflineRenderer}=await import('./offline-map-renderer.js')
+        if(!ctl.signal.aborted)setSelected({release,create:createOfflineRenderer})
+      }catch(e){if(!ctl.signal.aborted)setStatus('Saved map unavailable · route only')}
+    })()
+    return ()=>ctl.abort()
+  },[enabled,stops,route])
+  if(selected)return <OfflineWalkMap {...props} selected={selected} onFailure={()=>{setSelected(null);setStatus('Map graphics unavailable · route only')}} />
+  return <RouteOnlyWalkMap {...props} mapStatus={status}/>
 }
 
 function WalkPlayer({ walk: w, go, live }) {

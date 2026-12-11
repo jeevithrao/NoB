@@ -41,9 +41,11 @@ with sync_playwright() as p:
         ctx=browser.new_context(viewport={'width':390,'height':844},geolocation={'latitude':12.9,'longitude':77.6,'accuracy':3},permissions=['geolocation'],reduced_motion='reduce',service_workers='block')
         ctx.add_init_script('for(const [k,v] of Object.entries('+json.dumps(store)+'))localStorage.setItem(k,v)')
         router_hits=[]
+        tile_hits=[]
         # Deliberately fail the basemap and any outside service; only the local API and app run.
         def outside(r):
             if 'routing.openstreetmap.de' in r.request.url: router_hits.append(r.request.url)
+            if 'tile.openstreetmap.org' in r.request.url: tile_hits.append(r.request.url)
             r.abort()
         ctx.route('https://**/*',outside)
         pg=ctx.new_page()
@@ -59,6 +61,9 @@ with sync_playwright() as p:
         active=pg.get_by_role('region',name='Walk map',exact=True)
         expect(active).to_be_visible(timeout=30000)
         expect(active).to_have_attribute('data-route-source','recorded' if recorded else 'straight')
+        expect(active).to_have_attribute('data-map-mode','route-only')
+        expect(active.get_by_text('No covering offline map · route only',exact=True)).to_be_visible()
+        tile_hits.clear()
         line=active.locator('path.nob-active-route')
         expect(line).to_have_count(1)
         expected_points=4 if recorded else 2
@@ -82,6 +87,7 @@ with sync_playwright() as p:
         expect(line).to_have_count(1)
         expect(active).to_have_attribute('data-route-source','recorded' if recorded else 'straight')
         assert not router_hits,router_hits
+        assert not tile_hits,tile_hits
         # Finish while disconnected: durable intent survives, then reconnect and verify the server.
         pg.once('dialog',lambda d:d.accept())
         pg.get_by_role('button',name='End walk early',exact=True).click()
