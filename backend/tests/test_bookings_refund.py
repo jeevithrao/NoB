@@ -202,7 +202,7 @@ async def test_real_mode_refund_calls_the_gateway_with_the_payment(client, razor
     assert razorpay.refunds == [("pay_77", 19900)]
 
 
-async def test_real_mode_gateway_failure_leaves_the_purchase_untouched(client, razorpay):
+async def test_real_mode_gateway_failure_preserves_access_and_blocks_unsafe_retry(client, razorpay):
     tour = await make_tour(client)
     user = await signup(client)
     tok = user["access_token"]
@@ -216,6 +216,10 @@ async def test_real_mode_gateway_failure_leaves_the_purchase_untouched(client, r
     razorpay.down = True
     failed = await _refund(client, tok, bought["purchase_id"])
     assert failed.status_code == 502 and failed.json()["error"]["code"] == "GATEWAY_ERROR"
-    assert (await _bookings(client, tok))[0]["status"] == "completed"  # still owned, can retry
+    assert (await _bookings(client, tok))[0]["status"] == "completed"
     razorpay.down = False
-    assert (await _refund(client, tok, bought["purchase_id"])).status_code == 200
+    retry = await _refund(client, tok, bought["purchase_id"])
+    assert retry.status_code == 409
+    assert retry.json()["error"]["code"] == "REFUND_REVIEW_REQUIRED"
+    assert razorpay.refunds == []
+    assert (await _bookings(client, tok))[0]["status"] == "completed"
