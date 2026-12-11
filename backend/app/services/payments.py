@@ -112,7 +112,7 @@ async def fetch_captured_payment(order_id: str) -> dict | None:
         raise GatewayError("Could not check the payment status.") from exc
 
 
-async def refund_payment(payment_id: str, amount_paise: int) -> None:
+async def refund_payment(payment_id: str, amount_paise: int) -> str:
     """Issue a full refund of a captured payment."""
     try:
         async with _client() as client:
@@ -129,6 +129,7 @@ async def refund_payment(payment_id: str, amount_paise: int) -> None:
             or refund.get("status") != "processed"
         ):
             raise ValueError("Refund not confirmed as processed")
+        return refund["id"]
     except (httpx.HTTPError, ValueError) as exc:
         logger.error("Razorpay refund failed for payment %s: %s", payment_id, exc)
         raise GatewayError("Refund outcome could not be confirmed. Contact support before retrying.") from exc
