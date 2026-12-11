@@ -20,9 +20,6 @@ jobs:
     env:
       NOB_STAGING_TEST: disposable-ci
       NOB_DB_PASSWORD: ci-disposable-db-123
-      NOB_STAGING_ENV: ${{ runner.temp }}/nob-staging.env
-      NOB_CERT_DIR: ${{ runner.temp }}/nob-staging-certs
-      NOB_MAP_RELEASE: ${{ runner.temp }}/nob-map-release
       COMPOSE_PROJECT_NAME: nob-staging-ci
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +28,10 @@ jobs:
           python-version: '3.12'
       - name: Prepare disposable credentials and TLS certificate
         run: |
+          export NOB_STAGING_ENV="$RUNNER_TEMP/nob-staging.env"
+          export NOB_CERT_DIR="$RUNNER_TEMP/nob-staging-certs"
+          export NOB_MAP_RELEASE="$RUNNER_TEMP/nob-map-release"
+          printf '%s\n' "NOB_STAGING_ENV=$NOB_STAGING_ENV" "NOB_CERT_DIR=$NOB_CERT_DIR" "NOB_MAP_RELEASE=$NOB_MAP_RELEASE" >> "$GITHUB_ENV"
           umask 077
           mkdir -p "$NOB_CERT_DIR"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=walker.nob.test' -addext 'subjectAltName=DNS:walker.nob.test,DNS:admin.nob.test' -keyout "$NOB_CERT_DIR/key.pem" -out "$NOB_CERT_DIR/cert.pem"
