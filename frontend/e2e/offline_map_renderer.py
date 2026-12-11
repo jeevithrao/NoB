@@ -22,7 +22,22 @@ with sync_playwright() as p:
     except Exception:
         print('Renderer initialization diagnostics:',errors,console,flush=True)
         raise
-    page.wait_for_function("""()=>{const m=window.renderer.map;return m.loaded() && m.queryRenderedFeatures({layers:['roads']}).length>0 && m.queryRenderedFeatures({layers:['buildings']}).length>0}""",timeout=60000)
+    def rendered(*layers):
+        try:
+            page.wait_for_function("""layers=>{const m=window.renderer.map;return m.loaded() && layers.every(id=>m.queryRenderedFeatures({layers:[id]}).length>0)}""",arg=list(layers),timeout=60000)
+            assert not page.evaluate('window.failed === true'),page.evaluate('window.failureReason')
+        except Exception:
+            print('Vector rendering diagnostics:',page.evaluate("""()=>{const m=renderer.map;return {failed:window.failed,reason:window.failureReason,zoom:m.getZoom(),bounds:m.getBounds().toArray(),loaded:m.loaded(),sourceLoaded:m.isSourceLoaded('city'),roads:m.queryRenderedFeatures({layers:['roads']}).length,buildings:m.queryRenderedFeatures({layers:['buildings']}).length}}"""),errors,console,flush=True)
+            raise
+
+    # Cubbon Park's initial fitted viewport contains footpaths, not building
+    # footprints. Assert roads and the actual route here, then test buildings
+    # at the archive's native walking zoom in a populated viewport.
+    rendered('roads','walk-line')
+    page.evaluate("renderer.map.jumpTo({center:[77.59455,12.9781],zoom:15})")
+    rendered('roads','buildings')
+    page.evaluate("renderer.fit()")
+    rendered('roads','walk-line')
     assert page.locator('.nob-vector-stop').count()==2
     assert page.locator('.nob-vector-stop.now').inner_text()=='1'
     assert page.locator('.nob-vector-user').count()==1
@@ -33,7 +48,10 @@ with sync_playwright() as p:
     page.evaluate("""()=>{renderer.setProgress(1);renderer.setUser([12.9788,77.594]);renderer.locate([12.9788,77.594]);renderer.fit()}""")
     assert page.locator('.nob-vector-stop.done').inner_text()=='1'
     assert page.locator('.nob-vector-stop.now').inner_text()=='2'
-    page.wait_for_function("renderer.map.loaded() && renderer.map.queryRenderedFeatures({layers:['roads']}).length>0",timeout=30000)
+    rendered('roads','walk-line')
+    # A new camera view while disconnected must still render real vector data.
+    page.evaluate("renderer.map.jumpTo({center:[77.5704,13.0014],zoom:15})")
+    rendered('roads','buildings')
     page.evaluate("renderer.setUser(null)")
     assert page.locator('.nob-vector-user').count()==0
     # Verify WebGL loss is surfaced to the wrapper, then tear down cleanly.
