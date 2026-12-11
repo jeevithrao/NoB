@@ -44,6 +44,7 @@ with sync_playwright() as p:
         else:route.abort()
     admin_ctx=browser.new_context(viewport={"width":1280,"height":900})
     admin_ctx.route("**/*",outside)
+    admin_ctx.add_init_script("""window.nobCspViolations=[];document.addEventListener('securitypolicyviolation',e=>window.nobCspViolations.push({directive:e.effectiveDirective,disposition:e.disposition}))""")
     pg=admin_ctx.new_page()
     errors=[]
     pg.on("pageerror",lambda e:errors.append(str(e)))
@@ -59,6 +60,12 @@ with sync_playwright() as p:
     pg.get_by_role("button",name="Sign out",exact=True).click()
     expect(pg.get_by_role("button",name="Sign in",exact=True)).to_be_enabled()
     assert not errors,errors
+    assert pg.evaluate("window.nobCspViolations")==[],pg.evaluate("window.nobCspViolations")
+    # Verify the policy actually blocks an inline script instead of only
+    # asserting its header text. No real content or credentials are used.
+    pg.evaluate("""()=>{const s=document.createElement('script');s.textContent='window.nobUnexpectedInline=true';document.head.append(s)}""")
+    pg.wait_for_function("window.nobCspViolations.some(v=>v.directive==='script-src-elem'&&v.disposition==='enforce')")
+    assert not pg.evaluate("Boolean(window.nobUnexpectedInline)")
     admin_ctx.close()
     print("PASS: actual Admin Studio through HTTPS gateway",flush=True)
 
@@ -105,6 +112,7 @@ with sync_playwright() as p:
     print("PASS: authorized MP3, byte range and signature rejection through gateway",flush=True)
     ctx=browser.new_context(viewport={"width":390,"height":844},geolocation={"latitude":12.9774,"longitude":77.5951,"accuracy":3},permissions=["geolocation"],reduced_motion="reduce",service_workers="allow")
     ctx.route("**/*",outside)
+    ctx.add_init_script("""window.nobCspViolations=[];document.addEventListener('securitypolicyviolation',e=>window.nobCspViolations.push({directive:e.effectiveDirective,disposition:e.disposition}))""")
     store={"nob.seenIntro":"1","nob.access":tokens["access_token"],"nob.refresh":tokens["refresh_token"],"nob.device":device}
     ctx.add_init_script("for(const [k,v] of Object.entries("+json.dumps(store)+"))localStorage.setItem(k,v)")
     pg=ctx.new_page()
@@ -156,6 +164,7 @@ with sync_playwright() as p:
     assert summary["completed"] and summary["stops_visited"]>=2
     check_audio()
     assert not errors,errors
+    print("Walker CSP diagnostics (directive only):",pg.evaluate("window.nobCspViolations"),flush=True)
     print("PASS: actual staging PWA map/audio offline, GPS progression, restart recovery and synchronized completion",flush=True)
     ctx.close()
     api.dispose()

@@ -67,6 +67,13 @@ jobs:
           docker compose -f compose.staging.yml config --quiet
           docker compose -f compose.staging.yml up --build -d --wait --wait-timeout 180
           docker compose -f compose.staging.yml exec -T backend python -m app.seed
+      - name: Record exact runtime image and Python dependency inventory
+        run: |
+          mkdir -p "$RUNNER_TEMP/nob-security-review"
+          db_id="$(docker compose -f compose.staging.yml ps -q db)"
+          db_image="$(docker inspect --format '{{.Image}}' "$db_id")"
+          docker image inspect "$db_image" --format '{{json .RepoDigests}}' | tee "$RUNNER_TEMP/nob-security-review/postgres-digests.json"
+          docker compose -f compose.staging.yml exec -T backend python -m pip freeze > "$RUNNER_TEMP/nob-security-review/python-installed.txt"
       - name: Assert runtime isolation and process privileges
         run: python scripts/test_staging_isolation.py
       - name: Real TLS and API gateway checks
@@ -77,6 +84,30 @@ jobs:
           pip install playwright
           python -m playwright install --with-deps chromium
           python scripts/test_staging_browser.py
+      - name: Audit installed Python dependencies (report-only)
+        run: |
+          pip install pip-audit
+          python - "$RUNNER_TEMP/nob-security-review" <<'PY'
+          import json, pathlib, subprocess, sys
+          out=pathlib.Path(sys.argv[1])
+          result=subprocess.run([sys.executable,"-m","pip_audit","-r",str(out/"python-installed.txt"),"--no-deps","--disable-pip","--format","json","--output",str(out/"python-audit.json")])
+          report=json.loads((out/"python-audit.json").read_text())
+          deps=report.get("dependencies")
+          assert result.returncode in (0,1) and isinstance(deps,list) and deps
+          skipped=[d["name"] for d in deps if d.get("skip_reason")]
+          print("Audited dependencies:",len(deps),"Skipped:",skipped)
+          findings=[{"name":d["name"],"version":d.get("version"),"vulns":[{"id":v["id"],"fix_versions":v.get("fix_versions",[])} for v in d.get("vulns",[])]} for d in deps if d.get("vulns")]
+          print("Python findings (must triage before public exposure):",json.dumps(findings))
+          assert not skipped, "Incomplete Python audit"
+          assert result.returncode==(1 if findings else 0),"Unexpected audit exit status"
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: staging-security-review
+          path: ${{ runner.temp }}/nob-security-review/
+          retention-days: 14
+          if-no-files-found: warn
       - name: Disposable container diagnostics
         if: failure()
         run: docker compose -f compose.staging.yml logs --no-color --tail=80

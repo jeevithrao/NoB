@@ -33,6 +33,7 @@ def expect(path,status,**kw):
 _,h,b=expect("/",200)
 assert b"NoB" in b and h["cache-control"]=="no-store"
 assert h["x-frame-options"]=="DENY"
+assert "worker-src 'self' blob:" in h["content-security-policy-report-only"]
 expect("/sw.js",200)
 assert expect("/assets/not-present.js",404)[1]["cache-control"]=="no-store"
 expect("/api/health/ready",200)
@@ -55,7 +56,10 @@ expect("/maps/bengaluru/NOTICE.txt",200)
 expect("/maps/bengaluru/missing.pmtiles",404)
 assert expect("/maps/bengaluru/pilot/"+("a"*64)+".pmtiles",404)[1]["cache-control"]=="no-store"
 expect("/webhooks/payment",401,method="POST",data={})
-expect("/",200,admin=True)
+_,h,_=expect("/",200,admin=True)
+assert "script-src 'self';" in h["content-security-policy"]
+assert "frame-src 'none'" in h["content-security-policy"]
+assert "'unsafe-inline'" not in h["content-security-policy"].split("script-src",1)[1].split(";",1)[0]
 expect("/src/app.js",200,admin=True)
 expect("/api/admin/tours",401,admin=True)
 expect("/api/tours",404,admin=True)
