@@ -16,6 +16,8 @@ class FakeRazorpay:
         self.payments_by_order: dict[str, list[dict]] = {}
         self.refunds: list[tuple[str, int]] = []
         self.down = False
+        self.refund_entities: list[dict] = []
+        self.lose_refund_response = False
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if self.down:
@@ -29,10 +31,17 @@ class FakeRazorpay:
         if request.method == "GET" and "/orders/" in path and path.endswith("/payments"):
             order_id = path.split("/orders/")[1].split("/")[0]
             return httpx.Response(200, json={"items": self.payments_by_order.get(order_id, [])})
+        if request.method == "GET" and "/payments/" in path and path.endswith("/refunds"):
+            payment_id = path.split("/payments/")[1].split("/")[0]
+            return httpx.Response(200, json={"items": [r for r in self.refund_entities if r["payment_id"] == payment_id]})
         if request.method == "POST" and "/payments/" in path and path.endswith("/refund"):
             payment_id = path.split("/payments/")[1].split("/")[0]
             self.refunds.append((payment_id, json.loads(request.content)["amount"]))
-            return httpx.Response(200, json={"id": f"rfnd_{uuid.uuid4().hex[:8]}", "payment_id": payment_id, "amount": json.loads(request.content)["amount"], "status": "processed"})
+            refund = {"id": f"rfnd_{uuid.uuid4().hex[:8]}", "payment_id": payment_id, "amount": json.loads(request.content)["amount"], "status": "processed"}
+            self.refund_entities.append(refund)
+            if self.lose_refund_response:
+                raise httpx.ReadTimeout("Simulated lost refund response", request=request)
+            return httpx.Response(200, json=refund)
         return httpx.Response(404)
 
 
