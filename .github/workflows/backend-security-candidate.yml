@@ -6,6 +6,8 @@ on:
       - 'backend/**'
       - '.github/workflows/backend-security-candidate.yml'
       - 'scripts/backend-security-candidate.txt'
+      - 'docs/openapi.json'
+      - 'scripts/inspect_candidate_openapi.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -67,14 +69,6 @@ jobs:
           print("Candidate audit:",len(d),"packages;",json.dumps(findings))
           assert p.returncode==(1 if findings else 0)
           PY
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: backend-security-candidate-report
-          path: ${{ runner.temp }}/nob-candidate-report/
-          retention-days: 14
-          if-no-files-found: warn
-
       - name: Migrations round trip (upgrade, downgrade, upgrade) and drift check
         env:
           DATABASE_URL: postgresql+asyncpg://nob_user:nob_pass@localhost:5432/nob_test
@@ -86,5 +80,24 @@ jobs:
           alembic upgrade head
           alembic check
 
-      - name: Tests
-        run: python -m pytest -q
+      - name: Generate and inspect API contract candidate
+        env:
+          DATABASE_URL: postgresql+asyncpg://nob_user:nob_pass@localhost:5432/nob_test
+          DATABASE_URL_SYNC: postgresql://nob_user:nob_pass@localhost:5432/nob_test
+          SECRET_KEY: ci-only-secret-key-0123456789012345678901
+        run: |
+          python ../scripts/inspect_candidate_openapi.py "$RUNNER_TEMP/nob-candidate-report"
+      - name: Tests against generated candidate contract
+        run: python -m pytest -q -rs
+      - name: Review required before adopting changed API snapshot
+        run: |
+          if ! git diff --quiet -- ../docs/openapi.json; then
+            echo "::notice::Generated API snapshot differs. Review exact artifact/diff before adopting candidate."
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-security-candidate-report
+          path: ${{ runner.temp }}/nob-candidate-report/
+          retention-days: 14
+          if-no-files-found: warn
