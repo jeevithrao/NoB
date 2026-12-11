@@ -11,6 +11,7 @@ from app.dependencies import get_current_user, get_current_user_optional
 from app.models import Neighbourhood, Purchase, Stop, Tour, TourLike, TourRating, TourSession, User
 from app.schemas.tour import StopPreview, StopWithAudio, TourDetail, TourListItem, TourPackage
 from app.services.catalog import rating_stats, to_list_items
+from app.services.content_versions import capture_current, get_manifest
 
 router = APIRouter(prefix="/tours", tags=["tours"])
 
@@ -213,7 +214,10 @@ async def get_tour_package(
     Requires a completed purchase unless the tour is free. The device header
     is compared against the bound device_id to enforce the one-device-at-a-time
     business rule (Business Rules §3a)."""
-    tour = await db.get(Tour, tour_id)
+    result = await db.execute(select(Tour).where(Tour.id == tour_id)
+                              .with_for_update(read=True, of=Tour)
+                              .execution_options(populate_existing=True))
+    tour = result.unique().scalar_one_or_none()
     if tour is None or not tour.is_published:
         raise _api_error(status.HTTP_404_NOT_FOUND, "TOUR_NOT_FOUND", "Tour not found.")
 
@@ -240,30 +244,24 @@ async def get_tour_package(
                 _BOUND_TO_OTHER_DEVICE_MSG,
             )
 
-    stops_result = await db.execute(select(Stop).where(Stop.tour_id == tour.id, Stop.archived_at.is_(None)).order_by(Stop.order_index))
-    stops = stops_result.scalars().all()
-
+    # An opted-in in-progress session must keep its exact route and stop order.
+    # Legacy clients/sessions continue to use the current catalogue version.
+    pinned = (await db.execute(select(TourSession.content_version).where(
+        TourSession.user_id == current_user.id, TourSession.tour_id == tour.id,
+        TourSession.completed.is_(False),
+    ).order_by(TourSession.started_at.desc(), TourSession.id.desc()).limit(1))).scalar_one_or_none()
+    version = pinned if pinned is not None else tour.content_version
+    manifest = await get_manifest(db, tour.id, pinned) if pinned is not None else await capture_current(db, tour)
     stop_payload = [
-        StopWithAudio(
-            id=stop.id,
-            order_index=stop.order_index,
-            name=stop.name,
-            narrative_text=stop.narrative_text,
-            blurb=stop.blurb,
-            icon=stop.icon,
-            lat=float(stop.lat),
-            lng=float(stop.lng),
-            trigger_radius_m=stop.trigger_radius_m,
-            audio_url=_signed_audio_url(stop.audio_filename),
-        )
-        for stop in stops
+        StopWithAudio(**{k: v for k, v in stop.items() if k != "audio_filename"},
+                      audio_url=_signed_audio_url(stop["audio_filename"]))
+        for stop in manifest["stops"]
     ]
-
     return TourPackage(
-        content_version=tour.content_version,
-        route=tour.route_geojson,
+        content_version=version,
+        route=manifest["route"],
         tour_id=tour.id,
-        name=tour.name,
+        name=manifest["name"],
         stops=stop_payload,
         signed_url_expires_in=settings.SIGNED_URL_EXPIRE_SECONDS,
     )

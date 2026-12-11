@@ -2002,6 +2002,18 @@
       },
       "SessionCreate": {
         "properties": {
+          "content_version": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Version"
+          },
           "tour_id": {
             "format": "uuid",
             "title": "Tour Id",
@@ -3410,6 +3422,17 @@
               }
             ],
             "title": "Completed At"
+          },
+          "content_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Version"
           },
           "id": {
             "format": "uuid",
