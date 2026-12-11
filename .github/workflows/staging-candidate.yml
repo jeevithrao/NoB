@@ -84,7 +84,7 @@ jobs:
           pip install playwright
           python -m playwright install --with-deps chromium
           python scripts/test_staging_browser.py
-      - name: Audit installed Python dependencies (report-only)
+      - name: Audit installed Python dependencies (release gate)
         run: |
           pip install pip-audit
           python - "$RUNNER_TEMP/nob-security-review" <<'PY'
@@ -100,6 +100,7 @@ jobs:
           print("Python findings (must triage before public exposure):",json.dumps(findings))
           assert not skipped, "Incomplete Python audit"
           assert result.returncode==(1 if findings else 0),"Unexpected audit exit status"
+          assert not findings, "Installed Python dependencies have reported vulnerabilities"
           PY
       - uses: actions/upload-artifact@v4
         if: always()
