@@ -74,7 +74,11 @@ jobs:
         run: |
           (cd backend && alembic upgrade head && python -m app.seed)
           VITE_API_URL=http://localhost:8000 npm run build --prefix frontend
-          bash scripts/ci-browser.sh live
+          # Generate the real pilot only in disposable CI. Copy it AFTER the
+          # build so the archive is never included in the app precache.
+          python scripts/build_bengaluru_map.py --output ci-map-release
+          cp -r ci-map-release/maps frontend/dist/
+          NOB_TEST_OFFLINE_MAP=1 bash scripts/ci-browser.sh live
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v4
