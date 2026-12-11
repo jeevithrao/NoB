@@ -44,11 +44,19 @@ class MemoryBackend:
         self.outbox.append(message)
 
 
+class EmailDeliveryError(RuntimeError):
+    """Sanitized delivery failure; never expose recipient or message contents."""
+
+
 class SmtpBackend:
     async def send(self, message: OutgoingEmail) -> None:
         if not settings.SMTP_HOST:
-            raise RuntimeError("SMTP_HOST is not configured")
-        await asyncio.to_thread(self._send_sync, message)
+            raise EmailDeliveryError("Email delivery unavailable")
+        try:
+            await asyncio.to_thread(self._send_sync, message)
+        except (OSError, smtplib.SMTPException, ValueError):
+            logger.warning("SMTP delivery failed")
+            raise EmailDeliveryError("Email delivery unavailable") from None
 
     @staticmethod
     def _send_sync(message: OutgoingEmail) -> None:
