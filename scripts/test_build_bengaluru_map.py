@@ -4,7 +4,7 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
-from build_bengaluru_map import pilot_points,pilot_bounds,covers,inspect_header,tile_layers,tile_xy
+from build_bengaluru_map import pilot_points,pilot_bounds,extraction_bounds,covers,inspect_header,tile_layers,tile_xy
 
 
 class MapBuildTests(unittest.TestCase):
@@ -16,6 +16,26 @@ class MapBuildTests(unittest.TestCase):
         self.assertLess(b[2]-b[0],.3)
         self.assertLess(b[3]-b[1],.3)
         self.assertFalse(covers(b,[(78,13.4)]))
+
+    def test_extract_bbox_survives_cli_truncation(self):
+        # Reproduce Go's ParseFloat -> int32(value * 1e7) conversion.
+        def cli_bounds(b):
+            return [int(float(f"{x:.7f}") * 1e7)/1e7 for x in b]
+        failed=[77.54,12.91,77.64,13.04]
+        corners=[tuple(failed[:2]),tuple(failed[2:])]
+        self.assertEqual(cli_bounds(failed)[3],13.0399999)
+        self.assertFalse(covers(cli_bounds(failed),corners))
+        points,_=pilot_points()
+        for b in (failed,pilot_bounds(points),[-77.64,-13.04,-77.54,-12.91]):
+            with self.subTest(bounds=b):
+                padded=extraction_bounds(b)
+                actual=cli_bounds(padded)
+                self.assertTrue(covers(actual,[tuple(b[:2]),tuple(b[2:])]))
+                for original,expanded in zip(b,padded):
+                    self.assertAlmostEqual(abs(original-expanded),2e-7,places=12)
+        self.assertTrue(covers(cli_bounds(extraction_bounds(pilot_bounds(points))),points))
+        # The coverage predicate still rejects a genuine inward boundary.
+        self.assertFalse(covers([77.55,12.91,77.64,13.04],corners))
 
     def test_header(self):
         # Construct the complete fixed header in specification field order,

@@ -49,6 +49,18 @@ def pilot_bounds(points):
             math.ceil((max(ys)+buffer)*100)/100]
 
 
+def extraction_bounds(bbox):
+    """Pad outward by two E7 units to survive the CLI's float-to-int truncation.
+
+    go-pmtiles v1.31.2 writes int32(bound * 1e7), not rounded E7 bounds.
+    Keep the original pilot coverage requirement strict; only enlarge the
+    requested extraction by approximately two centimetres per side.
+    """
+    w,s,e,n = bbox
+    margin = 2 / 1e7
+    return [w-margin,s-margin,e+margin,n+margin]
+
+
 def covers(bounds,points):
     w,s,e,n = bounds
     return all(w <= x <= e and s <= y <= n for x,y in points)
@@ -147,7 +159,9 @@ def main():
         raise SystemExit("Use a new output directory; never overwrite an existing release.")
     points,count=pilot_points()
     bbox=pilot_bounds(points)
-    print("Pilot seed walks:",count,"stops/vertices:",len(points),"bbox:",bbox,flush=True)
+    extract_bbox=extraction_bounds(bbox)
+    print("Pilot seed walks:",count,"stops/vertices:",len(points),"bbox:",bbox,
+          "extraction bbox:",extract_bbox,flush=True)
     with tempfile.TemporaryDirectory(prefix="nob-map-") as tmp:
         work=Path(tmp)
         def pm(*argv,remote=False,capture=False):
@@ -157,11 +171,12 @@ def main():
             return subprocess.run(command,check=True,stdout=subprocess.PIPE if capture else None,
                                   timeout=360 if remote else 60).stdout
         subprocess.run(["docker","pull",IMAGE],check=True,timeout=180)
-        pm("extract",SOURCE,"pilot.pmtiles","--bbox="+",".join(map(str,bbox)),"--maxzoom=15",remote=True)
+        pm("extract",SOURCE,"pilot.pmtiles","--bbox="+",".join(f"{x:.7f}" for x in extract_bbox),"--maxzoom=15",remote=True)
         archive=work/"pilot.pmtiles"
         bounds,minimum,maximum=inspect_header(archive)
+        print("Extracted header bounds:",bounds,"zooms:",minimum,maximum,flush=True)
         if not covers(bounds,points) or not covers(bounds,[(bbox[0],bbox[1]),(bbox[2],bbox[3])]):
-            raise ValueError("Archive does not cover the requested pilot bounds")
+            raise ValueError(f"Archive bounds {bounds} do not cover requested pilot bounds {bbox}")
         pm("verify","pilot.pmtiles")
         meta=json.loads(pm("show","pilot.pmtiles","--metadata",capture=True))
         if not str(meta.get("version","")).startswith("4.") or "protomaps" not in str(meta.get("name","")).lower():
@@ -200,7 +215,7 @@ def main():
         target.parent.mkdir(parents=True)
         archive.replace(target) if archive.stat().st_dev==target.parent.stat().st_dev else __import__("shutil").copyfile(archive,target)
         (output/"maps/bengaluru/manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
-        report={"source":SOURCE,"tool":IMAGE,"source_metadata":meta,"requested_bounds":bbox,"seed_walk_count":count,
+        report={"source":SOURCE,"tool":IMAGE,"source_metadata":meta,"requested_bounds":bbox,"extraction_bounds":extract_bbox,"seed_walk_count":count,
                 "seed_point_count":len(points),"sample_tile_counts":samples,"sample_feature_totals":totals,"manifest":manifest}
         (output/"validation.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
         (output/"NOTICE.txt").write_text("Pilot map, not verified walking directions.\n"
