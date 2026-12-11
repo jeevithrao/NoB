@@ -83,7 +83,10 @@ async def create_order(purchase: Purchase) -> str:
                 },
             )
         resp.raise_for_status()
-        return resp.json()["id"]
+        order = resp.json()
+        if not isinstance(order, dict) or not isinstance(order.get("id"), str) or not order["id"]:
+            raise ValueError("Invalid order response")
+        return order["id"]
     except (httpx.HTTPError, KeyError, ValueError) as exc:
         logger.error("Razorpay order creation failed for purchase %s: %s", purchase.id, exc)
         raise GatewayError("Could not create the payment order.") from exc
@@ -95,7 +98,12 @@ async def fetch_captured_payment(order_id: str) -> dict | None:
         async with _client() as client:
             resp = await client.get(f"/orders/{order_id}/payments")
         resp.raise_for_status()
-        for item in resp.json().get("items", []):
+        body = resp.json()
+        if not isinstance(body, dict) or not isinstance(body.get("items"), list):
+            raise ValueError("Invalid payment response")
+        for item in body["items"]:
+            if not isinstance(item, dict):
+                raise ValueError("Invalid payment entity")
             if item.get("status") == "captured":
                 return item
         return None
