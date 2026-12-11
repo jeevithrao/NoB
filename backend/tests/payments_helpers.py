@@ -45,7 +45,7 @@ def webhook_body(event: str, order_id: str, payment_id: str, amount: int) -> byt
         {
             "event": event,
             "payload": {
-                "payment": {"entity": {"id": payment_id, "order_id": order_id, "amount": amount, "status": "captured"}}
+                "payment": {"entity": {"id": payment_id, "order_id": order_id, "amount": amount, "currency": "INR", "status": "captured"}}
             },
         }
     ).encode()
