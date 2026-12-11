@@ -156,5 +156,13 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
       return data
     })
   }
-  return Object.freeze({ login, logout, updateRoute, createDraft, updateDraft, neighbourhoods, createStop, updateStop, reorderStops, setArchived, uploadAudio, previewAudio, isSignedIn: () => Boolean(token), tours: (limit = 25, offset = 0) => page('/admin/tours', limit, offset), tour, purchases: (limit = 25, offset = 0) => page('/admin/purchases', limit, offset), audit: (limit = 25, offset = 0) => page('/admin/audit', limit, offset) })
+  const setPublication = (tid, version, publish) => {
+    if(typeof publish!=='boolean')throw new AdminError('Invalid publication action.')
+    const action=publish?'publish':'unpublish'
+    return protectedGet(guard(`/admin/tours/${checkedId(tid)}/${action}`,version),{method:'POST'}).then(data=>{
+      if(!data||data.id!==tid||data.is_published!==publish||data.content_version!==version+1)throw new AdminError('Publication result could not be confirmed. Reload before retrying.')
+      return data
+    })
+  }
+  return Object.freeze({ login, logout, setPublication, updateRoute, createDraft, updateDraft, neighbourhoods, createStop, updateStop, reorderStops, setArchived, uploadAudio, previewAudio, isSignedIn: () => Boolean(token), tours: (limit = 25, offset = 0) => page('/admin/tours', limit, offset), tour, purchases: (limit = 25, offset = 0) => page('/admin/purchases', limit, offset), audit: (limit = 25, offset = 0) => page('/admin/audit', limit, offset) })
 }

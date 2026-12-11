@@ -1,6 +1,6 @@
-# NoB Admin Studio — CP1.4
+# NoB Admin Studio — CP1.5
 
-This checkpoint is draft-only; no publish, unpublish or live-edit UI is enabled. The prior read-only screens for audit history and purchases are retained.
+Content editing is draft-only; publication and limited withdrawal require explicit confirmation. The prior read-only screens for audit history and purchases are retained.
 
 ## Running the admin UI locally
 
@@ -28,7 +28,7 @@ Open http://localhost:4174 and sign in with a dedicated development administrato
 
 Playwright Chromium must be installed. Mock tests do not prove actual API compatibility; CI runs real PostgreSQL regressions and a live browser test that creates and edits a draft in the disposable database only. Do not deploy until CI and the security gate pass. The remaining moderate npm findings must be assessed before release.
 
-Next: walker preview and publishing. Live modifications remain deferred until immutable walk-version safety is verified.
+Next: final admin regression testing and versioned walks. Live modifications remain deferred until immutable walk-version safety is verified.
 
 ## Draft stop and audio manager
 
@@ -41,3 +41,9 @@ Run python admin/tests/stop_browser_test.py for isolated browser tests. The real
 ## Draft route editor
 
 The coordinate canvas plots route points and active stops without requesting third-party map tiles. It is not a street basemap and straight-line stop connections are not navigable directions. A basemap and offline map delivery remain CP3 work. Draw by clicking, drag points, or use the exact coordinate controls. Import a single GPX track segment or route (max 5 MB and 5000 points). Reject malformed XML, DTDs, multiple paths, invalid coordinates and degenerate routes; never silently join disconnected tracks. Explicit saves use the current draft version and do not publish. Existing stored routes cannot be deleted from this editor. Run python admin/tests/route_browser_test.py, npm test --prefix admin and backend regression tests. No database migration or walker changes.
+
+## Rehearsal and publication
+
+Preview and publication shows a catalogue content approximation, ordered stop teasers, simulated arrivals and authenticated audio rehearsal. It does not run the walker app itself, create a booking/session, request GPS or consume a licence. It omits actual walker layout, image/gallery and purchase interaction. Review real routes and content separately before public launch.
+
+First publication uses the existing server blockers, draft details validation and a draft version precondition. The action requires a checkbox and confirmation; first publication can generate user notifications. Withdrawal is deliberately limited to live walks without any purchase or session rows. Purchases and session creation take a shared tour-row lock so a guarded withdrawal cannot race a new booking/start. Legacy unguarded APIs preserve their old behavior. Withdrawn walks stay read-only, and republication is deferred until immutable walk versions (CP2). No database migration, deployment or production publication is performed. Tests use disposable CI data only.

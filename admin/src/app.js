@@ -155,7 +155,7 @@ function renderEditor(e) {
   return el('section',{class:'panel editor-panel','aria-labelledby':'editor-heading'},el('div',{class:'panel-title'},el('h2',{id:'editor-heading',tabindex:'-1'},e.id?'Edit draft details':'New draft'),el('span',{class:'status draft'},e.id?`Draft · v${e.version}`:'Unpublished')),el('p',{class:'muted'},'Save details without publishing. Existing live, previously published or previously purchased walks cannot be edited in this checkpoint.'),form)
 }
 function disposeStopEditor(e) {
-  if (e?.kind === 'stops' && e.audioUrl) { URL.revokeObjectURL(e.audioUrl); e.audioUrl = null }
+  if ((e?.kind === 'stops' || e?.kind === 'preview') && e.audioUrl) { URL.revokeObjectURL(e.audioUrl); e.audioUrl = null }
 }
 function openStopEditor(tour) {
   if (!state.user || state.editor || tour.is_published !== false || tour.draft_editable !== true) return
@@ -335,6 +335,62 @@ function renderRouteEditor(e){
     el('div',{class:'editor-actions'},button(e.busy?'Working…':'Save route',()=>saveRoute(e),{class:'primary',disabled:blocked||!e.dirty||e.points.length<2}),button('Close route editor',()=>{const id=e.tour.id;if(leaveEditor())openTour(id)},{class:'secondary',disabled:e.busy})))
   return panel
 }
+// A content rehearsal, not a real purchased walk or GPS session.
+function openWalkerPreview(tour){
+  if(!state.user||state.editor||!Array.isArray(tour.stops))return
+  state.editor={kind:'preview',tour,step:-1,busy:false,dirty:false,uncertain:false,ack:false,error:'',message:'',audioUrl:null}
+  render();root.querySelector('#preview-heading')?.focus()
+}
+function previewStops(tour){return tour.stops.filter(s=>!s.archived_at).sort((a,b)=>a.order_index-b.order_index)}
+function previewStep(e,step){if(e.busy)return;disposeStopEditor(e);e.step=step;e.error='';render();root.querySelector('#preview-content')?.focus()}
+async function previewNarration(e,stop){
+  if(e.busy||!stop.audio_filename)return
+  e.busy=true;e.error='';disposeStopEditor(e);render()
+  try{const blob=await api.previewAudio(e.tour.id,stop.id);if(state.editor===e&&state.user)e.audioUrl=URL.createObjectURL(blob)}
+  catch(ex){if(state.editor===e)e.error=ex.message}
+  finally{if(state.editor===e){e.busy=false;render()}}
+}
+async function changePublication(e,publish){
+  if(state.editor!==e||e.busy||e.uncertain||!e.ack)return
+  if(publish&&(e.tour.draft_editable!==true||e.tour.is_published!==false||e.tour.problems.length))return
+  if(!publish&&e.tour.is_published!==true)return
+  if(!window.confirm(publish?'Publish this version to the public catalogue and notify eligible walkers?':'Withdraw this walk from the catalogue? Only walks without any purchase or session records can be withdrawn here.'))return
+  e.busy=true;e.ack=false;e.error='';e.message='';disposeStopEditor(e);render()
+  try{
+    const result=await api.setPublication(e.tour.id,e.tour.content_version,publish)
+    if(state.editor!==e||!state.user)return
+    const latest=await api.tour(result.id)
+    if(state.editor!==e||!state.user)return
+    if(latest.is_published!==publish||latest.content_version!==result.content_version)throw Error('Publication state changed after the request.')
+    e.tour=latest;e.step=-1;e.message=publish?'Walk published.':'Walk withdrawn.';state.selected=latest;state.rows=state.rows.map(r=>r.id===latest.id?{...r,...latest}:r)
+  }catch(ex){
+    if(state.editor!==e)return
+    e.uncertain=true;e.error=ex.message+' Publication is paused. Close and reopen the walk to check its current state before retrying.'
+  }finally{if(state.editor===e){e.busy=false;render();root.querySelector(e.error?'#preview-error':'#preview-heading')?.focus()}}
+}
+function renderWalkerPreview(e){
+  const d=e.tour,stops=previewStops(d),s=stops[e.step],blocked=e.busy||e.uncertain
+  const panel=el('section',{class:'panel editor-panel','aria-labelledby':'preview-heading'},el('div',{class:'panel-title'},el('h2',{id:'preview-heading',tabindex:'-1'},'Walker preview'),el('span',{class:'status '+(d.is_published?'live':'draft')},(d.is_published?'Live':'Draft')+' · v'+d.content_version)),el('p',{class:'muted'},'Content rehearsal only. No booking, charge, GPS event or walk session is created. This is not the exact walker app layout.'))
+  if(e.error)panel.append(el('p',{id:'preview-error',role:'alert',tabindex:'-1',class:'notice error'},e.error))
+  if(e.message)panel.append(notice(e.message))
+  const content=el('article',{class:'walker-rehearsal',id:'preview-content',tabindex:'-1'})
+  if(e.step<0){
+    content.append(el('p',{class:'eyebrow'},'Catalogue preview'),el('h3',{},d.name),el('p',{class:'muted'},[d.city,d.theme,d.difficulty].filter(Boolean).join(' · ')),el('p',{class:'description'},d.description||'No description yet.'),el('p',{},[d.is_free?'Free walk':formatMoney(d.price_paise),d.duration_min?d.duration_min+' min':null,d.distance_km?d.distance_km+' km':null,stops.length+' stops'].filter(Boolean).join(' · ')),el('p',{class:'fine'},d.start_point?'Starts at '+d.start_point:'Starting point not specified'),el('h4',{},'Stops visible to walkers'),el('ol',{},stops.map(x=>el('li',{},el('strong',{},x.name),x.blurb?el('p',{},x.blurb):null))),button('Rehearse first stop',()=>previewStep(e,0),{class:'primary',disabled:e.busy||!stops.length}))
+  }else if(s){
+    content.append(el('p',{class:'eyebrow'},'Simulated arrival · '+(e.step+1)+' of '+stops.length),el('h3',{},s.name),el('p',{class:'description'},s.narrative_text||'No narration text.'),el('p',{class:'fine'},'Location: '+s.lat+', '+s.lng+' · trigger '+s.trigger_radius_m+' m'),button(e.busy?'Working…':'Load rehearsal audio',()=>previewNarration(e,s),{class:'secondary',disabled:e.busy||!s.audio_filename}))
+    if(e.audioUrl)content.append(el('audio',{src:e.audioUrl,controls:true,preload:'metadata','aria-label':'Rehearsal narration',class:'stop-audio'}))
+    content.append(el('div',{class:'editor-actions'},button('Previous stop',()=>previewStep(e,e.step-1),{class:'secondary',disabled:e.busy}),button(e.step===stops.length-1?'Finish rehearsal':'Next stop',()=>previewStep(e,e.step+1),{class:'primary',disabled:e.busy})))
+  }else content.append(el('h3',{},'Rehearsal complete'),el('p',{},'No walker progress or licence was consumed.'),button('Return to catalogue preview',()=>previewStep(e,-1),{class:'secondary'}))
+  panel.append(content,el('h3',{},'Publication readiness'),d.problems.length?el('ul',{class:'blockers'},d.problems.map(p=>el('li',{},p))):notice('No publishing blockers reported by the server.'),el('p',{class:'fine'},Array.isArray(d.route?.coordinates)?d.route.coordinates.length+' stored route points. Confirm the actual walked path before publishing.':'No recorded route. Verify navigation before publishing.'))
+  const canPublish=d.draft_editable===true&&d.is_published===false&&!d.problems.length,canWithdraw=d.is_published===true
+  if(canPublish||canWithdraw){
+    const action=canPublish?'Publish walk':'Withdraw walk'
+    const submit=button(action,()=>changePublication(e,canPublish),{class:'primary',disabled:blocked||!e.ack})
+    panel.append(el('p',{class:'fine'},canPublish?'Publishing makes the walk publicly visible and may notify users. Live content is then locked in this studio.':'Withdrawal hides the walk and prevents new downloads. The server rejects withdrawal if any purchase or session exists. Republishing is deferred until version safety is implemented.'),el('label',{class:'edit-check'},el('input',{type:'checkbox',checked:e.ack,disabled:blocked,on:{change:ev=>{e.ack=ev.target.checked;submit.disabled=blocked||!e.ack}}}),canPublish?'I reviewed this version and intend to publish it.':'I intend to withdraw this walk.'),submit)
+  }else panel.append(el('p',{class:'fine'},d.is_published?'Live content is protected.':'Publishing is unavailable until blockers are resolved, or this historical walk is supported by versioned publishing.'))
+  panel.append(el('div',{class:'editor-actions'},button('Close preview',()=>{const id=d.id;if(leaveEditor())openTour(id)},{class:'secondary',disabled:e.busy})))
+  return panel
+}
 const cell = value => el('td', {}, value ?? '—')
 function table(headers, rows) {
   return el('div', { class: 'table-wrap', tabindex: '0', role: 'region', 'aria-label': 'Results table' }, el('table', {}, el('thead', {}, el('tr', {}, headers.map(h => el('th', { scope: 'col' }, h)))), el('tbody', {}, rows)))
@@ -358,6 +414,7 @@ function renderDetail() {
   panel.append(d.draft_editable === true && d.is_published === false ? button('Edit draft details', () => openEditor(d), { class: 'primary' }) : el('p', { class: 'fine' }, 'Read-only: live, previously published or previously purchased walks are protected.'), el('h3', {}, 'Stops'))
   if (d.draft_editable === true && d.is_published === false) panel.append(button('Manage draft stops', () => openStopEditor(d), {class:'secondary stop-entry'}), button('Edit draft route', () => openRouteEditor(d), {class:'secondary stop-entry'}))
   panel.append(d.stops.length ? table(['Order', 'Stop', 'Audio', 'State'], d.stops.map(s => el('tr', {}, cell(s.order_index), cell(s.name), cell(s.audio_filename ? 'Attached' : 'Missing'), cell(s.archived_at ? 'Archived' : 'Active')))) : el('p', { class: 'empty' }, 'No stops yet.'))
+  panel.append(button('Preview and publication', () => openWalkerPreview(d), {class:'secondary stop-entry'}))
   panel.append(el('h3', {}, 'Saved route'), el('p', { class: 'muted' }, Array.isArray(d.route?.coordinates) ? `${d.route.coordinates.length} recorded points` : 'No stored route.'))
   return panel
 }
@@ -366,7 +423,7 @@ function renderDashboard() {
   const name = menu.find(([k]) => k === state.section)?.[1] || 'Walks'
   const sidebar = el('aside', { class: 'sidebar' }, el('div', { class: 'brand' }, el('strong', {}, 'NoB.'), el('span', {}, 'ADMIN STUDIO')), el('nav', { 'aria-label': 'Admin navigation' }, menu.map(([k, label]) => button(label, () => { if (!leaveEditor()) return; state.status = 'all'; state.query = ''; loadSection(k, 0) }, { class: 'nav-button', disabled: state.editor?.busy, 'aria-current': state.section === k ? 'page' : null }))), el('div', { class: 'account' }, el('p', {}, state.user.full_name || state.user.email || 'Administrator'), button('Sign out', signOut, { class: 'secondary', disabled: state.editor?.busy })))
   const main = el('div', { class: 'workspace' }, el('header', { class: 'topline' }, el('div', {}, el('p', { class: 'eyebrow' }, 'Content operations'), el('h1', {}, name)), el('span', { class: 'tag' }, 'Draft studio')))
-  if (state.editor) { main.append(state.editor.kind === 'stops' ? renderStopEditor(state.editor) : state.editor.kind === 'route' ? renderRouteEditor(state.editor) : renderEditor(state.editor)); return el('div', { class: 'dashboard' }, sidebar, main) }
+  if (state.editor) { main.append(state.editor.kind === 'stops' ? renderStopEditor(state.editor) : state.editor.kind === 'route' ? renderRouteEditor(state.editor) : state.editor.kind === 'preview' ? renderWalkerPreview(state.editor) : renderEditor(state.editor)); return el('div', { class: 'dashboard' }, sidebar, main) }
   const results = el('div', { id: 'results' })
   const showWalkResults = () => { results.replaceChildren(walkTable()); root.querySelector('#result-count').textContent = `${filteredRows().length} of ${state.rows.length} on this page` }
   if (state.section === 'walks' && !state.loading && !state.error) {

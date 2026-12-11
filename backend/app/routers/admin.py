@@ -360,11 +360,14 @@ async def set_route(
 async def publish_tour(
     tour_id: uuid.UUID,
     request: Request,
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     await _write_limit(admin)
-    tour = await _get_tour_for_write(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
+    if draft_version is not None:
+        await _validate_draft_details(db, tour, {})
     stops = await _active_stops(db, tour.id)
     problems = publish_problems(tour, stops)
     if problems:
@@ -386,12 +389,20 @@ async def publish_tour(
 async def unpublish_tour(
     tour_id: uuid.UUID,
     request: Request,
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     """Hides a walk from the catalogue and from new downloads. Existing purchases are untouched."""
     await _write_limit(admin)
     tour = await _get_tour_for_write(db, tour_id)
+    if draft_version is not None:
+        if not tour.is_published or tour.content_version != draft_version:
+            raise _api_error(409, "DRAFT_VERSION_MISMATCH", "Publication state changed. Reload the walk.")
+        # Booking and session creation hold a shared lock on this same tour row.
+        if await db.scalar(select(Purchase.id).where(Purchase.tour_id == tour_id).limit(1)) is not None or await db.scalar(select(TourSession.id).where(TourSession.tour_id == tour_id).limit(1)) is not None:
+            raise _api_error(409, "WALK_HAS_HISTORY", "This walk has purchases or sessions and cannot be withdrawn in the studio.")
+        _bump(tour)
     tour.is_published = False
     audit.record(db, admin, request, "tour.unpublish", "tour", tour.id)
     await db.commit()

@@ -34,7 +34,12 @@ async def create_or_resume_session(
     current_user: User = Depends(get_current_user),
     login_device: str = Depends(get_login_device),
 ):
-    tour = await db.get(Tour, body.tour_id)
+    # Serialize new bookings/starts with guarded publication changes; readers
+    # share the lock, so concurrent walkers do not block one another here.
+    result = await db.execute(select(Tour).where(Tour.id == body.tour_id)
+                              .with_for_update(read=True, of=Tour)
+                              .execution_options(populate_existing=True))
+    tour = result.unique().scalar_one_or_none()
     if tour is None or not tour.is_published:
         raise _api_error(status.HTTP_404_NOT_FOUND, "TOUR_NOT_FOUND", "Tour not found.")
 
