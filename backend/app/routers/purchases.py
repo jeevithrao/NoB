@@ -288,7 +288,16 @@ async def get_purchase(
             captured = await payments.fetch_captured_payment(purchase.gateway_order_id)
         except payments.GatewayError:
             captured = None  # gateway unreachable: report what we know
-        if captured:
+        if (
+            captured
+            and isinstance(captured.get("id"), str)
+            and captured["id"]
+            and captured.get("order_id") == purchase.gateway_order_id
+            and captured.get("currency") == settings.PAYMENT_CURRENCY
+            and captured.get("status") == "captured"
+            and type(captured.get("amount")) is int
+            and captured["amount"] == purchase.amount_paise
+        ):
             await payments.apply_payment_result(
                 db, purchase, payment_id=captured["id"], succeeded=True, amount_paise=captured.get("amount")
             )
@@ -485,12 +494,19 @@ async def payment_webhook(request: Request, db: AsyncSession = Depends(get_db)):
     try:
         payload = json.loads(raw)
         event_type = payload["event"]
+        if not isinstance(event_type, str):
+            raise ValueError("Invalid event type")
     except (ValueError, KeyError, TypeError):
         raise _api_error(status.HTTP_400_BAD_REQUEST, "INVALID_PAYLOAD", "Malformed webhook payload.")
 
-    entities = (payload.get("payload") or {})
-    payment = ((entities.get("payment") or {}).get("entity")) or {}
-    order = ((entities.get("order") or {}).get("entity")) or {}
+    try:
+        entities = payload.get("payload") or {}
+        payment = ((entities.get("payment") or {}).get("entity")) or {}
+        order = ((entities.get("order") or {}).get("entity")) or {}
+        if not isinstance(payment, dict) or not isinstance(order, dict):
+            raise ValueError("Invalid entity")
+    except (AttributeError, TypeError, ValueError):
+        raise _api_error(status.HTTP_400_BAD_REQUEST, "INVALID_PAYLOAD", "Malformed webhook payload.")
     order_id = payment.get("order_id") or order.get("id")
     payment_id = payment.get("id")
     amount = payment.get("amount")
@@ -518,6 +534,14 @@ async def payment_webhook(request: Request, db: AsyncSession = Depends(get_db)):
         if purchase is None:
             outcome = "unknown_order"
         elif not payment_id:
+            outcome = "ignored"
+        elif event_type in _SUCCESS_EVENTS and (
+            payment.get("status") != "captured"
+            or payment.get("order_id") != purchase.gateway_order_id
+            or payment.get("currency") != settings.PAYMENT_CURRENCY
+            or type(amount) is not int
+            or amount != purchase.amount_paise
+        ):
             outcome = "ignored"
         else:
             outcome = await payments.apply_payment_result(
