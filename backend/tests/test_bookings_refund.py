@@ -192,6 +192,7 @@ async def test_real_mode_refund_calls_the_gateway_with_the_payment(client, razor
     tok = user["access_token"]
     bought = (await client.post("/purchases", json={"tour_id": str(tour["id"])}, headers=auth(tok))).json()
     order = bought["gateway_order_id"]
+    razorpay.payments_by_order[order] = [{"id": "pay_77", "order_id": order, "status": "captured", "currency": "INR", "amount": razorpay.orders_created[-1]["amount"]}]
     await client.post(
         f"/purchases/{bought['purchase_id']}/verify", headers=auth(tok),
         json={"razorpay_order_id": order, "razorpay_payment_id": "pay_77", "razorpay_signature": checkout_signature(order, "pay_77")},
@@ -207,6 +208,7 @@ async def test_real_mode_gateway_failure_leaves_the_purchase_untouched(client, r
     tok = user["access_token"]
     bought = (await client.post("/purchases", json={"tour_id": str(tour["id"])}, headers=auth(tok))).json()
     order = bought["gateway_order_id"]
+    razorpay.payments_by_order[order] = [{"id": "pay_78", "order_id": order, "status": "captured", "currency": "INR", "amount": razorpay.orders_created[-1]["amount"]}]
     await client.post(
         f"/purchases/{bought['purchase_id']}/verify", headers=auth(tok),
         json={"razorpay_order_id": order, "razorpay_payment_id": "pay_78", "razorpay_signature": checkout_signature(order, "pay_78")},
