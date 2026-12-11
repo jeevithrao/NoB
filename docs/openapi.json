@@ -6596,7 +6596,7 @@
     },
     "/purchases/{purchase_id}/refund": {
       "post": {
-        "description": "Full refund, only while the walk has never been started and the purchase\nis within REFUND_WINDOW_DAYS (default 14).\n\n  - not found / not yours ... 404\n  - not a completed purchase . 400 PURCHASE_NOT_COMPLETED\n  - any stop visited, or walk completed ... 409 REFUND_NOT_ELIGIBLE\n  - older than the window ... 409 REFUND_WINDOW_EXPIRED\n  - gateway failure ......... 502 GATEWAY_ERROR (nothing is changed; safe to retry)",
+        "description": "Full refund, only while the walk has never been started and the purchase\nis within REFUND_WINDOW_DAYS (default 14).\n\n  - not found / not yours ... 404\n  - not a completed purchase . 400 PURCHASE_NOT_COMPLETED\n  - any stop visited, or walk completed ... 409 REFUND_NOT_ELIGIBLE\n  - older than the window ... 409 REFUND_WINDOW_EXPIRED\n  - gateway failure ......... 502 GATEWAY_ERROR (local status unchanged; provider outcome may be uncertain)",
         "operationId": "refund_purchase_purchases__purchase_id__refund_post",
         "parameters": [
           {
