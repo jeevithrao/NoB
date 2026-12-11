@@ -38,10 +38,13 @@ jobs:
           <!doctype html><html><head><meta charset="utf-8"></head><body><div id="map" style="width:320px;height:320px"></div><script type="module" src="/src/map-candidate.js"></script></body></html>
           EOF
           cat > src/map-candidate.js <<'EOF'
-          import maplibregl from 'maplibre-gl'
+          import * as maplibregl from 'maplibre-gl'
           import 'maplibre-gl/dist/maplibre-gl.css'
+          import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
           import {Protocol, PMTiles} from 'pmtiles'
           import {createLocalMapSource} from './offline-map-contract.js'
+          // MapLibre v6 is ESM-only; Vite must emit its worker as a local asset.
+          maplibregl.setWorkerUrl(workerUrl)
           const sha='a'.repeat(64)
           const m={schema:1,region:'bengaluru',revision:'fixture',format:'pmtiles-v3-mvt',layerSchema:'protomaps-v4',bounds:[77.4,12.8,77.8,13.2],minZoom:8,maxZoom:15,bytes:256,sha256:sha,path:'/maps/bengaluru/fixture/'+sha+'.pmtiles',attribution:'© OpenStreetMap contributors',license:'ODbL-1.0',sourceDate:'2026-12-01'}
           const source=createLocalMapSource(m,new Blob([new Uint8Array(256)]))
