@@ -74,11 +74,26 @@ with sync_playwright() as p:
         assert saved['contentVersion']==published['content_version']
         assert saved['route']==(ROUTE if recorded else None)
         assert saved['sessionId']
+        assert saved['sessionVersion']==published['content_version']
+        summary=body(api.get(f'/sessions/{saved["sessionId"]}/summary',headers={'Authorization':'Bearer '+tokens['access_token']}))
+        assert summary['stop_count']==2
         ctx.set_offline(True)
         active.get_by_role('button',name='Fit whole route').click()
         expect(line).to_have_count(1)
         expect(active).to_have_attribute('data-route-source','recorded' if recorded else 'straight')
         assert not router_hits,router_hits
+        # Finish while disconnected: durable intent survives, then reconnect and verify the server.
+        pg.once('dialog',lambda d:d.accept())
+        pg.get_by_role('button',name='End walk early',exact=True).click()
+        expect(pg.get_by_text('Saved on this device · sync pending',exact=True)).to_be_visible(timeout=30000)
+        pending=pg.evaluate('(uid)=>JSON.parse(localStorage.getItem("nob.pending."+uid))',tokens['user']['id'])
+        assert pending['completed'] and pending['sessionId']==saved['sessionId']
+        assert pending['contentVersion']==saved['sessionVersion']
+        ctx.set_offline(False)
+        pg.evaluate("window.dispatchEvent(new Event('online'))")
+        pg.wait_for_function('(uid)=>localStorage.getItem("nob.pending."+uid)===null',arg=tokens['user']['id'],timeout=30000)
+        completed=body(api.get(f'/sessions/{saved["sessionId"]}/summary',headers={'Authorization':'Bearer '+tokens['access_token']}))
+        assert completed['completed'] and completed['stops_visited']>=1
         assert not errors,errors
         ctx.close()
         print('PASS: real walker '+('saved route bends' if recorded else 'labelled straight-line fallback')+' with unavailable tiles and offline map fit')

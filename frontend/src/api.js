@@ -181,7 +181,7 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
 
     // ---------- walking ----------
     sessions: {
-      start: tourId => post('/sessions', { tour_id: tourId }), // starts OR resumes
+      start: (tourId, contentVersion = null) => post('/sessions', { tour_id: tourId, ...(contentVersion == null ? {} : {content_version:contentVersion}) }), // starts OR resumes
       // events: [{ stopId, type: 'arrived'|'audio_started'|'audio_finished', at?: Date, id?: string }]
       sendEvents: (sessionId, events) =>
         post(`/sessions/${sessionId}/events/batch`, {

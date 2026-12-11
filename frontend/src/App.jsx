@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef, useLayoutEffect, useId, Fragment } from 'react'
 import L from 'leaflet'
 import { normalizeDownload, pickDownload, stageDownload, mapGeometry } from './download-store.js'
+import { checkSession } from './walk-outbox.js'
 import 'leaflet/dist/leaflet.css'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
 import { REMOTE, WIKI, localPhoto, wikiImage, altFor } from './images'
-import { LIVE, api, profile, hydrateCatalog, hydrateUser, clearUserData, onSessionEnded, friendlyError, downloadJson, uid, lastWalk, prepareAudio, releaseAudio, savePackage, loadPackage, walkRoute, dropPackage, addPending, syncPending, getPending, isNetworkError, GOOGLE_ID, loadGoogle, openCheckout } from './live'
+import { LIVE, api, profile, hydrateCatalog, hydrateUser, clearUserData, onSessionEnded, friendlyError, downloadJson, uid, lastWalk, prepareAudio, releaseAudio, savePackage, loadPackage, walkRoute, addPending, syncPending, getPending, isNetworkError, GOOGLE_ID, loadGoogle, openCheckout } from './live'
 import { User, Search, Bell, Home as HomeIcon, Compass, Settings as SettingsIcon, ArrowLeft, Eye, EyeOff, MapPin, Smartphone, CreditCard, Star, X, Lock, Play, Pause, Ticket, BookOpen, Download, Heart, MessageCircle, Map as MapIcon, CheckCircle2, Pencil, Trash2, FileText, Wallet, Mail, Info, LogOut, BarChart3, ChevronRight, WifiOff, Footprints, Languages, Activity, RotateCcw, RotateCw, Crosshair, Maximize2 } from 'lucide-react'
 const Ic = ({ i: I, size = 18 }) => <I size={size} strokeWidth={1.8} aria-hidden="true" />
 
@@ -1448,28 +1449,24 @@ function WalkPlayer({ walk: w, go, live }) {
   const [finishing, setFinishing] = useState(false)
   const [finErr, setFinErr] = useState('')
   const queueRef = useRef([])
+  const sealed = useRef(false)
   const curRef = useRef(cur)
   curRef.current = cur
-  const queue = (type, stopId) => { if (live) queueRef.current.push({ id: uid(), stopId, type, at: new Date() }) }
-  // Events go to the server when we can; otherwise they are stored on the phone and sent on reconnect.
-  const sessRef = useRef(live ? live.session : null)
-  const stash = (events, completed = false) => addPending(w.id, sessRef.current.id, events, completed)
-  // An offline start has no session yet: create (or resume) it the first time we can reach the server.
-  const ensureSession = async () => {
-    if (!sessRef.current.id) sessRef.current = await api.sessions.start(w.id)
-    return sessRef.current.id
+  const stash = (events, completed = false) => addPending(w.id, live.session.id, events, completed, live.sessionVersion, live.owner)
+  const persist = (completed = false) => {
+    const batch=queueRef.current.slice()
+    if(batch.length||completed){stash(batch,completed);queueRef.current.splice(0,batch.length)}
+  }
+  const queue = (type, stopId) => {
+    if (!live||sealed.current)return
+    queueRef.current.push({ id: uid(), stopId, type, at: new Date() })
+    try{persist()}catch(e){setFinErr(friendlyError(e))}
   }
   const flush = async () => {
-    if (!live) return
-    const batch = queueRef.current.splice(0)
-    try {
-      const sid = await ensureSession()
-      if (getPending()) await syncPending()
-      if (batch.length) await api.sessions.sendEvents(sid, batch)
-    } catch (e) {
-      if (isNetworkError(e)) { if (batch.length) stash(batch) } else queueRef.current.unshift(...batch)
-      throw e
-    }
+    if (!live)return
+    persist()
+    if(profile.user?.id!==live.owner)return
+    return syncPending()
   }
   const [user, setUser] = useState(null)
   const [loc, setLoc] = useState('pending')   // pending | ok | denied | unavailable
@@ -1509,7 +1506,7 @@ function WalkPlayer({ walk: w, go, live }) {
     return () => { document.removeEventListener('visibilitychange', vis); if (lock) lock.release().catch(() => {}) }
   }, [])
   const onPosition = c => {   // entering the next stop's trigger radius moves the walk on, in order
-    if (!live) return
+    if (!live || sealed.current) return
     const nxt = stops[curRef.current + 1]
     if (!nxt) return
     if (metres([c.latitude, c.longitude], nxt.coords) <= Math.max(nxt.radius || 30, 20) + Math.min(c.accuracy || 0, 25)) setCur(curRef.current + 1)
@@ -1547,24 +1544,27 @@ function WalkPlayer({ walk: w, go, live }) {
   const cycleSpeed = () => setSpeed(v => { const n = SPEEDS[(SPEEDS.indexOf(v) + 1) % SPEEDS.length]; if (live && audioRef.current) audioRef.current.playbackRate = n; return n })
   const finish = async () => {
     if (!live) return go('complete')
-    setFinishing(true); setFinErr('')
+    if (finishing)return
+    sealed.current=true
+    audioRef.current?.pause()
+    setFinishing(true);setFinErr('')
     try {
-      await flush()
-      const sid = await ensureSession()
-      await api.sessions.complete(sid)
-      lastWalk.summary = await api.sessions.summary(sid)
-      await dropPackage(w.id)
+      // Persist the completion intent BEFORE networking. A lost response can be retried.
+      persist(true)
+      const summary=await syncPending()
+      if(profile.user?.id!==live.owner)return
+      if(!summary?.completed)throw Object.assign(new Error('Completion is not confirmed. Retry synchronization.'),{nob:true})
+      lastWalk.summary=summary
       go('complete')
-    } catch (e) {
-      if (isNetworkError(e)) {
-        // No signal at the end of the walk: keep it on the phone, show a local summary, sync later.
-        const evs = queueRef.current.splice(0)
-        addPending(w.id, sessRef.current.id, evs, true)
-        lastWalk.summary = { stops_visited: stops.length, stop_count: stops.length, distance_km: String(w.distance || '').replace(/[^\d.]/g, '') || '–', duration_min: String(w.duration || '').replace(/[^\d]/g, '') || '–', avg_rating: null, liked: false, my_rating: null, offline: true }
-        go('complete')
-        return
+    } catch(e) {
+      if(isNetworkError(e)){
+        const p=getPending()
+        if(p?.completed&&p.tourId===w.id){
+          lastWalk.summary={stops_visited:Math.min(stops.length,Math.max(live.session.stops_visited||0,curRef.current+1)),stop_count:stops.length,distance_km:String(w.distance||'').replace(/[^\d.]/g,'')||'–',duration_min:String(w.duration||'').replace(/[^\d]/g,'')||'–',avg_rating:null,liked:false,my_rating:null,offline:true}
+          go('complete');return
+        }
       }
-      setFinErr(friendlyError(e, "We couldn't finish the walk. Check your connection and try again.")); setFinishing(false)
+      setFinErr(friendlyError(e,"We couldn't finish the walk. Saved progress is retained; try again."));setFinishing(false)
     }
   }
   const endEarly = () => {
@@ -1740,20 +1740,38 @@ function Walk({ walk: w, go }) {
   const [tryN, setTryN] = useState(0)
   const ownedAudio = useRef(null)
   useEffect(() => () => releaseAudio(ownedAudio.current), [])
-  // Session pinning and offline event reconciliation are introduced together
-  // in the later CP2 checkpoint. This slice retains the legacy start API.
-  const begin = async (candidate, audio, owner) => {
+  // New sessions must be authorized online. Only previously authorized
+  // sessions may resume without a connection.
+  const begin = async (candidate,audio,owner) => {
     let session
-    try {
-      session = await api.sessions.start(w.id)
-      savePackage(w.id, candidate, session, owner)
-    } catch (e) {
-      if (!(isNetworkError(e) && candidate)) throw e
-      const pend = getPending()
-      session = { id: (pend && pend.tourId === w.id && pend.sessionId) || candidate.sessionId, stops_visited: candidate.stops_visited, offline: true }
+    const pending=getPending()
+    if(pending&&pending.tourId!==w.id)throw Object.assign(new Error('Reconnect and sync your previous walk before starting another.'),{nob:true})
+    if(pending?.completed)throw Object.assign(new Error('This walk has a pending completion. Reconnect to synchronize it.'),{nob:true})
+    const known=Object.hasOwn(candidate,'sessionVersion')
+    const requested=known?candidate.sessionVersion:(candidate.contentVersion??null)
+    try{
+      session=await api.sessions.start(w.id,requested)
+      if(profile.user?.id!==owner)return
+      const version=session.content_version??null
+      // Existing legacy sessions remain unpinned; never fabricate a version.
+      if(version!==null&&version!==candidate.contentVersion)throw Object.assign(new Error('Download the authorized session version again before resuming.'),{nob:true})
+      if(known&&version!==candidate.sessionVersion)throw Object.assign(new Error('Session version changed. Contact support.'),{nob:true})
+      checkSession(session,{tourId:w.id,sessionId:candidate.sessionId,contentVersion:version})
+      candidate=savePackage(w.id,{...candidate,sessionVersion:version},session,owner)
+    }catch(e){
+      if(!isNetworkError(e))throw e
+      if(!candidate.sessionId||!known)throw Object.assign(new Error('Connect to the internet once to authorize this walk before starting.'),{nob:true})
+      session={id:candidate.sessionId,tour_id:w.id,content_version:candidate.sessionVersion,stops_visited:candidate.stops_visited||0,offline:true}
     }
-    if (profile.user?.id !== owner) return
-    setSt({ s: 'ready', live: { stops: candidate.stops, audio, session, contentVersion: candidate.contentVersion ?? null, route: candidate.route ?? null } })
+    if(profile.user?.id!==owner)return
+    const p=getPending()
+    if(p&&p.tourId===w.id){
+      if(p.sessionId&&p.sessionId!==session.id||(p.contentVersion??null)!==(session.content_version??null))throw Object.assign(new Error('Saved progress belongs to another session or version. Contact support.'),{nob:true})
+      const arrivals=new Set(p.events.filter(e=>e.type==='arrived').map(e=>e.stopId))
+      const last=candidate.stops.reduce((n,s,i)=>arrivals.has(s.id)?Math.max(n,i+1):n,0)
+      session={...session,stops_visited:Math.max(session.stops_visited||0,last,candidate.stops_visited||0)}
+    }
+    setSt({s:'ready',live:{stops:candidate.stops,audio,session,owner,sessionVersion:session.content_version??null,contentVersion:candidate.contentVersion??null,route:candidate.route??null}})
   }
   useEffect(() => {
     if (!LIVE) return
@@ -1765,6 +1783,7 @@ function Walk({ walk: w, go }) {
         const owner = profile.user?.id
         if (!owner) throw Object.assign(new Error('Sign in before downloading a walk.'), { nob: true })
         const saved = loadPackage(w.id), pending = getPending()
+        if(pending && (pending.tourId!==w.id || pending.completed))throw Object.assign(new Error('A walk has unsynchronized progress or completion. Reconnect before continuing.'),{nob:true})
         let fresh = null
         try {
           fresh = normalizeDownload(w.id, await api.tours.package(w.id))
@@ -1781,7 +1800,7 @@ function Walk({ walk: w, go }) {
         })
         if (dead || profile.user?.id !== owner) { releaseAudio(audio); return }
         ownedAudio.current = audio
-        const resuming = Boolean(next.sessionId || next.stops_visited > 0 || bookingsData.upcoming.some(b => b.tourId === w.id && b.walkStatus === 'in_progress'))
+        const resuming = Boolean(next.sessionId || next.stops_visited > 0 || pending?.tourId===w.id || bookingsData.upcoming.some(b => b.tourId === w.id && b.walkStatus === 'in_progress'))
         if (resuming) await begin(next, audio, owner)
         else setSt({ s: 'gate', candidate: next, audio, owner })
       } catch (e) { if (!dead) setSt({ s: 'error', e }) }
@@ -2004,7 +2023,7 @@ export default function App() {
     setNotice(reason === 'other_device' ? 'You were signed out because this account was signed in on another device.' : 'Your session has ended. Please sign in again.')
     setPage('login')
   }), [])
-  const onAuthed = async () => { setNotice(''); await hydrateUser().catch(() => {}) }
+  const onAuthed = async () => { setNotice(''); await hydrateUser().catch(() => {}); syncPending().catch(() => {}) }
   // on every screen change: set the page title and move focus to the new screen (for keyboard / screen-reader users)
   useEffect(() => {
     const label = (NAV.find(n => n[0] === page) || [page, page])[1].replace(/^[^A-Za-z]+/, '')

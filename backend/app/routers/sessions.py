@@ -113,7 +113,9 @@ async def submit_events_batch(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    session = await db.get(TourSession, session_id)
+    result = await db.execute(select(TourSession).where(TourSession.id == session_id)
+                              .with_for_update().execution_options(populate_existing=True))
+    session = result.scalar_one_or_none()
     if session is None or session.user_id != current_user.id:
         raise _api_error(status.HTTP_404_NOT_FOUND, "SESSION_NOT_FOUND", "Session not found.")
     if session.completed:
@@ -178,7 +180,9 @@ async def complete_session(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    session = await db.get(TourSession, session_id)
+    result = await db.execute(select(TourSession).where(TourSession.id == session_id)
+                              .with_for_update().execution_options(populate_existing=True))
+    session = result.scalar_one_or_none()
     if session is None or session.user_id != current_user.id:
         raise _api_error(status.HTTP_404_NOT_FOUND, "SESSION_NOT_FOUND", "Session not found.")
     if session.completed:
