@@ -32,7 +32,7 @@ class FakeRazorpay:
         if request.method == "POST" and "/payments/" in path and path.endswith("/refund"):
             payment_id = path.split("/payments/")[1].split("/")[0]
             self.refunds.append((payment_id, json.loads(request.content)["amount"]))
-            return httpx.Response(200, json={"id": f"rfnd_{uuid.uuid4().hex[:8]}"})
+            return httpx.Response(200, json={"id": f"rfnd_{uuid.uuid4().hex[:8]}", "payment_id": payment_id, "amount": json.loads(request.content)["amount"], "status": "processed"})
         return httpx.Response(404)
 
 
