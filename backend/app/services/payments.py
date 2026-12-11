@@ -135,6 +135,29 @@ async def refund_payment(payment_id: str, amount_paise: int) -> str:
         raise GatewayError("Refund outcome could not be confirmed. Contact support before retrying.") from exc
 
 
+async def find_processed_refund(payment_id: str, amount_paise: int) -> str | None:
+    """Read provider evidence without issuing another refund."""
+    try:
+        async with _client() as client:
+            resp = await client.get(f"/payments/{payment_id}/refunds")
+        resp.raise_for_status()
+        body = resp.json()
+        if not isinstance(body, dict) or not isinstance(body.get("items"), list):
+            raise ValueError("Invalid refund collection")
+        matches = [
+            item["id"] for item in body["items"]
+            if isinstance(item, dict)
+            and isinstance(item.get("id"), str) and item["id"]
+            and item.get("payment_id") == payment_id
+            and type(item.get("amount")) is int
+            and item["amount"] == amount_paise
+            and item.get("status") == "processed"
+        ]
+        return matches[0] if len(matches) == 1 else None
+    except (httpx.HTTPError, ValueError) as exc:
+        raise GatewayError("Refund outcome could not be confirmed.") from exc
+
+
 def checkout_config(purchase: Purchase) -> dict:
     """What the mobile/web SDK needs to open Razorpay Checkout. The key id is
     public by design; the key SECRET never leaves the server."""
