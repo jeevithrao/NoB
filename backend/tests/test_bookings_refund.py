@@ -223,3 +223,30 @@ async def test_real_mode_gateway_failure_preserves_access_and_blocks_unsafe_retr
     assert retry.json()["error"]["code"] == "REFUND_REVIEW_REQUIRED"
     assert razorpay.refunds == []
     assert (await _bookings(client, tok))[0]["status"] == "completed"
+
+
+async def test_refund_recovers_lost_gateway_response_without_duplicate(client, razorpay):
+    tour = await make_tour(client, price_paise=19900)
+    user = await signup(client)
+    tok = user["access_token"]
+    bought = (await client.post("/purchases", json={"tour_id": str(tour["id"])}, headers=auth(tok))).json()
+    order = bought["gateway_order_id"]
+    razorpay.payments_by_order[order] = [{"id": "pay_recovery", "order_id": order, "status": "captured", "currency": "INR", "amount": 19900}]
+    verified = await client.post(
+        f"/purchases/{bought['purchase_id']}/verify", headers=auth(tok),
+        json={"razorpay_order_id": order, "razorpay_payment_id": "pay_recovery", "razorpay_signature": checkout_signature(order, "pay_recovery")},
+    )
+    assert verified.status_code == 200
+    razorpay.lose_refund_response = True
+    assert (await _refund(client, tok, bought["purchase_id"])).status_code == 502
+    assert razorpay.refunds == [("pay_recovery", 19900)]
+    razorpay.lose_refund_response = False
+    recovered = await _refund(client, tok, bought["purchase_id"])
+    assert recovered.status_code == 200
+    assert recovered.json()["status"] == "refunded"
+    assert razorpay.refunds == [("pay_recovery", 19900)]
+    from app.models import Purchase
+    async with client.session_factory() as db:
+        purchase = await db.get(Purchase, uuid.UUID(bought["purchase_id"]))
+        assert purchase.gateway_refund_id == razorpay.refund_entities[0]["id"]
+        assert purchase.refund_requested_at is not None
