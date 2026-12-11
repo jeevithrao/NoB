@@ -149,5 +149,12 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
     return protectedGet(guard(`${stopPath(tid,sid)}/audio`,version), {method:'POST',body:data,multipart:true,deadline:120000}).then(x=>checkStop(x,sid))
   }
   const previewAudio = (tid,sid) => protectedGet(`${stopPath(tid,sid)}/audio`,{audio:true,deadline:60000})
-  return Object.freeze({ login, logout, createDraft, updateDraft, neighbourhoods, createStop, updateStop, reorderStops, setArchived, uploadAudio, previewAudio, isSignedIn: () => Boolean(token), tours: (limit = 25, offset = 0) => page('/admin/tours', limit, offset), tour, purchases: (limit = 25, offset = 0) => page('/admin/purchases', limit, offset), audit: (limit = 25, offset = 0) => page('/admin/audit', limit, offset) })
+  const updateRoute = (tid, version, body) => {
+    if (!body || body.type !== 'LineString' || !Array.isArray(body.coordinates) || body.coordinates.length < 2 || body.coordinates.length > 5000 || body.coordinates.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)||Math.abs(p[0])>180||Math.abs(p[1])>90)) throw new AdminError('Invalid route coordinates.')
+    return protectedGet(guard(`/admin/tours/${checkedId(tid)}/route`,version),{method:'PUT',body:{type:'LineString',coordinates:body.coordinates}}).then(data=>{
+      if(!data||data.id!==tid||data.is_published!==false||data.content_version!==version+1||JSON.stringify(data.route)!==JSON.stringify(body))throw new AdminError('Route save could not be confirmed. Reload before retrying.')
+      return data
+    })
+  }
+  return Object.freeze({ login, logout, updateRoute, createDraft, updateDraft, neighbourhoods, createStop, updateStop, reorderStops, setArchived, uploadAudio, previewAudio, isSignedIn: () => Boolean(token), tours: (limit = 25, offset = 0) => page('/admin/tours', limit, offset), tour, purchases: (limit = 25, offset = 0) => page('/admin/purchases', limit, offset), audit: (limit = 25, offset = 0) => page('/admin/audit', limit, offset) })
 }

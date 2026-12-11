@@ -340,12 +340,15 @@ async def set_route(
     tour_id: uuid.UUID,
     body: RouteIn,
     request: Request,
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     """Store the walked line (GeoJSON LineString) with the tour; the app draws this instead of asking a router."""
     await _write_limit(admin)
-    tour = await _get_tour_for_write(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
+    if draft_version is not None and not any(p != body.coordinates[0] for p in body.coordinates):
+        raise _api_error(422, "INVALID_ROUTE", "The route must contain at least two different points.")
     tour.route_geojson = body.model_dump()
     _bump(tour)
     audit.record(db, admin, request, "tour.route.set", "tour", tour.id, points=len(body.coordinates))

@@ -1,6 +1,6 @@
 import { API_BASE } from './config.js'
 import { createAdminApi } from './api.js'
-import { draftFields, validateDraft, stopFields, validateStop, activeOrder, moveStop } from './editor.js'
+import { draftFields, validateDraft, stopFields, validateStop, activeOrder, moveStop, routePoint, validateRoute, routeLength, parseGpx, routeBounds } from './editor.js'
 
 const root = document.querySelector('#app')
 const state = { user: null, section: 'walks', status: 'all', query: '', offset: 0, rows: [], selected: null, editor: null, loading: false, error: '', notice: '' }
@@ -248,6 +248,93 @@ function renderStopEditor(e) {
   panel.append(el('div',{class:'editor-actions stop-close'},button('Close stop manager',()=>closeStops(e),{class:'secondary',disabled:e.busy})))
   return panel
 }
+// Route canvas deliberately uses no third-party basemap or network requests.
+function routeStopPoints(tour) { return tour.stops.filter(s=>!s.archived_at&&Number.isFinite(s.lng)&&Number.isFinite(s.lat)).sort((a,b)=>a.order_index-b.order_index).map(s=>[s.lng,s.lat]) }
+function openRouteEditor(tour) {
+  if(!state.user||state.editor||tour.is_published!==false||tour.draft_editable!==true)return
+  let points=[],error=''
+  try{if(tour.route)points=validateRoute(tour.route.coordinates).coordinates}catch(ex){error='Stored route is invalid. Import a new continuous route before saving.'}
+  state.editor={kind:'route',tour,points,selected:-1,coord:{lng:'',lat:''},bounds:routeBounds([...points,...routeStopPoints(tour)]),dirty:false,busy:false,uncertain:false,error,message:''}
+  render();root.querySelector('#route-heading')?.focus()
+}
+function routeSelect(e,i) {e.selected=i;e.coord=i<0?{lng:'',lat:''}:{lng:String(e.points[i][0]),lat:String(e.points[i][1])}}
+function routeChange(e,points,selected=-1,fit=false) {
+  if(e.busy||e.uncertain)return
+  e.points=points;e.dirty=true;e.error='';e.message='';routeSelect(e,selected)
+  if(fit)e.bounds=routeBounds([...points,...routeStopPoints(e.tour)])
+  render()
+}
+function routeFail(e,error){e.error=error.message;render();root.querySelector('#route-error')?.focus()}
+async function importRoute(e,file) {
+  if(!file||e.busy||e.uncertain)return
+  if(!/\.gpx$/i.test(file.name)||file.size>5*1024*1024){routeFail(e,Error('Select a GPX file up to 5 MB.'));return}
+  e.busy=true;e.error='';render()
+  try{
+    const points=parseGpx(await file.text())
+    if(state.editor!==e)return
+    if(e.points.length&&!window.confirm('Replace the route points with this GPX track?'))return
+    e.points=points;e.bounds=routeBounds([...points,...routeStopPoints(e.tour)]);e.dirty=true;routeSelect(e,-1);e.message='GPX imported locally. Save to store the route.'
+  }catch(ex){if(state.editor===e)e.error=ex.message}
+  finally{if(state.editor===e){e.busy=false;render()}}
+}
+async function saveRoute(e) {
+  if(state.editor!==e||e.busy||e.uncertain||!e.dirty)return
+  let body
+  try{body=validateRoute(e.points)}catch(ex){routeFail(e,ex);return}
+  e.busy=true;e.error='';e.message='';render()
+  try{
+    const latest=await api.updateRoute(e.tour.id,e.tour.content_version,body)
+    if(state.editor!==e||!state.user)return
+    if(latest.draft_editable!==true||!Array.isArray(latest.stops)||!Array.isArray(latest.problems))throw Error('Saved route state is incomplete.')
+    e.tour=latest;e.points=latest.route.coordinates;e.dirty=false;e.message='Route saved.';state.selected=latest;state.rows=state.rows.map(r=>r.id===latest.id?{...r,...latest}:r)
+  }catch(ex){if(state.editor!==e)return;e.error=ex.message;if(ex.status===409||!ex.status||ex.status>=500){e.uncertain=true;e.error+=' Close and reopen the walk to inspect the latest server state.'}}
+  finally{if(state.editor===e){e.busy=false;render();root.querySelector(e.error?'#route-error':'#route-heading')?.focus()}}
+}
+function routeCanvas(e,blocked) {
+  const ns='http://www.w3.org/2000/svg',w=800,h=450,b=e.bounds
+  const svg=(tag,attrs={})=>{const node=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))node.setAttribute(k,String(v));return node}
+  const project=([lng,lat])=>[(lng-b.left)/b.x*w,(1-(lat-b.bottom)/b.y)*h]
+  const canvas=svg('svg',{viewBox:'0 0 800 450',class:'route-canvas','aria-label':'Route coordinate canvas',role:'img'})
+  const rect=svg('rect',{width:w,height:h,fill:'#F5F2ED'});canvas.append(rect)
+  for(let i=1;i<8;i++)canvas.append(svg('line',{x1:i*w/8,x2:i*w/8,y1:0,y2:h,stroke:'#ded5c7','pointer-events':'none'}))
+  for(let i=1;i<5;i++)canvas.append(svg('line',{x1:0,x2:w,y1:i*h/5,y2:i*h/5,stroke:'#ded5c7','pointer-events':'none'}))
+  const line=svg('polyline',{fill:'none',stroke:'#8B4A2C','stroke-width':3,'stroke-linejoin':'round','pointer-events':'none',points:e.points.map(p=>project(p).join(',')).join(' ')});canvas.append(line)
+  for(const [i,p] of routeStopPoints(e.tour).entries()){const [x,y]=project(p);const marker=svg('rect',{x:x-5,y:y-5,width:10,height:10,fill:'#6F5A3E','pointer-events':'none'});const label=svg('text',{x:x+9,y:y-8,fill:'#2E2520','font-size':12,'pointer-events':'none'});label.textContent='Stop '+(i+1);canvas.append(marker,label)}
+  const handles=e.points.map((p,i)=>{const [x,y]=project(p);const c=svg('circle',{cx:x,cy:y,r:i===e.selected?7:5,fill:i===e.selected?'#8B4A2C':'#F5F2ED',stroke:'#8B4A2C','stroke-width':2,'data-route-point':i});canvas.append(c);return c})
+  const locate=ev=>{const matrix=canvas.getScreenCTM();if(!matrix)return null;const p=new DOMPoint(ev.clientX,ev.clientY).matrixTransform(matrix.inverse());return routePoint(b.left+Math.max(0,Math.min(w,p.x))/w*b.x,b.bottom+(1-Math.max(0,Math.min(h,p.y))/h)*b.y)}
+  let drag=null
+  if(!blocked){
+    canvas.addEventListener('pointerdown',ev=>{if(ev.button!==0)return;const index=ev.target.getAttribute('data-route-point');drag={id:ev.pointerId,index:index===null?-1:Number(index),x:ev.clientX,y:ev.clientY};canvas.setPointerCapture(ev.pointerId);ev.preventDefault()})
+    canvas.addEventListener('pointermove',ev=>{if(!drag||drag.id!==ev.pointerId||drag.index<0)return;const p=locate(ev);if(!p)return;const [x,y]=project(p);handles[drag.index].setAttribute('cx',x);handles[drag.index].setAttribute('cy',y);line.setAttribute('points',e.points.map((v,i)=>project(i===drag.index?p:v).join(',')).join(' '))})
+    canvas.addEventListener('pointercancel',()=>{drag=null;render()})
+    canvas.addEventListener('pointerup',ev=>{
+      if(!drag||drag.id!==ev.pointerId)return;const d=drag;drag=null;const p=locate(ev);if(!p)return
+      const moved=Math.hypot(ev.clientX-d.x,ev.clientY-d.y)>3
+      if(d.index>=0&&!moved){routeSelect(e,d.index);render();return}
+      if(d.index<0&&moved){render();return}
+      if(d.index<0&&e.points.length>=5000){routeFail(e,Error('A route may have at most 5000 points.'));return}
+      const next=e.points.map(v=>[...v]);if(d.index>=0)next[d.index]=p;else next.push(p)
+      routeChange(e,next,d.index>=0?d.index:next.length-1)
+    })
+  }
+  return canvas
+}
+function renderRouteEditor(e){
+  const blocked=e.busy||e.uncertain,selected=e.selected
+  const field=(key,label)=>el('div',{class:'edit-field'},el('label',{for:'route-'+key},label),el('input',{id:'route-'+key,value:e.coord[key],inputmode:'decimal',disabled:blocked,on:{input:ev=>{e.coord[key]=ev.target.value;e.dirty=true}}}))
+  const manual=replace=>{try{const p=routePoint(e.coord.lng,e.coord.lat);const points=e.points.map(x=>[...x]);if(replace&&selected>=0)points[selected]=p;else{if(points.length>=5000)throw Error('A route may have at most 5000 points.');points.push(p)}routeChange(e,points,replace?selected:points.length-1,true)}catch(ex){routeFail(e,ex)}}
+  const panel=el('section',{class:'panel editor-panel','aria-labelledby':'route-heading'},el('div',{class:'panel-title'},el('h2',{id:'route-heading',tabindex:'-1'},'Edit draft route'),el('span',{class:'status draft'},'Draft · v'+e.tour.content_version)),el('p',{class:'muted'},e.tour.name+' · Coordinate canvas, not a street map. Verify against the actual walked path before publication.'))
+  if(e.error)panel.append(el('p',{id:'route-error',role:'alert',tabindex:'-1',class:'notice error'},e.error))
+  if(e.message)panel.append(notice(e.message))
+  panel.append(el('p',{class:'fine'},'Click to add a point; drag a circle to move it. Squares indicate active stops. Use coordinate fields for precise or keyboard editing.'),routeCanvas(e,blocked),el('p',{class:'muted'},e.points.length+' route points · '+routeLength(e.points).toFixed(2)+' km (approximate)'),
+    el('div',{class:'editor-actions'},button('Fit route and stops',()=>{e.bounds=routeBounds([...e.points,...routeStopPoints(e.tour)]);render()},{class:'secondary',disabled:blocked}),button('Connect active stops',()=>{const points=routeStopPoints(e.tour);if(points.length<2){routeFail(e,Error('Add at least two active stops first.'));return}if(e.points.length&&!window.confirm('Replace route with straight lines between active stops?'))return;routeChange(e,points,-1,true)},{class:'secondary',disabled:blocked}),button('Remove last point',()=>routeChange(e,e.points.slice(0,-1),-1),{class:'secondary',disabled:blocked||!e.points.length})),
+    el('div',{class:'edit-field'},el('label',{for:'route-gpx'},'Import GPX (max 5 MB)'),el('input',{id:'route-gpx',type:'file',accept:'.gpx,application/gpx+xml',disabled:blocked,on:{change:ev=>importRoute(e,ev.target.files[0])}})),
+    el('div',{class:'edit-field'},el('label',{for:'route-select'},'Route point'),el('select',{id:'route-select',disabled:blocked,on:{change:ev=>{routeSelect(e,Number(ev.target.value));render()}}},el('option',{value:-1,selected:selected<0},'New point'),e.points.map((p,i)=>el('option',{value:i,selected:i===selected},'Point '+(i+1)+' · '+p[1]+', '+p[0])))),
+    el('div',{class:'edit-grid'},field('lat','Route latitude'),field('lng','Route longitude')),
+    el('div',{class:'editor-actions'},button('Add coordinate',()=>manual(false),{class:'secondary',disabled:blocked}),button('Update selected point',()=>manual(true),{class:'secondary',disabled:blocked||selected<0}),button('Remove selected point',()=>routeChange(e,e.points.filter((_,i)=>i!==selected),-1),{class:'secondary',disabled:blocked||selected<0})),
+    el('div',{class:'editor-actions'},button(e.busy?'Working…':'Save route',()=>saveRoute(e),{class:'primary',disabled:blocked||!e.dirty||e.points.length<2}),button('Close route editor',()=>{const id=e.tour.id;if(leaveEditor())openTour(id)},{class:'secondary',disabled:e.busy})))
+  return panel
+}
 const cell = value => el('td', {}, value ?? '—')
 function table(headers, rows) {
   return el('div', { class: 'table-wrap', tabindex: '0', role: 'region', 'aria-label': 'Results table' }, el('table', {}, el('thead', {}, el('tr', {}, headers.map(h => el('th', { scope: 'col' }, h)))), el('tbody', {}, rows)))
@@ -269,7 +356,7 @@ function renderDetail() {
   panel.append(el('p', { class: 'muted' }, `${d.city ?? '—'} · Version ${d.content_version ?? '—'} · ${d.is_published ? 'Live' : 'Draft'}`), el('p', { class: 'description' }, d.description || 'No description yet.'), el('h3', {}, 'Publishing checklist'))
   panel.append(d.problems.length ? el('ul', { class: 'blockers' }, d.problems.map(p => el('li', {}, p))) : notice('No publishing blockers reported by the server.'))
   panel.append(d.draft_editable === true && d.is_published === false ? button('Edit draft details', () => openEditor(d), { class: 'primary' }) : el('p', { class: 'fine' }, 'Read-only: live, previously published or previously purchased walks are protected.'), el('h3', {}, 'Stops'))
-  if (d.draft_editable === true && d.is_published === false) panel.append(button('Manage draft stops', () => openStopEditor(d), {class:'secondary stop-entry'}))
+  if (d.draft_editable === true && d.is_published === false) panel.append(button('Manage draft stops', () => openStopEditor(d), {class:'secondary stop-entry'}), button('Edit draft route', () => openRouteEditor(d), {class:'secondary stop-entry'}))
   panel.append(d.stops.length ? table(['Order', 'Stop', 'Audio', 'State'], d.stops.map(s => el('tr', {}, cell(s.order_index), cell(s.name), cell(s.audio_filename ? 'Attached' : 'Missing'), cell(s.archived_at ? 'Archived' : 'Active')))) : el('p', { class: 'empty' }, 'No stops yet.'))
   panel.append(el('h3', {}, 'Saved route'), el('p', { class: 'muted' }, Array.isArray(d.route?.coordinates) ? `${d.route.coordinates.length} recorded points` : 'No stored route.'))
   return panel
@@ -279,7 +366,7 @@ function renderDashboard() {
   const name = menu.find(([k]) => k === state.section)?.[1] || 'Walks'
   const sidebar = el('aside', { class: 'sidebar' }, el('div', { class: 'brand' }, el('strong', {}, 'NoB.'), el('span', {}, 'ADMIN STUDIO')), el('nav', { 'aria-label': 'Admin navigation' }, menu.map(([k, label]) => button(label, () => { if (!leaveEditor()) return; state.status = 'all'; state.query = ''; loadSection(k, 0) }, { class: 'nav-button', disabled: state.editor?.busy, 'aria-current': state.section === k ? 'page' : null }))), el('div', { class: 'account' }, el('p', {}, state.user.full_name || state.user.email || 'Administrator'), button('Sign out', signOut, { class: 'secondary', disabled: state.editor?.busy })))
   const main = el('div', { class: 'workspace' }, el('header', { class: 'topline' }, el('div', {}, el('p', { class: 'eyebrow' }, 'Content operations'), el('h1', {}, name)), el('span', { class: 'tag' }, 'Draft studio')))
-  if (state.editor) { main.append(state.editor.kind === 'stops' ? renderStopEditor(state.editor) : renderEditor(state.editor)); return el('div', { class: 'dashboard' }, sidebar, main) }
+  if (state.editor) { main.append(state.editor.kind === 'stops' ? renderStopEditor(state.editor) : state.editor.kind === 'route' ? renderRouteEditor(state.editor) : renderEditor(state.editor)); return el('div', { class: 'dashboard' }, sidebar, main) }
   const results = el('div', { id: 'results' })
   const showWalkResults = () => { results.replaceChildren(walkTable()); root.querySelector('#result-count').textContent = `${filteredRows().length} of ${state.rows.length} on this page` }
   if (state.section === 'walks' && !state.loading && !state.error) {

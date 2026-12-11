@@ -1,4 +1,4 @@
-# NoB Admin Studio — CP1.3
+# NoB Admin Studio — CP1.4
 
 This checkpoint is draft-only; no publish, unpublish or live-edit UI is enabled. The prior read-only screens for audit history and purchases are retained.
 
@@ -28,7 +28,7 @@ Open http://localhost:4174 and sign in with a dedicated development administrato
 
 Playwright Chromium must be installed. Mock tests do not prove actual API compatibility; CI runs real PostgreSQL regressions and a live browser test that creates and edits a draft in the disposable database only. Do not deploy until CI and the security gate pass. The remaining moderate npm findings must be assessed before release.
 
-Next: route editor and GPX import, walker preview and publishing. Live modifications remain deferred until immutable walk-version safety is verified.
+Next: walker preview and publishing. Live modifications remain deferred until immutable walk-version safety is verified.
 
 ## Draft stop and audio manager
 
@@ -37,3 +37,7 @@ Open an editable draft, then choose Manage draft stops. Add or edit coordinates,
 Every studio stop mutation sends draft_version and is checked inside the tour row lock. Archived stops cannot be edited or receive audio through guarded operations. Existing unguarded legacy admin calls retain their contract. No new migration or public walker changes. Audio uploads use multipart MP3, at most 25 MB in the UI, with server-side validation. Replacement retains old media files. Audio preview requires an admin bearer token, returns private/no-store audio, and is played from a temporary blob URL. Preview decoding has a generated silence fixture; no production audio is used.
 
 Run python admin/tests/stop_browser_test.py for isolated browser tests. The real CI live test creates a disposable draft, exercises stop edits, order, archival, restoration and MP3 upload/decoding. No production writes.
+
+## Draft route editor
+
+The coordinate canvas plots route points and active stops without requesting third-party map tiles. It is not a street basemap and straight-line stop connections are not navigable directions. A basemap and offline map delivery remain CP3 work. Draw by clicking, drag points, or use the exact coordinate controls. Import a single GPX track segment or route (max 5 MB and 5000 points). Reject malformed XML, DTDs, multiple paths, invalid coordinates and degenerate routes; never silently join disconnected tracks. Explicit saves use the current draft version and do not publish. Existing stored routes cannot be deleted from this editor. Run python admin/tests/route_browser_test.py, npm test --prefix admin and backend regression tests. No database migration or walker changes.

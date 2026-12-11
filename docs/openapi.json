@@ -4505,6 +4505,23 @@
               "title": "Tour Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "draft_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Draft Version"
+            }
           }
         ],
         "requestBody": {

@@ -65,3 +65,47 @@ export function moveStop(ids, from, to) {
   if (!Number.isInteger(from) || !Number.isInteger(to) || from<0 || to<0 || from>=ids.length || to>=ids.length) return [...ids]
   const copy=[...ids]; const [id]=copy.splice(from,1);copy.splice(to,0,id);return copy
 }
+
+// Route editing uses decimal WGS84 longitude/latitude pairs.
+export function routePoint(lng,lat){
+  const parse=(v,max)=>{if(typeof v!=='number'&&(typeof v!=='string'||!v.trim()||!/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(v.trim())))throw Error('Enter valid decimal coordinates.');const n=Number(v);if(!Number.isFinite(n)||Math.abs(n)>max)throw Error('Coordinate is out of range.');return Math.round(n*1e7)/1e7}
+  return [parse(lng,180),parse(lat,90)]
+}
+
+export function validateRoute(points){
+  if(!Array.isArray(points)||points.length<2||points.length>5000)throw Error('A route needs 2–5000 points.')
+  const coordinates=points.map(p=>{if(!Array.isArray(p)||p.length!==2||p.some(n=>typeof n!=='number'))throw Error('Use longitude and latitude pairs.');return routePoint(...p)})
+  if(!coordinates.some(p=>p[0]!==coordinates[0][0]||p[1]!==coordinates[0][1]))throw Error('The route must contain at least two different points.')
+  return {type:'LineString',coordinates}
+}
+
+export function routeLength(points){
+  let sum=0;const rad=Math.PI/180
+  for(let i=1;i<points.length;i++){const [a,b]=points[i-1].map(v=>v*rad),[c,d]=points[i].map(v=>v*rad);const h=Math.sin((d-b)/2)**2+Math.cos(b)*Math.cos(d)*Math.sin((c-a)/2)**2;sum+=12742*Math.asin(Math.sqrt(Math.min(1,Math.max(0,h))))}
+  return sum
+}
+
+export function parseGpx(source){
+  if(typeof source!=='string'||source.length>5*1024*1024||/<!\s*(?:DOCTYPE|ENTITY)/i.test(source))throw Error('GPX must be plain XML without DTDs or entities (max 5 MB).')
+  const xml=new DOMParser().parseFromString(source,'application/xml'),root=xml.documentElement
+  if(root.localName!=='gpx'||xml.getElementsByTagName('parsererror').length)throw Error('Invalid GPX XML.')
+  const children=(node,name)=>Array.from(node.children).filter(x=>x.localName===name)
+  const tracks=children(root,'trk'),routes=children(root,'rte')
+  if(tracks.length+routes.length!==1)throw Error('Import exactly one track or route. Multiple paths must be joined deliberately before import.')
+  const segments=tracks.length?children(tracks[0],'trkseg'):[]
+  if(tracks.length&&segments.length!==1)throw Error('Import a single continuous track segment; disconnected segments are not joined automatically.')
+  const nodes=tracks.length?children(segments[0],'trkpt'):children(routes[0],'rtept')
+  if(nodes.length>5000)throw Error('GPX contains more than 5000 points. Simplify it before importing.')
+  const points=nodes.map(p=>routePoint(p.getAttribute('lon'),p.getAttribute('lat')))
+  return validateRoute(points).coordinates
+}
+
+export function routeBounds(points){
+  const usable=points.filter(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))
+  const center=usable.length?[(Math.min(...usable.map(p=>p[0]))+Math.max(...usable.map(p=>p[0])))/2,(Math.min(...usable.map(p=>p[1]))+Math.max(...usable.map(p=>p[1])))/2]:[77.5946,12.9716]
+  const spanX=Math.max(.006,...usable.map(p=>Math.abs(p[0]-center[0])*2))*1.25
+  const spanY=Math.max(.004,...usable.map(p=>Math.abs(p[1]-center[1])*2))*1.25
+  const x=Math.min(360,spanX),y=Math.min(180,spanY)
+  const left=Math.max(-180,Math.min(180-x,center[0]-x/2)),bottom=Math.max(-90,Math.min(90-y,center[1]-y/2))
+  return {left,bottom,x,y}
+}
