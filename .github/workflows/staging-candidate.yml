@@ -6,6 +6,7 @@ on:
       - 'deploy/staging/**'
       - 'backend/Dockerfile.staging'
       - 'scripts/test_staging_gateway.py'
+      - 'scripts/test_staging_isolation.py'
       - '.github/workflows/staging-candidate.yml'
   workflow_dispatch:
 permissions:
@@ -49,7 +50,7 @@ jobs:
           SMTP_HOST=127.0.0.1
           SMTP_USERNAME=ci-not-smtp
           SMTP_PASSWORD=ci-not-smtp
-          ADMIN_EMAIL=ci-staging-admin@example.invalid
+          ADMIN_EMAIL=ci-staging-admin@example.com
           ADMIN_PASSWORD=ci-staging-only-password-123
           ENV
           python scripts/build_bengaluru_map.py --output "$NOB_MAP_RELEASE"
@@ -60,10 +61,8 @@ jobs:
           docker compose -f compose.staging.yml config --quiet
           docker compose -f compose.staging.yml up --build -d --wait --wait-timeout 180
           docker compose -f compose.staging.yml exec -T backend python -m app.seed
-          test "$(docker compose -f compose.staging.yml exec -T backend id -u)" = 10001
-          test "$(docker compose -f compose.staging.yml exec -T gateway id -u)" != 0
-          test -z "$(docker compose -f compose.staging.yml port db 5432 2>/dev/null || true)"
-          test -z "$(docker compose -f compose.staging.yml port backend 8000 2>/dev/null || true)"
+      - name: Assert runtime isolation and process privileges
+        run: python scripts/test_staging_isolation.py
       - name: Real TLS and API gateway checks
         run: python scripts/test_staging_gateway.py
       - name: Disposable container diagnostics

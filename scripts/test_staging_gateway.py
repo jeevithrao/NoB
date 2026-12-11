@@ -58,7 +58,7 @@ expect("/src/app.js",200,admin=True)
 expect("/api/admin/tours",401,admin=True)
 expect("/api/tours",404,admin=True)
 _,h,b=expect("/api/auth/admin/login",200,admin=True,method="POST",data={
-    "email":"ci-staging-admin@example.invalid","password":"ci-staging-only-password-123","device_identifier":"ci-staging-admin-device"})
+    "email":"ci-staging-admin@example.com","password":"ci-staging-only-password-123","device_identifier":"ci-staging-admin-device"})
 assert h["cache-control"]=="no-store"
 token=json.loads(b)["access_token"]
 auth=["Authorization: Bearer "+token]
