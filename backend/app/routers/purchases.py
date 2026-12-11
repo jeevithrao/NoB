@@ -460,6 +460,11 @@ async def refund_purchase(
     if not settings.MOCK_PAYMENTS and purchase.amount_paise > 0:
         if not purchase.gateway_payment_id:
             raise _api_error(status.HTTP_409_CONFLICT, "PAYMENT_REFERENCE_MISSING", "Payment reference unavailable. Contact support.")
+        if purchase.refund_requested_at is not None:
+            raise _api_error(status.HTTP_409_CONFLICT, "REFUND_REVIEW_REQUIRED", "A refund was already requested. Contact support to confirm its outcome.")
+        purchase.refund_requested_at = datetime.now(timezone.utc)
+        await db.commit()
+        purchase = await _owned_purchase(db, purchase_id, current_user, lock=True)
         try:
             await payments.refund_payment(purchase.gateway_payment_id, purchase.amount_paise)
         except payments.GatewayError as exc:
