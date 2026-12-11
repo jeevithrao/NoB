@@ -1,0 +1,47 @@
+name: bengaluru-map-candidate
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/bengaluru-map-candidate.yml'
+      - 'scripts/build_bengaluru_map.py'
+      - 'scripts/test_build_bengaluru_map.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bengaluru-map-candidate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate map-build logic
+        run: python scripts/test_build_bengaluru_map.py
+      - name: Extract licensed pilot and verify real vector tiles
+        run: python scripts/build_bengaluru_map.py --output map-release
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify generated manifest against actual frontend contract
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs'
+          import {createHash} from 'node:crypto'
+          import {validateMapManifest} from './frontend/src/offline-map-contract.js'
+          const manifest=validateMapManifest(JSON.parse(readFileSync('map-release/maps/bengaluru/manifest.json','utf8')))
+          const blob=readFileSync('map-release'+manifest.path)
+          if(blob.length!==manifest.bytes||createHash('sha256').update(blob).digest('hex')!==manifest.sha256)throw Error('Archive integrity mismatch')
+          console.log('PASS: actual archive and frontend manifest contract')
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bengaluru-pilot-map
+          path: map-release/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
