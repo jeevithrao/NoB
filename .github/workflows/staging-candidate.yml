@@ -7,6 +7,12 @@ on:
       - 'backend/Dockerfile.staging'
       - 'scripts/test_staging_gateway.py'
       - 'scripts/test_staging_isolation.py'
+      - 'scripts/test_staging_browser.py'
+      - 'frontend/**'
+      - 'admin/**'
+      - 'backend/app/**'
+      - 'backend/alembic/**'
+      - 'backend/requirements.txt'
       - '.github/workflows/staging-candidate.yml'
   workflow_dispatch:
 permissions:
@@ -65,6 +71,12 @@ jobs:
         run: python scripts/test_staging_isolation.py
       - name: Real TLS and API gateway checks
         run: python scripts/test_staging_gateway.py
+      - name: Actual HTTPS browser and restart recovery
+        run: |
+          echo '127.0.0.1 walker.nob.test admin.nob.test' | sudo tee -a /etc/hosts >/dev/null
+          pip install playwright
+          python -m playwright install --with-deps chromium
+          python scripts/test_staging_browser.py
       - name: Disposable container diagnostics
         if: failure()
         run: docker compose -f compose.staging.yml logs --no-color --tail=80

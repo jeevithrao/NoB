@@ -34,7 +34,7 @@ _,h,b=expect("/",200)
 assert b"NoB" in b and h["cache-control"]=="no-store"
 assert h["x-frame-options"]=="DENY"
 expect("/sw.js",200)
-expect("/assets/not-present.js",404)
+assert expect("/assets/not-present.js",404)[1]["cache-control"]=="no-store"
 expect("/api/health/ready",200)
 expect("/api/tours",200)
 expect("/api/docs",404)
@@ -53,6 +53,8 @@ assert "immutable" in h["cache-control"]
 assert expect(m["path"],206,headers=["Range: bytes=0-126"])[2][:8]==b"PMTiles\x03"
 expect("/maps/bengaluru/NOTICE.txt",200)
 expect("/maps/bengaluru/missing.pmtiles",404)
+assert expect("/maps/bengaluru/pilot/"+("a"*64)+".pmtiles",404)[1]["cache-control"]=="no-store"
+expect("/webhooks/payment",401,method="POST",data={})
 expect("/",200,admin=True)
 expect("/src/app.js",200,admin=True)
 expect("/api/admin/tours",401,admin=True)
