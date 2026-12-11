@@ -52,6 +52,8 @@ jobs:
           ADMIN_PASSWORD=ci-staging-only-password-123
           ENV
           python scripts/build_bengaluru_map.py --output "$NOB_MAP_RELEASE"
+          # This release contains public map data only; the private env stays 0600.
+          chmod -R a+rX "$NOB_MAP_RELEASE"
       - name: Build and launch isolated deployment candidate
         run: |
           docker compose -f compose.staging.yml config --quiet
