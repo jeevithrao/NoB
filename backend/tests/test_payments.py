@@ -100,6 +100,7 @@ async def test_gateway_outage_returns_502_and_can_be_retried(client, razorpay):
 
 async def test_verify_with_valid_signature_completes_the_purchase(client, razorpay):
     user, _, body = await _start(client, razorpay)
+    razorpay.payments_by_order[body["gateway_order_id"]] = [{"id": "pay_123", "order_id": body["gateway_order_id"], "status": "captured", "currency": "INR", "amount": 19900}]
     sig = checkout_signature(body["gateway_order_id"], "pay_123")
     resp = await client.post(
         f"/purchases/{body['purchase_id']}/verify",
