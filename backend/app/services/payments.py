@@ -175,7 +175,7 @@ async def apply_payment_result(
         return "ignored"  # a late event must not resurrect a refunded purchase
 
     if succeeded:
-        if amount_paise is not None and amount_paise != purchase.amount_paise:
+        if type(amount_paise) is not int or amount_paise != purchase.amount_paise:
             logger.error(
                 "Amount mismatch on purchase %s: paid %s, expected %s; NOT completing",
                 purchase.id, amount_paise, purchase.amount_paise,
