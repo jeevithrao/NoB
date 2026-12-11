@@ -32,3 +32,19 @@ def test_smtp_tls():
         assert context.verify_mode == ssl.CERT_REQUIRED
         assert context.check_hostname
         smtp.send_message.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", [TimeoutError("private recipient"), email.smtplib.SMTPAuthenticationError(535, b"private credentials"), ssl.SSLCertVerificationError("private hostname")])
+def test_delivery_failure_is_sanitized(failure, caplog):
+    with patch.object(email.settings, "SMTP_HOST", "smtp.example.test"), patch.object(email.SmtpBackend, "_send_sync", side_effect=failure) as send:
+        with pytest.raises(email.EmailDeliveryError, match="Email delivery unavailable") as exc:
+            asyncio.run(email.SmtpBackend().send(email.OutgoingEmail("walker@example.test","OTP","123456")))
+        assert send.call_count == 1
+        assert "private" not in str(exc.value)
+        assert "private" not in caplog.text
+        assert "123456" not in caplog.text
+
+def test_missing_smtp_host():
+    with patch.object(email.settings, "SMTP_HOST", None):
+        with pytest.raises(email.EmailDeliveryError):
+            asyncio.run(email.SmtpBackend().send(email.OutgoingEmail("walker@example.test","Test","Test")))
