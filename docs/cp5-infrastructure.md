@@ -85,3 +85,25 @@ Run 48758276424: candidate runtime audit 46 packages, zero reported advisories, 
 ### CP5.1d — Candidate adoption
 
 All six workflows passed at d2a7ebb583cf358e2fb08e8032d60643bfb82a3d. Candidate 48759515972: 329 tests passed, 8 warnings, 46 runtime Python packages audited without reported advisories or skipped packages. All 76 API operations preserved. Reviewed 22 additive schema changes: object additionalProperties annotations, binary upload contentMediaType, decimal string patterns and existing latitude/longitude bounds, validation error input/context schema annotations. Actual custom validation envelope unchanged by this commit. Exact generated OpenAPI Git blob c1f2adca9946062db463c93882cc140ab1778c5e, SHA256 702bc0c682b980babe6eab8906284aa8c51b5428b92076b60f5793e0a577d184 verified against CI. Adopt exact tested direct requirements; runtime transitive dependencies are still not hash-locked and are checked by staging pip-audit. Turn staging Python audit into a failing gate for findings. Remove temporary proxy_force_ranges now that native signed FileResponse ranges are supported; retain gateway max_ranges setting and run all existing signed-range, restart, frontend and admin tests. Do not treat the gateway max_ranges as a guarantee of backend multi-range limits. No backend application logic or migration changes, no public exposure. Full OS/image scanning, transitive hash-locking, external auth/checkout, paid infrastructure and physical-device release gates remain outstanding. Local backup/restore follows successful adoption CI.
+
+## CP5.3a — Local maintenance-window backup and isolated recovery drill
+
+All six adoption workflows at fb948935 passed (staging 48760989938, backend 48760989993, frontend 48760989991, candidate 48760990101, map dependency 48760989962, map archive 48760990000). CP5.2 remains on hold: no paid services authorized.
+
+The Linux operator script scripts/staging_backup.py backs up only explicitly named nob-staging Compose projects. Stop gateway and backend and all other DB/media writers first; the script refuses active project writers and checks source container/volume identity before and after. The DB stays running for pg_dump custom format; media is read using existing backend image with a read-only volume and no network. Output outside repository in a private operator-owned directory; checksummed database and media archive, per-file SHA-256 inventory, fsync and atomic directory publication. Verify archive checksum and reject unsupported media paths/types. No secrets or certificates exported, no cloud transfer, no automatic cleanup of previous backups.
+
+Operator steps (only for own approved isolated staging project, with Compose env already configured):
+
+```sh
+# Pick exact existing project name; arrange maintenance window first.
+# Ensure no other external database writers or Docker operators restart services.
+docker compose -f compose.staging.yml -p nob-staging stop gateway backend
+python scripts/staging_backup.py backup --project nob-staging --destination "$HOME/nob-private-backups"
+# Record resulting backup directory; verify it explicitly before reopening.
+python scripts/staging_backup.py verify "$HOME/nob-private-backups/REPLACE_WITH_GENERATED_DIRECTORY"
+docker compose -f compose.staging.yml -p nob-staging up -d --no-deps backend gateway
+````
+
+CI drill first proves live-writer rejection, then uses the actual completed walk from prior HTTPS integration; backups are local temporary files, never uploaded to artifacts. Reject corrupted DB and media archives before restore. Restore into randomly named fresh Compose project, fresh DB and media volumes with no published ports; pg_restore transaction; compare every public table's row count and deterministic row digest, all media file hashes and actual restored pinned walk manifest + signed narration API. Check source records unchanged. Destroy only disposable target and restart source. No production restore command is provided.
+
+Limitations: backup consistency requires exclusive maintenance window (no independent SQL clients, writers or restarts); pre/post checks do not prove absence of concurrent external writes. Backup files contain sensitive database contents and private audio, not encrypted by the script; owner must use encrypted storage and separate secure copy before real use. SHA-256 detects corruption, not malicious replacement of both manifest and data. Current demo seed references audio not present on disk; drill verifies actual uploaded walk, not every seeded reference. No secrets, TLS, external objects or public map archives included: retain separate protected configuration/release materials. No timed scheduling, off-host replication, retention deletion, measured RPO/RTO, or production restore automation yet; test remains disposable CI only. Next free step local monitoring and backup scheduling/runbook after recovery verification. No paid services or deployment.

@@ -8,6 +8,8 @@ on:
       - 'scripts/test_staging_gateway.py'
       - 'scripts/test_staging_isolation.py'
       - 'scripts/test_staging_browser.py'
+      - 'scripts/staging_backup.py'
+      - 'scripts/test_staging_backup.py'
       - 'frontend/**'
       - 'admin/**'
       - 'backend/app/**'
@@ -84,6 +86,8 @@ jobs:
           pip install playwright
           python -m playwright install --with-deps chromium
           python scripts/test_staging_browser.py
+      - name: Consistent backup and isolated restore drill
+        run: python scripts/test_staging_backup.py
       - name: Audit installed Python dependencies (release gate)
         run: |
           pip install pip-audit
