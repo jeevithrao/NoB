@@ -18,12 +18,31 @@ class MapBuildTests(unittest.TestCase):
         self.assertFalse(covers(b,[(78,13.4)]))
 
     def test_header(self):
-        h=bytearray(127);h[:8]=b"PMTiles\x03";h[100:103]=bytes([1,0,15])
-        struct.pack_into("<4i",h,103,775000000,129000000,777000000,131000000)
+        # Construct the complete fixed header in specification field order,
+        # independently of the parser's numeric offsets. Distinct sentinel
+        # values for compression, zooms and center catch shifted field reads.
+        h=struct.pack("<7sB11Q6B4iB2i",
+                      b"PMTiles",3,
+                      127,1,128,1,129,0,129,1,1,1,1,
+                      1,2,2,1,3,15,
+                      775000000,129000000,777000000,131000000,
+                      13,776000000,130000000)
+        self.assertEqual(len(h),127)
         with tempfile.TemporaryDirectory() as d:
-            p=Path(d)/"x.pmtiles";p.write_bytes(h)
-            self.assertEqual(inspect_header(p),([77.5,12.9,77.7,13.1],0,15))
-            h[100]=2;p.write_bytes(h)
+            p=Path(d)/"x.pmtiles";p.write_bytes(h+b"abc")
+            self.assertEqual(inspect_header(p),([77.5,12.9,77.7,13.1],3,15))
+            for offset,value in [(7,2),(99,2),(100,13),(101,14)]:
+                with self.subTest(offset=offset):
+                    bad=bytearray(h);bad[offset]=value;p.write_bytes(bad+b"abc")
+                    with self.assertRaises(ValueError):inspect_header(p)
+            # The previous test fixture encoded fields one byte too late.
+            shifted=bytearray(127);shifted[:8]=b"PMTiles\x03"
+            shifted[100:103]=bytes([1,0,15])
+            struct.pack_into("<4i",shifted,103,775000000,129000000,777000000,131000000)
+            p.write_bytes(shifted)
+            with self.assertRaises(ValueError):inspect_header(p)
+            # Archive section bounds must still be enforced.
+            p.write_bytes(h+b"ab")
             with self.assertRaises(ValueError):inspect_header(p)
 
     def test_tile_wire(self):

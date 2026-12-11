@@ -60,14 +60,18 @@ def inspect_header(path):
         raise ValueError(f"Archive size {size} exceeds pilot contract (64 MiB maximum)")
     with path.open("rb") as f:
         h = f.read(127)
-    if h[:8] != b"PMTiles\x03" or h[100] != 1:
-        raise ValueError("Expected PMTiles v3 MVT archive")
+    # PMTiles v3 fixed header, zero-based offsets:
+    # https://github.com/protomaps/PMTiles/blob/main/spec/v3/spec.md
+    if len(h) != 127 or h[:8] != b"PMTiles\x03":
+        raise ValueError("Expected PMTiles v3 header")
+    if h[99] != 1:
+        raise ValueError(f"Expected MVT tile type 1; found {h[99]}")
     offsets = struct.unpack_from("<8Q",h,8)
     for offset,length in zip(offsets[::2],offsets[1::2]):
         if length and (offset < 127 or offset + length > size):
             raise ValueError("Archive section outside file")
-    minimum,maximum = h[101:103]
-    bounds = [x/1e7 for x in struct.unpack_from("<4i",h,103)]
+    minimum,maximum = h[100:102]
+    bounds = [x/1e7 for x in struct.unpack_from("<4i",h,102)]
     if not (-180<=bounds[0]<bounds[2]<=180 and -85.051129<=bounds[1]<bounds[3]<=85.051129):
         raise ValueError("Invalid archive bounds")
     if minimum > 12 or maximum != 15:
