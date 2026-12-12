@@ -36,6 +36,8 @@ class Purchase(Base):
     )
     gateway_order_id: Mapped[str | None] = mapped_column(String(255), unique=True)
     gateway_payment_id: Mapped[str | None] = mapped_column(String(255), unique=True)
+    refund_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    gateway_refund_id: Mapped[str | None] = mapped_column(String(255), unique=True)
     amount_paise: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False, index=True)
     # Short human-readable reference shown on tickets and in support ("NOB-7KQ2M9XA").

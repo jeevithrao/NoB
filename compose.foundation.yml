@@ -1,0 +1,39 @@
+# Isolated local/CI smoke environment ONLY. Do not deploy or attach production data.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: nob_ci
+      POSTGRES_PASSWORD: nob_ci_only
+      POSTGRES_DB: nob_ci
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U nob_ci -d nob_ci']
+      interval: 3s
+      timeout: 5s
+      retries: 20
+  backend:
+    build:
+      context: ./backend
+    environment:
+      ENVIRONMENT: development
+      DATABASE_URL: postgresql+asyncpg://nob_ci:nob_ci_only@db:5432/nob_ci
+      DATABASE_URL_SYNC: postgresql://nob_ci:nob_ci_only@db:5432/nob_ci
+      SECRET_KEY: ci-only-ephemeral-key-not-for-deployment-0123456789
+      MOCK_PAYMENTS: 'true'
+      EMAIL_BACKEND: console
+      EXPOSE_DEV_OTP: 'false'
+      BASE_URL: http://localhost:18000
+      ALLOWED_ORIGINS: http://localhost:5173
+    ports:
+      - '127.0.0.1:18000:8000'
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, 'import urllib.request; urllib.request.urlopen("http://localhost:8000/health", timeout=3).close()']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s

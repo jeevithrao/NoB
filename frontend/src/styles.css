@@ -1674,3 +1674,30 @@ button.toggle::before { content: ''; position: absolute; inset: -12px -4px; }   
 @media (forced-colors: active) {
   .phone :is(button, a, [role="button"], [role="radio"]):focus-visible, .nav-row button:focus-visible { outline-color: Highlight !important; }
 }
+
+/* Saved route fallback is intentionally labelled, not presented as navigation. */
+.nob-route-fallback { position: absolute; left: 8px; right: 60px; bottom: 30px; z-index: 901; pointer-events: none; padding: 5px 8px; border-radius: 5px; background: var(--color-ink); color: #fff; font-size: 11px; line-height: 1.35; }
+
+/* Local vector renderer uses the existing walker marker treatment. */
+.nob-vector-canvas { background: #F0E8DB; }
+.nob-vector-stop { width: 32px; height: 32px; box-sizing: border-box; pointer-events: none; }
+.nob-vector-user { width: 22px; height: 22px; pointer-events: none; z-index: 3; }
+.nob-map-attribution { position: absolute; right: 0; bottom: 0; z-index: 902; font-size: 10px; color: #2E2520; background: rgba(245,242,237,.94); padding: 2px 4px; max-width: 100%; }
+.nob-map-attribution a { color: inherit; }
+
+/* Offline map management fits the existing Settings sections. */
+.nob-map-settings-card { border: 1px solid rgba(107,93,80,.3); background: var(--paper, #F5F2ED); padding: 14px; border-radius: 8px; font-family: var(--font-ui); color: var(--color-ink); }
+.nob-map-settings-head { display:flex; gap:10px; align-items:flex-start; }
+.nob-map-settings-head svg { flex-shrink:0; color:var(--color-rust); }
+.nob-map-settings-card strong { font-size:14px; font-weight:700; }
+.nob-map-settings-card p { font-size:12px; line-height:1.5; margin:6px 0; color:var(--color-stone,#6B5D50); overflow-wrap:anywhere; }
+.nob-map-offer { padding:8px 0; border-top:1px solid rgba(107,93,80,.22); }
+.nob-map-settings-actions { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; }
+.nob-map-action { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:44px; padding:7px 11px; border:1px solid var(--color-ink); border-radius:6px; color:var(--color-ink); background:transparent; font:600 12px var(--font-ui); text-align:left; }
+.nob-map-action.primary { background:var(--color-rust); color:#fff; border-color:var(--color-rust); }
+.nob-map-action:disabled { opacity:.55; }
+.nob-map-progress label { display:block; font-size:12px; margin:6px 0; }
+.nob-map-progress progress { width:100%; height:8px; accent-color:var(--color-rust); }
+.nob-map-settings-card .nob-map-error { color:#8B2F1E; }
+.nob-map-settings-card .nob-map-note { font-size:11px; }
+.nob-map-note a { color:inherit; text-decoration:underline; }

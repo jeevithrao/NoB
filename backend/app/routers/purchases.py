@@ -42,7 +42,7 @@ async def _active_purchase(db: AsyncSession, user_id: uuid.UUID, tour_id: uuid.U
             Purchase.user_id == user_id,
             Purchase.tour_id == tour_id,
             Purchase.status.in_(["pending", "completed"]),
-        )
+        ).with_for_update(of=Purchase).execution_options(populate_existing=True)
     )
     return result.scalar_one_or_none()
 
@@ -78,7 +78,12 @@ async def create_purchase(
         raise _api_error(
             status.HTTP_403_FORBIDDEN, "CONSENT_REQUIRED", "Please accept the Terms and Privacy Policy before buying a walk."
         )
-    tour = await db.get(Tour, body.tour_id)
+    # Serialize new bookings/starts with guarded publication changes; readers
+    # share the lock, so concurrent walkers do not block one another here.
+    result = await db.execute(select(Tour).where(Tour.id == body.tour_id)
+                              .with_for_update(read=True, of=Tour)
+                              .execution_options(populate_existing=True))
+    tour = result.unique().scalar_one_or_none()
     if tour is None or not tour.is_published:
         raise _api_error(status.HTTP_404_NOT_FOUND, "TOUR_NOT_FOUND", "Tour not found.")
     if tour.is_free:
@@ -283,7 +288,16 @@ async def get_purchase(
             captured = await payments.fetch_captured_payment(purchase.gateway_order_id)
         except payments.GatewayError:
             captured = None  # gateway unreachable: report what we know
-        if captured:
+        if (
+            captured
+            and isinstance(captured.get("id"), str)
+            and captured["id"]
+            and captured.get("order_id") == purchase.gateway_order_id
+            and captured.get("currency") == settings.PAYMENT_CURRENCY
+            and captured.get("status") == "captured"
+            and type(captured.get("amount")) is int
+            and captured["amount"] == purchase.amount_paise
+        ):
             await payments.apply_payment_result(
                 db, purchase, payment_id=captured["id"], succeeded=True, amount_paise=captured.get("amount")
             )
@@ -300,8 +314,8 @@ async def verify_checkout(
     current_user: User = Depends(get_current_user),
 ):
     """Called by the app right after Razorpay Checkout succeeds, with the three
-    values the SDK returns. The signature proves the payment, so the user gets
-    instant confirmation; the webhook later is a harmless no-op."""
+    values the SDK returns. Confirm capture and amount with the gateway before
+    granting access; a pending payment can be reconciled later."""
     purchase = await _owned_purchase(db, purchase_id, current_user, lock=True)
     if settings.MOCK_PAYMENTS:
         raise _api_error(status.HTTP_400_BAD_REQUEST, "MOCK_MODE_ACTIVE", "Not used while MOCK_PAYMENTS=true.")
@@ -309,7 +323,25 @@ async def verify_checkout(
         body.razorpay_order_id, body.razorpay_payment_id, body.razorpay_signature
     ):
         raise _api_error(status.HTTP_400_BAD_REQUEST, "INVALID_SIGNATURE", "Payment signature is invalid.")
-    await payments.apply_payment_result(db, purchase, payment_id=body.razorpay_payment_id, succeeded=True)
+    if purchase.status in ("completed", "refunded"):
+        return purchase
+    try:
+        captured = await payments.fetch_captured_payment(body.razorpay_order_id)
+    except payments.GatewayError as exc:
+        raise _api_error(status.HTTP_502_BAD_GATEWAY, "GATEWAY_ERROR", str(exc))
+    if (
+        captured
+        and captured.get("id") == body.razorpay_payment_id
+        and captured.get("order_id") == purchase.gateway_order_id
+        and captured.get("status") == "captured"
+        and captured.get("currency") == settings.PAYMENT_CURRENCY
+        and type(captured.get("amount")) is int
+        and captured["amount"] == purchase.amount_paise
+    ):
+        await payments.apply_payment_result(
+            db, purchase, payment_id=body.razorpay_payment_id,
+            succeeded=True, amount_paise=captured["amount"]
+        )
     await db.commit()
     await db.refresh(purchase)
     return purchase
@@ -402,9 +434,27 @@ async def refund_purchase(
       - not a completed purchase . 400 PURCHASE_NOT_COMPLETED
       - any stop visited, or walk completed ... 409 REFUND_NOT_ELIGIBLE
       - older than the window ... 409 REFUND_WINDOW_EXPIRED
-      - gateway failure ......... 502 GATEWAY_ERROR (nothing is changed; safe to retry)
+      - gateway failure ......... 502 GATEWAY_ERROR (local status unchanged; provider outcome may be uncertain)
     """
     purchase = await _owned_purchase(db, purchase_id, current_user, lock=True)
+    # Recover an earlier attempt even if the original eligibility window has expired.
+    if (not settings.MOCK_PAYMENTS and purchase.status == "completed"
+            and purchase.refund_requested_at is not None and purchase.gateway_payment_id):
+        try:
+            refund_id = await payments.find_processed_refund(purchase.gateway_payment_id, purchase.amount_paise)
+        except payments.GatewayError:
+            refund_id = None
+        if refund_id is None:
+            raise _api_error(status.HTTP_409_CONFLICT, "REFUND_REVIEW_REQUIRED", "A refund was already requested. Contact support to confirm its outcome.")
+        purchase.gateway_refund_id = refund_id
+        purchase.status = "refunded"
+        purchase.is_locked = False
+        purchase.locked_at = None
+        purchase.device_id = None
+        await db.commit()
+        await db.refresh(purchase)
+        return purchase
+
     sessions = (
         await db.execute(
             select(TourSession).where(
@@ -425,9 +475,16 @@ async def refund_purchase(
             f"Refunds are only available within {settings.REFUND_WINDOW_DAYS} days of purchase.",
         )
 
-    if not settings.MOCK_PAYMENTS and purchase.gateway_payment_id:
+    if not settings.MOCK_PAYMENTS and purchase.amount_paise > 0:
+        if not purchase.gateway_payment_id:
+            raise _api_error(status.HTTP_409_CONFLICT, "PAYMENT_REFERENCE_MISSING", "Payment reference unavailable. Contact support.")
+        if purchase.refund_requested_at is not None:
+            raise _api_error(status.HTTP_409_CONFLICT, "REFUND_REVIEW_REQUIRED", "A refund was already requested. Contact support to confirm its outcome.")
+        purchase.refund_requested_at = datetime.now(timezone.utc)
+        await db.commit()
+        purchase = await _owned_purchase(db, purchase_id, current_user, lock=True)
         try:
-            await payments.refund_payment(purchase.gateway_payment_id, purchase.amount_paise)
+            purchase.gateway_refund_id = await payments.refund_payment(purchase.gateway_payment_id, purchase.amount_paise)
         except payments.GatewayError as exc:
             raise _api_error(status.HTTP_502_BAD_GATEWAY, "GATEWAY_ERROR", str(exc))
 
@@ -462,12 +519,19 @@ async def payment_webhook(request: Request, db: AsyncSession = Depends(get_db)):
     try:
         payload = json.loads(raw)
         event_type = payload["event"]
+        if not isinstance(event_type, str):
+            raise ValueError("Invalid event type")
     except (ValueError, KeyError, TypeError):
         raise _api_error(status.HTTP_400_BAD_REQUEST, "INVALID_PAYLOAD", "Malformed webhook payload.")
 
-    entities = (payload.get("payload") or {})
-    payment = ((entities.get("payment") or {}).get("entity")) or {}
-    order = ((entities.get("order") or {}).get("entity")) or {}
+    try:
+        entities = payload.get("payload") or {}
+        payment = ((entities.get("payment") or {}).get("entity")) or {}
+        order = ((entities.get("order") or {}).get("entity")) or {}
+        if not isinstance(payment, dict) or not isinstance(order, dict):
+            raise ValueError("Invalid entity")
+    except (AttributeError, TypeError, ValueError):
+        raise _api_error(status.HTTP_400_BAD_REQUEST, "INVALID_PAYLOAD", "Malformed webhook payload.")
     order_id = payment.get("order_id") or order.get("id")
     payment_id = payment.get("id")
     amount = payment.get("amount")
@@ -495,6 +559,14 @@ async def payment_webhook(request: Request, db: AsyncSession = Depends(get_db)):
         if purchase is None:
             outcome = "unknown_order"
         elif not payment_id:
+            outcome = "ignored"
+        elif event_type in _SUCCESS_EVENTS and (
+            payment.get("status") != "captured"
+            or payment.get("order_id") != purchase.gateway_order_id
+            or payment.get("currency") != settings.PAYMENT_CURRENCY
+            or type(amount) is not int
+            or amount != purchase.amount_paise
+        ):
             outcome = "ignored"
         else:
             outcome = await payments.apply_payment_result(

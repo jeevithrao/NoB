@@ -12,11 +12,14 @@ EventType = Literal["arrived", "audio_started", "audio_finished"]
 
 class SessionCreate(BaseModel):
     tour_id: uuid.UUID
+    # Opt in only when the client knows which package it downloaded.
+    content_version: int | None = Field(default=None, ge=1)
 
 
 class TourSessionOut(ORMBase):
     id: uuid.UUID
     tour_id: uuid.UUID
+    content_version: int | None = None
     stops_visited: int
     completed: bool
     is_resumable: bool

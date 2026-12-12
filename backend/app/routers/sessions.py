@@ -1,8 +1,9 @@
+import hashlib
 import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import BigInteger, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -19,6 +20,7 @@ from app.routers.tours import _BOUND_TO_OTHER_DEVICE_MSG
 from app.services import notifications
 from app.schemas.tour import NeighbourhoodRef
 from app.services.catalog import rating_stats
+from app.services.content_versions import capture_current, get_manifest
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
@@ -34,7 +36,12 @@ async def create_or_resume_session(
     current_user: User = Depends(get_current_user),
     login_device: str = Depends(get_login_device),
 ):
-    tour = await db.get(Tour, body.tour_id)
+    # Serialize new bookings/starts with guarded publication changes; readers
+    # share the lock, so concurrent walkers do not block one another here.
+    result = await db.execute(select(Tour).where(Tour.id == body.tour_id)
+                              .with_for_update(read=True, of=Tour)
+                              .execution_options(populate_existing=True))
+    tour = result.unique().scalar_one_or_none()
     if tour is None or not tour.is_published:
         raise _api_error(status.HTTP_404_NOT_FOUND, "TOUR_NOT_FOUND", "Tour not found.")
 
@@ -49,6 +56,10 @@ async def create_or_resume_session(
     if purchase is None and not tour.is_free:
         raise _api_error(status.HTTP_403_FORBIDDEN, "TOUR_NOT_OWNED", "You need to purchase this tour first.")
 
+    # Serialize start/resume for the same walker and tour without changing the
+    # legacy schema's allowance for historical unfinished session rows.
+    lock_key = int.from_bytes(hashlib.sha256(current_user.id.bytes + tour.id.bytes).digest()[:8], 'big', signed=True)
+    await db.execute(select(func.pg_advisory_xact_lock(cast(lock_key, BigInteger))))
     existing_result = await db.execute(
         select(TourSession)
         .where(TourSession.user_id == current_user.id, TourSession.tour_id == tour.id)
@@ -74,12 +85,20 @@ async def create_or_resume_session(
     # interruptions (GPS loss, crash, dead battery) never consume the license.
     in_progress = next((s for s in sessions if not s.completed), None)
     if in_progress is not None:
+        if body.content_version is not None and in_progress.content_version is not None and body.content_version != in_progress.content_version:
+            raise _api_error(409, "WALK_VERSION_MISMATCH", "Reload the in-progress walk package before resuming.")
         return in_progress
+
+    if body.content_version is not None:
+        if body.content_version != tour.content_version:
+            raise _api_error(409, "WALK_VERSION_MISMATCH", "Download the current version before starting.")
+        await capture_current(db, tour)
 
     session = TourSession(
         user_id=current_user.id,
         tour_id=tour.id,
         purchase_id=purchase.id if purchase else None,
+        content_version=body.content_version,
     )
     db.add(session)
     await db.commit()
@@ -94,7 +113,9 @@ async def submit_events_batch(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    session = await db.get(TourSession, session_id)
+    result = await db.execute(select(TourSession).where(TourSession.id == session_id)
+                              .with_for_update().execution_options(populate_existing=True))
+    session = result.scalar_one_or_none()
     if session is None or session.user_id != current_user.id:
         raise _api_error(status.HTTP_404_NOT_FOUND, "SESSION_NOT_FOUND", "Session not found.")
     if session.completed:
@@ -105,9 +126,14 @@ async def submit_events_batch(
 
     # Events may only reference stops of this session's own tour; otherwise a
     # client could inflate stops_visited with stops from another walk.
-    valid_stops = set(
-        (await db.execute(select(Stop.id).where(Stop.tour_id == session.tour_id))).scalars().all()
-    )
+    if session.content_version is not None:
+        manifest = await get_manifest(db, session.tour_id, session.content_version)
+        valid_stops = {uuid.UUID(s["id"]) for s in manifest["stops"]}
+    else:
+        # Preserve the compatibility path for sessions without known versions.
+        valid_stops = set(
+            (await db.execute(select(Stop.id).where(Stop.tour_id == session.tour_id))).scalars().all()
+        )
     if any(event.stop_id not in valid_stops for event in body.events):
         raise _api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "INVALID_STOP", "Event references a stop that is not part of this tour.")
 
@@ -154,7 +180,9 @@ async def complete_session(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    session = await db.get(TourSession, session_id)
+    result = await db.execute(select(TourSession).where(TourSession.id == session_id)
+                              .with_for_update().execution_options(populate_existing=True))
+    session = result.scalar_one_or_none()
     if session is None or session.user_id != current_user.id:
         raise _api_error(status.HTTP_404_NOT_FOUND, "SESSION_NOT_FOUND", "Session not found.")
     if session.completed:
@@ -191,7 +219,8 @@ async def session_summary(
         raise _api_error(status.HTTP_404_NOT_FOUND, "SESSION_NOT_FOUND", "Session not found.")
     tour = await db.get(Tour, session.tour_id)
 
-    stop_count = (await db.execute(select(func.count()).select_from(Stop).where(Stop.tour_id == tour.id, Stop.archived_at.is_(None)))).scalar_one()
+    manifest = await get_manifest(db, tour.id, session.content_version) if session.content_version is not None else None
+    stop_count = len(manifest["stops"]) if manifest is not None else (await db.execute(select(func.count()).select_from(Stop).where(Stop.tour_id == tour.id, Stop.archived_at.is_(None)))).scalar_one()
     avg, count = (await rating_stats(db, [tour.id])).get(tour.id, (None, 0))
     mine = await db.get(TourRating, {"user_id": current_user.id, "tour_id": tour.id})
     liked = await db.get(TourLike, {"user_id": current_user.id, "tour_id": tour.id}) is not None
@@ -222,13 +251,13 @@ async def session_summary(
     return SessionSummary(
         session_id=session.id,
         tour_id=tour.id,
-        tour_name=tour.name,
+        tour_name=manifest["name"] if manifest is not None else tour.name,
         completed=session.completed,
         completed_at=session.completed_at,
         stops_visited=session.stops_visited,
         stop_count=stop_count,
-        distance_km=float(tour.distance_km) if tour.distance_km is not None else None,
-        duration_min=tour.duration_min,
+        distance_km=manifest["distance_km"] if manifest is not None else (float(tour.distance_km) if tour.distance_km is not None else None),
+        duration_min=manifest["duration_min"] if manifest is not None else tour.duration_min,
         neighbourhood=NeighbourhoodRef.model_validate(tour.neighbourhood) if tour.neighbourhood else None,
         stamp_earned=stamp_earned,
         avg_rating=avg,

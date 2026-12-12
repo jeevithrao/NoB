@@ -2,6 +2,8 @@
 // With it, `hydrate*` fetch from the API and swap the contents of the SAME arrays the screens already import,
 // so the screen code stays almost untouched. Screens re-render because App bumps a version after each hydrate.
 import { createApi, formatPrice } from './api'
+import { scopedAudioKey, commitDownload } from './download-store.js'
+import { readOutbox, appendOutbox, drainOutbox, checkSession } from './walk-outbox.js'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
 
 export const LIVE = Boolean(import.meta.env.VITE_API_URL)
@@ -121,27 +123,33 @@ export const lastWalk = { summary: null }
 // Download every stop's audio once, keep it in the Cache API (keyed WITHOUT the signature so a later,
 // freshly signed URL still hits it) and hand back playable blob URLs. This fixes two things at once:
 // signed URLs expire after an hour but a walk can run longer, and the walk works with no signal.
-export async function prepareAudio(stops, onProgress = () => {}) {
+export const releaseAudio = audio => Object.values(audio || {}).forEach(url => URL.revokeObjectURL(url))
+export async function prepareAudio(stops, onProgress = () => {}, { owner, tourId, contentVersion } = {}) {
   const store = typeof caches !== 'undefined' ? await caches.open('nob-audio-v1').catch(() => null) : null
+  if (!store && contentVersion != null) throw Object.assign(new Error('Offline audio storage is unavailable. Free some space or use a supported browser.'), { nob: true })
   const out = {}
   let done = 0
-  for (const s of stops) {
-    const url = api.mediaUrl(s.audioUrl)
-    const key = url.split('?')[0]
-    let res = store ? await store.match(key) : null
-    if (!res) {
-      let net
-      try { net = await fetch(url) } catch (e) { throw Object.assign(new Error(`Can't download the audio for "${s.n}". Check your connection and try again.`), { nob: true, network: true }) }
-      if (!net.ok) throw Object.assign(new Error(net.status === 404
-        ? `The audio for "${s.n}" is missing on the server. Ask the team to generate the walk audio.`
-        : `The audio for "${s.n}" could not be downloaded (error ${net.status}).`), { nob: true })
-      if (store) await store.put(key, net.clone())
-      res = net
+  try {
+    for (const s of stops) {
+      const url = api.mediaUrl(s.audioUrl)
+      const key = scopedAudioKey(url, owner, tourId, contentVersion)
+      let res = store ? await store.match(key) : null
+      if (!res) {
+        let net
+        try { net = await fetch(url) } catch (e) { throw Object.assign(new Error(`Can't download the audio for "${s.n}". Check your connection and try again.`), { nob: true, network: true }) }
+        if (!net.ok) throw Object.assign(new Error(net.status === 404
+          ? `The audio for "${s.n}" is missing on the server. Ask the team to generate the walk audio.`
+          : `The audio for "${s.n}" could not be downloaded (error ${net.status}).`), { nob: true })
+        if (store) await store.put(key, net.clone())
+        res = net
+      }
+      const blob = await res.blob()
+      if (!blob.size) throw Object.assign(new Error('An audio file is empty. Download the walk again.'), { nob: true })
+      out[s.id] = URL.createObjectURL(blob)
+      onProgress(++done, stops.length)
     }
-    out[s.id] = URL.createObjectURL(await res.blob())
-    onProgress(++done, stops.length)
-  }
-  return out
+    return out
+  } catch (e) { releaseAudio(out); throw e }
 }
 
 // Google Identity Services, loaded on demand (only when VITE_GOOGLE_CLIENT_ID is set).
@@ -198,55 +206,59 @@ export async function openCheckout(cfg, prefill = {}) {
 // ───────── offline walks ─────────
 // First online start caches the walk package; after that a walk can start with no signal.
 // Events and completion are kept in localStorage and sent when the connection returns.
-const PKG = 'nob.pkg.', PENDING = 'nob.pending'
+const PKG = 'nob.pkg.'
 const lsGet = k => { try { return JSON.parse(localStorage.getItem(k)) } catch { return null } }
 const lsSet = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)) } catch {} }
 const pkgKey = id => PKG + (profile.user?.id || 'anon') + '.' + id
-export const savePackage = (tourId, stops, session) => lsSet(pkgKey(tourId), { stops, sessionId: session?.id || null, stops_visited: session?.stops_visited || 0, savedAt: Date.now() })
+export const savePackage = (tourId, candidate, session, owner = profile.user?.id) => {
+  if (!owner || profile.user?.id !== owner) throw Object.assign(new Error('Sign in again before saving a walk.'), { nob: true })
+  return commitDownload(localStorage, pkgKey(tourId), candidate, session)
+}
 export const loadPackage = tourId => lsGet(pkgKey(tourId))
-export const dropPackage = async tourId => { lsSet(pkgKey(tourId), null) }
+export const dropPackage = async tourId => {
+  const owner = profile.user?.id, pkg = loadPackage(tourId)
+  lsSet(pkgKey(tourId), null)
+  // Versioned keys belong to a specific walker, tour and content version.
+  // Legacy URL-only cache entries may be shared: do not delete them here.
+  if (owner && pkg?.contentVersion != null) {
+    try { const c = await caches.open('nob-audio-v1'); for (const st of pkg.stops) await c.delete(scopedAudioKey(api.mediaUrl(st.audioUrl), owner, tourId, pkg.contentVersion)) } catch {}
+  }
+}
 export const isNetworkError = e => !!e && !e.status && (e instanceof TypeError || e.network === true)
 
-export const getPending = () => { const p = lsGet(PENDING); return p && p.userId === (profile.user?.id || 'anon') ? p : null }
-export function addPending(tourId, sessionId, events, completed = false) {
-  const cur = getPending()
-  const base = cur && cur.tourId === tourId ? cur : { userId: profile.user?.id || 'anon', tourId, sessionId: sessionId || null, events: [], completed: false }
-  if (sessionId) base.sessionId = sessionId
-  base.events = base.events.concat(events.map(e => ({ ...e, at: new Date(e.at).toISOString() })))
-  base.completed = base.completed || completed
-  lsSet(PENDING, base)
+export const getPending = () => readOutbox(localStorage, profile.user?.id)
+export function addPending(tourId, sessionId, events, completed = false, contentVersion = null, owner = profile.user?.id) {
+  if (!owner || profile.user?.id !== owner) throw Object.assign(new Error('Account changed; progress is retained for the original walker.'), {nob:true})
+  return appendOutbox(localStorage, owner, {tourId,sessionId,contentVersion}, events, completed)
 }
-export function clearPending() { lsSet(PENDING, null) }
 
-// Sends whatever is stored: resumes/starts the session, events in batches of 200, then completion.
-// Returns the summary if a walk was completed, otherwise null. Throws on network trouble (state is kept).
-let syncing = null
+// One in-flight drain per account; retain the durable record on every error.
+const syncing = new Map()
 export function syncPending() {
-  if (!LIVE) return Promise.resolve(null)
-  if (syncing) return syncing
-  syncing = (async () => {
-    let p = getPending()
-    if (!p) return null
-    if (!p.sessionId) { const sess = await api.sessions.start(p.tourId); p.sessionId = sess.id; lsSet(PENDING, p) }
-    while (p.events.length) {
-      const chunk = p.events.slice(0, 200)
-      await api.sessions.sendEvents(p.sessionId, chunk.map(e => ({ ...e, at: new Date(e.at) })))
-      p.events = p.events.slice(chunk.length); lsSet(PENDING, p)
-    }
-    let summary = null
-    if (p.completed) {
-      await api.sessions.complete(p.sessionId)
-      summary = await api.sessions.summary(p.sessionId)
-      const pkg = loadPackage(p.tourId)
-      await dropPackage(p.tourId)
-      try { const c = await caches.open('nob-audio-v1'); for (const st of (pkg?.stops || [])) await c.delete(api.mediaUrl(st.audioUrl).split('?')[0]) } catch {}
-    }
-    clearPending()
-    return summary
-  })().finally(() => { syncing = null })
-  return syncing
+  const owner = profile.user?.id
+  if (!LIVE || !owner || !api.isSignedIn()) return Promise.resolve(null)
+  if (syncing.has(owner)) return syncing.get(owner)
+  const run = () => drainOutbox({
+    storage:localStorage,owner,isCurrent:()=>profile.user?.id===owner&&api.isSignedIn(),
+    start:(id,version)=>api.sessions.start(id,version),
+    send:(sid,events)=>api.sessions.sendEvents(sid,events.map(e=>({...e,at:new Date(e.at)}))),
+    complete:sid=>api.sessions.complete(sid),summary:sid=>api.sessions.summary(sid),
+    onProgress:(p,session)=>{
+      const pkg=loadPackage(p.tourId)
+      if(pkg && pkg.sessionId===p.sessionId)savePackage(p.tourId,{...pkg,sessionVersion:session.content_version??null},session,owner)
+    },
+    onComplete:async(p,result)=>{
+      const pkg=loadPackage(p.tourId)
+      if(pkg?.sessionId===p.sessionId)await dropPackage(p.tourId)
+      if(profile.user?.id===owner)lastWalk.summary=result
+    },
+  })
+  // Web Locks serializes drains across tabs where supported. Appends are synchronous
+  // localStorage updates; simultaneous writers in different tabs remain unsupported.
+  const task=(globalThis.navigator?.locks ? navigator.locks.request('nob-sync-'+owner,run) : run()).finally(()=>syncing.delete(owner))
+  syncing.set(owner,task)
+  return task
 }
-
 
 // ───────── walking routes ─────────
 // Streets, not straight lines: ask the public OSM foot router for the path through the given points.

@@ -100,6 +100,7 @@ async def test_gateway_outage_returns_502_and_can_be_retried(client, razorpay):
 
 async def test_verify_with_valid_signature_completes_the_purchase(client, razorpay):
     user, _, body = await _start(client, razorpay)
+    razorpay.payments_by_order[body["gateway_order_id"]] = [{"id": "pay_123", "order_id": body["gateway_order_id"], "status": "captured", "currency": "INR", "amount": 19900}]
     sig = checkout_signature(body["gateway_order_id"], "pay_123")
     resp = await client.post(
         f"/purchases/{body['purchase_id']}/verify",
@@ -237,7 +238,7 @@ async def test_webhook_is_disabled_in_mock_mode(client):
 
 async def test_status_poll_recovers_a_lost_webhook(client, razorpay):
     user, _, body = await _start(client, razorpay)
-    razorpay.payments_by_order[body["gateway_order_id"]] = [{"id": "pay_9", "status": "captured", "amount": 19900}]
+    razorpay.payments_by_order[body["gateway_order_id"]] = [{"id": "pay_9", "order_id": body["gateway_order_id"], "currency": "INR", "status": "captured", "amount": 19900}]
     resp = await client.get(f"/purchases/{body['purchase_id']}", headers=auth(user["access_token"]))
     assert resp.status_code == 200 and resp.json()["status"] == "completed"
 
@@ -247,3 +248,24 @@ async def test_status_poll_survives_a_gateway_outage(client, razorpay):
     razorpay.down = True
     resp = await client.get(f"/purchases/{body['purchase_id']}", headers=auth(user["access_token"]))
     assert resp.status_code == 200 and resp.json()["status"] == "pending"
+
+
+async def test_checkout_signature_without_capture_does_not_grant_access(client, razorpay):
+    user, _, body = await _start(client, razorpay)
+    order = body["gateway_order_id"]
+    payload = {"razorpay_order_id": order, "razorpay_payment_id": "pay_expected",
+               "razorpay_signature": checkout_signature(order, "pay_expected")}
+    url = f"/purchases/{body['purchase_id']}/verify"
+    valid = {"id": "pay_expected", "order_id": order, "status": "captured",
+             "currency": "INR", "amount": 19900}
+    for items in ([], [{**valid, "status": "authorized"}],
+                  [{**valid, "id": "pay_other"}], [{**valid, "order_id": "order_other"}],
+                  [{**valid, "currency": "USD"}], [{**valid, "amount": 100}]):
+        razorpay.payments_by_order[order] = items
+        response = await client.post(url, json=payload, headers=auth(user["access_token"]))
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "pending"
+        assert (await _purchase(client, body["purchase_id"])).status == "pending"
+    razorpay.payments_by_order[order] = [valid]
+    response = await client.post(url, json=payload, headers=auth(user["access_token"]))
+    assert response.status_code == 200 and response.json()["status"] == "completed"

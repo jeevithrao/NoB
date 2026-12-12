@@ -1,0 +1,166 @@
+name: frontend-ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: frontend-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nob_ci
+          POSTGRES_PASSWORD: nob_ci_only
+          POSTGRES_DB: nob_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U nob_ci -d nob_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      ENVIRONMENT: development
+      DATABASE_URL: postgresql+asyncpg://nob_ci:nob_ci_only@localhost:5432/nob_ci
+      DATABASE_URL_SYNC: postgresql://nob_ci:nob_ci_only@localhost:5432/nob_ci
+      TEST_DATABASE_URL: postgresql+asyncpg://nob_ci:nob_ci_only@localhost:5432/nob_ci
+      TEST_DATABASE_URL_SYNC: postgresql://nob_ci:nob_ci_only@localhost:5432/nob_ci
+      SECRET_KEY: ci-only-ephemeral-key-not-for-deployment-0123456789
+      ADMIN_EMAIL: ci-admin@example.com
+      ADMIN_PASSWORD: ci-only-not-for-deployment-123
+      MOCK_PAYMENTS: 'true'
+      EMAIL_BACKEND: console
+      EXPOSE_DEV_OTP: 'true'
+      ALLOWED_ORIGINS: http://localhost:5173,http://localhost:4174
+      BASE_URL: http://localhost:8000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      - run: npm ci --prefix frontend
+      - run: pip install -r backend/requirements-dev.txt playwright
+      - run: python -m playwright install --with-deps chromium
+      - name: Audit gate unit tests
+        run: python -m pytest -q tests/test_audit_gate.py
+      - name: Admin API unit and mocked browser tests
+        run: |
+          npm test --prefix admin
+          python admin/tests/browser_test.py
+          python admin/tests/inline_browser_test.py
+          python admin/tests/draft_browser_test.py
+          python admin/tests/stop_browser_test.py
+          python admin/tests/route_browser_test.py
+          python admin/tests/publication_browser_test.py
+      - name: Walker download storage unit tests
+        run: npm test --prefix frontend
+      - name: Prototype production build and browser regression
+        run: |
+          VITE_API_URL= npm run build --prefix frontend
+          bash scripts/ci-browser.sh prototype
+      - name: Migrations, seed and live browser regression
+        run: |
+          (cd backend && alembic upgrade head && python -m app.seed)
+          VITE_API_URL=http://localhost:8000 npm run build --prefix frontend
+          # Generate the real pilot only in disposable CI. Copy it AFTER the
+          # build so the archive is never included in the app precache.
+          python scripts/build_bengaluru_map.py --output ci-map-release
+          cp -r ci-map-release/maps frontend/dist/
+          NOB_TEST_OFFLINE_MAP=1 bash scripts/ci-browser.sh live
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-diagnostics
+          path: ci-logs/
+          if-no-files-found: ignore
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Collect both npm audit reports
+        working-directory: frontend
+        run: |
+          npm audit --json > audit-full.json || true
+          npm audit --omit=dev --json > audit-production.json || true
+      - name: Enforce dependency gate
+        run: python3 scripts/audit_gate.py frontend/audit-full.json frontend/audit-production.json
+      - name: Upload reports even when gate fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-audit
+          path: frontend/audit-*.json
+          if-no-files-found: error
+  foundation-docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start isolated API and PostgreSQL
+        run: docker compose -p nob-foundation -f compose.foundation.yml up --build -d --wait --wait-timeout 180
+      - name: Assert API health
+        run: curl --fail --silent --show-error --max-time 10 http://127.0.0.1:18000/health
+      - name: Collect logs
+        if: always()
+        run: docker compose -p nob-foundation -f compose.foundation.yml logs --no-color
+      - name: Destroy only ephemeral CI project
+        if: always()
+        run: docker compose -p nob-foundation -f compose.foundation.yml down -v
+
+  backend-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nob_ci
+          POSTGRES_PASSWORD: nob_ci_only
+          POSTGRES_DB: nob_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U nob_ci -d nob_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      ENVIRONMENT: development
+      DATABASE_URL: postgresql+asyncpg://nob_ci:nob_ci_only@localhost:5432/nob_ci
+      DATABASE_URL_SYNC: postgresql://nob_ci:nob_ci_only@localhost:5432/nob_ci
+      TEST_DATABASE_URL: postgresql+asyncpg://nob_ci:nob_ci_only@localhost:5432/nob_ci
+      TEST_DATABASE_URL_SYNC: postgresql://nob_ci:nob_ci_only@localhost:5432/nob_ci
+      SECRET_KEY: ci-only-ephemeral-key-not-for-deployment-0123456789
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Disposable database migrations and drift check
+        run: |
+          alembic upgrade head
+          alembic downgrade base
+          alembic upgrade head
+          alembic check
+      - name: Backend regression suite
+        run: python -m pytest -q

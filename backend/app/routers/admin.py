@@ -9,11 +9,13 @@ Security rules for this file:
 - Writes and uploads are rate limited per admin.
 - A tour can only be published (or stay published) while it passes `publish_problems`.
 """
+import os
 import re
 import secrets
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -59,6 +61,63 @@ async def _get_tour(db: AsyncSession, tour_id: uuid.UUID) -> Tour:
     if tour is None:
         raise _api_error(status.HTTP_404_NOT_FOUND, "TOUR_NOT_FOUND", "Tour not found.")
     return tour
+
+
+async def _draft_has_history(db: AsyncSession, tour_id: uuid.UUID) -> bool:
+    # Protect hidden tours that may still have old downloaded packages.
+    published = await db.scalar(select(AdminAuditLog.id).where(
+        AdminAuditLog.entity_type == "tour", AdminAuditLog.entity_id == str(tour_id),
+        AdminAuditLog.action.in_(("tour.publish", "tour.unpublish")),
+    ).limit(1))
+    if published is not None:
+        return True
+    if await db.scalar(select(Purchase.id).where(Purchase.tour_id == tour_id).limit(1)) is not None:
+        return True
+    return await db.scalar(select(TourSession.id).where(TourSession.tour_id == tour_id).limit(1)) is not None
+
+
+async def _get_tour_for_write(db: AsyncSession, tour_id: uuid.UUID, draft_version: int | None = None) -> Tour:
+    # Serialize all admin content writes, including publishing, on the tour row.
+    # OF Tour avoids locking the nullable joined neighbourhood relationship.
+    result = await db.execute(select(Tour).where(Tour.id == tour_id).with_for_update(of=Tour)
+                              .execution_options(populate_existing=True))
+    tour = result.unique().scalar_one_or_none()
+    if tour is None:
+        raise _api_error(status.HTTP_404_NOT_FOUND, "TOUR_NOT_FOUND", "Tour not found.")
+    if draft_version is not None:
+        if tour.is_published or await _draft_has_history(db, tour_id):
+            raise _api_error(status.HTTP_409_CONFLICT, "DRAFT_NOT_EDITABLE",
+                             "Live or previously published or purchased walks are protected.")
+        if tour.content_version != draft_version:
+            raise _api_error(status.HTTP_409_CONFLICT, "DRAFT_VERSION_MISMATCH",
+                             "This draft has changed. Reload before editing.")
+    return tour
+
+
+async def _validate_draft_details(db: AsyncSession, tour: Tour, changes: dict) -> None:
+    # Additional checks for the guarded studio client; preserve the legacy API.
+    def value(key):
+        return changes.get(key, getattr(tour, key))
+    def invalid(message):
+        raise _api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "INVALID_DRAFT_DETAILS", message)
+    name, city = value("name"), value("city")
+    if not name or not name.strip() or len(name) > 255 or not city or not city.strip() or len(city) > 100:
+        invalid("A valid walk name and city are required.")
+    price, free = value("price_paise"), value("is_free")
+    if price is None or free is None or not 0 <= price <= 2147483647 or (free and price != 0) or (not free and price == 0):
+        invalid("Use zero price for a free walk and a positive price for a paid walk.")
+    duration, distance = value("duration_min"), value("distance_km")
+    if duration is not None and not 1 <= duration <= 1440:
+        invalid("Duration must be 1–1440 minutes.")
+    if distance is not None and not 0 < distance <= 999.99:
+        invalid("Distance must be greater than 0 and at most 999.99 km.")
+    if value("is_featured") is None:
+        invalid("Featured status cannot be empty.")
+    hood_id = value("neighbourhood_id")
+    if hood_id is not None:
+        hood = await db.get(Neighbourhood, hood_id)
+        if hood is None or hood.city != city:
+            invalid("Choose a neighbourhood in the selected city.")
 
 
 async def _get_stop(db: AsyncSession, tour_id: uuid.UUID, stop_id: uuid.UUID) -> Stop:
@@ -217,6 +276,15 @@ async def get_tour_full(tour_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     return AdminTourFull(
         **summary.model_dump(exclude={"stop_count"}),
         description=tour.description,
+        neighbourhood_id=tour.neighbourhood_id,
+        duration_min=tour.duration_min,
+        distance_km=tour.distance_km,
+        is_free=tour.is_free,
+        is_featured=tour.is_featured,
+        theme=tour.theme,
+        difficulty=tour.difficulty,
+        start_point=tour.start_point,
+        draft_editable=not tour.is_published and not await _draft_has_history(db, tour.id),
         route=tour.route_geojson,
         stop_count=len(active),
         stops=[AdminStopOut.model_validate(s) for s in all_stops],
@@ -247,12 +315,15 @@ async def update_tour(
     tour_id: uuid.UUID,
     body: TourUpdate,
     request: Request,
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     await _write_limit(admin)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
     changes = body.model_dump(exclude_unset=True)
+    if draft_version is not None:
+        await _validate_draft_details(db, tour, changes)
     await _require_neighbourhood(db, changes.get("neighbourhood_id"))
     for field, value in changes.items():
         setattr(tour, field, value)
@@ -269,12 +340,15 @@ async def set_route(
     tour_id: uuid.UUID,
     body: RouteIn,
     request: Request,
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     """Store the walked line (GeoJSON LineString) with the tour; the app draws this instead of asking a router."""
     await _write_limit(admin)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
+    if draft_version is not None and not any(p != body.coordinates[0] for p in body.coordinates):
+        raise _api_error(422, "INVALID_ROUTE", "The route must contain at least two different points.")
     tour.route_geojson = body.model_dump()
     _bump(tour)
     audit.record(db, admin, request, "tour.route.set", "tour", tour.id, points=len(body.coordinates))
@@ -286,11 +360,14 @@ async def set_route(
 async def publish_tour(
     tour_id: uuid.UUID,
     request: Request,
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     await _write_limit(admin)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
+    if draft_version is not None:
+        await _validate_draft_details(db, tour, {})
     stops = await _active_stops(db, tour.id)
     problems = publish_problems(tour, stops)
     if problems:
@@ -312,12 +389,20 @@ async def publish_tour(
 async def unpublish_tour(
     tour_id: uuid.UUID,
     request: Request,
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     """Hides a walk from the catalogue and from new downloads. Existing purchases are untouched."""
     await _write_limit(admin)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id)
+    if draft_version is not None:
+        if not tour.is_published or tour.content_version != draft_version:
+            raise _api_error(409, "DRAFT_VERSION_MISMATCH", "Publication state changed. Reload the walk.")
+        # Booking and session creation hold a shared lock on this same tour row.
+        if await db.scalar(select(Purchase.id).where(Purchase.tour_id == tour_id).limit(1)) is not None or await db.scalar(select(TourSession.id).where(TourSession.tour_id == tour_id).limit(1)) is not None:
+            raise _api_error(409, "WALK_HAS_HISTORY", "This walk has purchases or sessions and cannot be withdrawn in the studio.")
+        _bump(tour)
     tour.is_published = False
     audit.record(db, admin, request, "tour.unpublish", "tour", tour.id)
     await db.commit()
@@ -333,13 +418,19 @@ async def add_stop(
     tour_id: uuid.UUID,
     body: StopCreate,
     request: Request,
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     await _write_limit(admin)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
     active = await _active_stops(db, tour_id)
     data = body.model_dump()
+    if draft_version is not None:
+        if not body.name.strip() or body.audio_filename is not None or body.order_index is not None:
+            raise _api_error(422, "INVALID_DRAFT_STOP", "Use a stop name and upload narration separately.")
+        if len(active) >= 200:
+            raise _api_error(409, "STOP_LIMIT", "A draft may have at most 200 active stops.")
     if data["order_index"] is None:
         data["order_index"] = (active[-1].order_index + 1) if active else 1
     elif any(s.order_index == data["order_index"] for s in active):
@@ -360,12 +451,13 @@ async def reorder_stops(
     tour_id: uuid.UUID,
     body: StopOrder,
     request: Request,
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     """Send ALL active stop ids in the new order. Anything missing, extra or repeated is rejected."""
     await _write_limit(admin)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
     active = await _active_stops(db, tour_id)
     if len(set(body.stop_ids)) != len(body.stop_ids) or set(body.stop_ids) != {s.id for s in active}:
         raise _api_error(status.HTTP_400_BAD_REQUEST, "ORDER_MISMATCH", "Send every current stop exactly once.")
@@ -388,13 +480,19 @@ async def update_stop(
     stop_id: uuid.UUID,
     body: StopUpdate,
     request: Request,
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     await _write_limit(admin)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
     stop = await _get_stop(db, tour_id, stop_id)
     changes = body.model_dump(exclude_unset=True)
+    if draft_version is not None:
+        if stop.archived_at is not None:
+            raise _api_error(409, "STOP_ARCHIVED", "Restore the stop before editing.")
+        if "name" in changes and not (changes["name"] or "").strip():
+            raise _api_error(422, "INVALID_DRAFT_STOP", "A stop name is required.")
     for field, value in changes.items():
         if value is None and field in {"name", "lat", "lng", "trigger_radius_m"}:
             raise _api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "INVALID_FIELD", f"{field} cannot be empty.")
@@ -412,13 +510,16 @@ async def archive_stop(
     tour_id: uuid.UUID,
     stop_id: uuid.UUID,
     request: Request,
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     """Removes a stop from the walk without deleting it; past sessions still reference it."""
     await _write_limit(admin)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
     stop = await _get_stop(db, tour_id, stop_id)
+    if draft_version is not None and stop.archived_at is not None:
+        raise _api_error(409, "STOP_ARCHIVED", "This stop is already archived.")
     if stop.archived_at is None:
         stop.archived_at = func.now()
         await db.flush()
@@ -439,15 +540,20 @@ async def restore_stop(
     tour_id: uuid.UUID,
     stop_id: uuid.UUID,
     request: Request,
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     """Brings an archived stop back at the end of the walk; reorder afterwards if needed."""
     await _write_limit(admin)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
     stop = await _get_stop(db, tour_id, stop_id)
+    if draft_version is not None and stop.archived_at is None:
+        raise _api_error(409, "STOP_ACTIVE", "This stop is already active.")
     if stop.archived_at is not None:
         active = await _active_stops(db, tour_id)
+        if draft_version is not None and len(active) >= 200:
+            raise _api_error(409, "STOP_LIMIT", "A draft may have at most 200 active stops.")
         stop.order_index = (active[-1].order_index + 1) if active else 1
         stop.archived_at = None
         _bump(tour)
@@ -464,13 +570,16 @@ async def upload_stop_audio(
     stop_id: uuid.UUID,
     request: Request,
     file: UploadFile = File(...),
+    draft_version: int | None = Query(default=None, ge=1),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     """Attach an MP3 narration to a stop. The server names the file; nothing from the client reaches the path."""
     await throttle(f"admin-upload:{admin.id}", settings.ADMIN_UPLOAD_LIMIT_PER_MINUTE)
-    tour = await _get_tour(db, tour_id)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
     stop = await _get_stop(db, tour_id, stop_id)
+    if draft_version is not None and stop.archived_at is not None:
+        raise _api_error(409, "STOP_ARCHIVED", "Restore the stop before uploading audio.")
     try:
         stored, size = await save_mp3(file, f"tours/{tour_id}", stem=f"{stop_id}-{secrets.token_hex(6)}")
     except UploadRejected as exc:
@@ -482,6 +591,23 @@ async def upload_stop_audio(
     await db.commit()  # old file is kept on disk (orphaned) so a rollback or a stale app never loses audio
     await db.refresh(stop)
     return AdminStopOut.model_validate(stop)
+
+
+@router.get("/tours/{tour_id}/stops/{stop_id}/audio", response_class=FileResponse,
+            responses={200: {"content": {"audio/mpeg": {}}}})
+async def preview_stop_audio(
+    tour_id: uuid.UUID,
+    stop_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    """Authenticated admin narration preview; no permanent public URL is issued."""
+    stop = await _get_stop(db, tour_id, stop_id)
+    path = resolve_media_file(f"audio/{stop.audio_filename}") if stop.audio_filename else None
+    if path is None:
+        raise _api_error(404, "AUDIO_NOT_FOUND", "No narration is attached.")
+    if os.path.getsize(path) > settings.MAX_AUDIO_UPLOAD_BYTES:
+        raise _api_error(413, "FILE_TOO_LARGE", "Narration exceeds the preview size limit.")
+    return FileResponse(path, media_type="audio/mpeg", headers={"Cache-Control": "private, no-store"})
 
 
 # ---------------------------------------------------------------- legacy upload (kept for the seed/CLI flow)

@@ -1,9 +1,13 @@
 import { useState, useEffect, useRef, useLayoutEffect, useId, Fragment } from 'react'
 import L from 'leaflet'
+import { normalizeDownload, pickDownload, stageDownload, mapGeometry } from './download-store.js'
+import { checkSession } from './walk-outbox.js'
+import { getOfflineMap } from './offline-map-store.js'
+import OfflineMapSettings from './OfflineMapSettings.jsx'
 import 'leaflet/dist/leaflet.css'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
 import { REMOTE, WIKI, localPhoto, wikiImage, altFor } from './images'
-import { LIVE, api, profile, hydrateCatalog, hydrateUser, clearUserData, onSessionEnded, friendlyError, downloadJson, uid, lastWalk, prepareAudio, savePackage, loadPackage, walkRoute, dropPackage, addPending, syncPending, getPending, isNetworkError, GOOGLE_ID, loadGoogle, openCheckout } from './live'
+import { LIVE, api, profile, hydrateCatalog, hydrateUser, clearUserData, onSessionEnded, friendlyError, downloadJson, uid, lastWalk, prepareAudio, releaseAudio, savePackage, loadPackage, walkRoute, addPending, syncPending, getPending, isNetworkError, GOOGLE_ID, loadGoogle, openCheckout } from './live'
 import { User, Search, Bell, Home as HomeIcon, Compass, Settings as SettingsIcon, ArrowLeft, Eye, EyeOff, MapPin, Smartphone, CreditCard, Star, X, Lock, Play, Pause, Ticket, BookOpen, Download, Heart, MessageCircle, Map as MapIcon, CheckCircle2, Pencil, Trash2, FileText, Wallet, Mail, Info, LogOut, BarChart3, ChevronRight, WifiOff, Footprints, Languages, Activity, RotateCcw, RotateCw, Crosshair, Maximize2 } from 'lucide-react'
 const Ic = ({ i: I, size = 18 }) => <I size={size} strokeWidth={1.8} aria-hidden="true" />
 
@@ -1382,54 +1386,118 @@ const STORY_SECS = 220   // PLACEHOLDER: every stop's audio is 3:40 until real a
 
 const pinIcon = (i, state) => L.divIcon({ className: `wmark ${state}`, html: `<span>${i + 1}</span>`, iconSize: [32, 32], iconAnchor: [16, 16] })
 
-// Real map (Leaflet + OpenStreetMap tiles, no API key). Draws the route, numbered stops and, if allowed, the walker.
-function WalkMap({ stops, cur, user, locOff }) {
+// Route-only Leaflet fallback stays usable without WebGL or downloaded tiles.
+function RouteOnlyWalkMap({ stops, route, cur, user, locOff, mapStatus }) {
   const reduced = useReducedMotion()
   const el = useRef(null)
   const map = useRef(null)
   const marks = useRef([])
   const me = useRef(null)
-  const [tilesOk, setTilesOk] = useState(true)
-  const pts = stops.map(s => s.coords)
+  const [tilesOk, setTilesOk] = useState(false)
+  const tileUrl = LIVE ? import.meta.env.VITE_ONLINE_TILE_URL : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+  const geometry = mapGeometry(stops, route)
+  const fitPoints = geometry.bounds
+  const fallback = geometry.source === 'straight'
   useEffect(() => {
     const m = L.map(el.current, { zoomControl: false, scrollWheelZoom: false, attributionControl: true, zoomSnap: 0.1, zoomDelta: 0.5, zoomAnimation: !reduced, fadeAnimation: !reduced, markerZoomAnimation: !reduced })
     map.current = m
-    const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(m)
-    let errs = 0
-    tiles.on('tileerror', () => { if (++errs >= 3) setTilesOk(false) })
-    tiles.on('tileload', () => { errs = 0; setTilesOk(true) })
-    const casing = L.polyline(pts, { color: '#2E2520', weight: 8, opacity: .9, lineJoin: 'round' }).addTo(m)   // dark casing
-    const line = L.polyline(pts, { color: '#E8845F', weight: 4, opacity: 1, lineJoin: 'round' }).addTo(m)     // route
-    // straight line first, then the real walking route along the streets once we have it
-    let gone = false
-    if (LIVE) walkRoute(pts, { persist: true }).then(r => { if (r && !gone && map.current) { casing.setLatLngs(r.line); line.setLatLngs(r.line) } })
+    // Online fallback is opt-in; offline archives remain preferred.
+    if (tileUrl) {
+      const tiles = L.tileLayer(tileUrl, { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(m)
+      let errs = 0
+      tiles.on('tileerror', () => { if (++errs >= 3) setTilesOk(false) })
+      tiles.on('tileload', () => { errs = 0; setTilesOk(true) })
+    }
+    // The package is the authority for this walk. Never recalculate its route.
+    if (geometry.line.length > 1) {
+      const dash = fallback ? '5 8' : null
+      L.polyline(geometry.line, { color: '#2E2520', weight: 8, opacity: .9, lineJoin: 'round', dashArray: dash, smoothFactor: 0, interactive: false }).addTo(m)
+      L.polyline(geometry.line, { className: 'nob-active-route', color: '#E8845F', weight: 4, opacity: 1, lineJoin: 'round', dashArray: dash, smoothFactor: 0, interactive: false }).addTo(m)
+    }
     marks.current = stops.map((s, i) => L.marker(s.coords, { icon: pinIcon(i, 'todo'), keyboard: false, interactive: false }).addTo(m))
-    m.fitBounds(L.latLngBounds(pts), { padding: [30, 30] })
+    const fitRoute = () => { if (fitPoints.length) m.fitBounds(L.latLngBounds(fitPoints), { padding: [30, 30], maxZoom: 18, animate: false }) }
+    fitRoute()
     // the container is sized by flex layout after mount: re-measure and re-fit whenever its size changes
-    const ro = new ResizeObserver(() => { m.invalidateSize(); m.fitBounds(L.latLngBounds(pts), { padding: [30, 30], animate: false }) })
+    const ro = new ResizeObserver(() => { m.invalidateSize(); fitRoute() })
     ro.observe(el.current)
-    return () => { gone = true; ro.disconnect(); m.remove(); map.current = null; me.current = null }
+    return () => { ro.disconnect(); m.remove(); map.current = null; me.current = null }
   }, [])
   useEffect(() => { marks.current.forEach((mk, i) => mk.setIcon(pinIcon(i, i < cur ? 'done' : i === cur ? 'now' : 'todo'))) }, [cur])
   useEffect(() => {
     const m = map.current
-    if (!m || !user) return
+    if (!m) return
+    if (!user || locOff) { me.current?.remove(); me.current = null; return }
     if (!me.current) me.current = L.marker(user, { icon: L.divIcon({ className: 'wuser', html: '<i></i>', iconSize: [22, 22], iconAnchor: [11, 11] }), keyboard: false, interactive: false, zIndexOffset: 1000 }).addTo(m)
     else me.current.setLatLng(user)
-  }, [user])
-  const fit = () => map.current && map.current.fitBounds(L.latLngBounds(pts), { padding: [30, 30] })
+  }, [user, locOff])
+  const fit = () => map.current && fitPoints.length && map.current.fitBounds(L.latLngBounds(fitPoints), { padding: [30, 30], maxZoom: 18, animate: !reduced })
   const locate = () => map.current && user && map.current.setView(user, 17)
   return (
-    <div className="walk-map-live" role="region" aria-label="Walk map">
+    <div className="walk-map-live" role="region" aria-label="Walk map" data-map-mode={LIVE ? (tilesOk ? 'online-raster' : 'route-only') : 'prototype'} data-route-source={geometry.source}>
       <div ref={el} className="walk-map-canvas" />
-      {locOff && <div className="map-chip" role="status"><MapPin size={13} aria-hidden="true" /> Location is off: showing the route only</div>}
-      {!tilesOk && <div className="map-offline" role="status"><WifiOff size={13} aria-hidden="true" /> No map tiles (offline)</div>}
+      {LIVE && fallback && <div className="nob-route-fallback" role="status">Straight-line stop guide · not walking directions</div>}
+      {LIVE ? <div className="map-chip" role="status">{tilesOk ? <MapPin size={13} aria-hidden="true" /> : <WifiOff size={13} aria-hidden="true" />} {tilesOk ? 'Online street map' : (mapStatus || 'Basemap unavailable · route only')}{locOff ? ' · Location off' : ''}</div> : locOff && <div className="map-chip" role="status"><MapPin size={13} aria-hidden="true" /> Location is off: showing the route only</div>}
+      {!LIVE && !tilesOk && <div className="map-offline" role="status"><WifiOff size={13} aria-hidden="true" /> No map tiles (offline)</div>}
       <div className="map-btns">
         <button type="button" className="map-btn" aria-label="Fit whole route" onClick={fit}><Ic i={Maximize2} size={18} /></button>
-        <button type="button" className="map-btn" aria-label="Centre on my location" disabled={!user} onClick={locate}><Ic i={Crosshair} size={18} /></button>
+        <button type="button" className="map-btn" aria-label="Centre on my location" disabled={!user || locOff} onClick={locate}><Ic i={Crosshair} size={18} /></button>
       </div>
     </div>
   )
+}
+
+
+// The vector renderer is lazy-loaded only when a verified, covering archive exists.
+function OfflineWalkMap({stops, route, cur, user, locOff, selected, onFailure}) {
+  const reduced=useReducedMotion()
+  const el=useRef(null), controller=useRef(null)
+  const [ready,setReady]=useState(false)
+  const geometry=mapGeometry(stops,route)
+  useEffect(()=>{
+    setReady(false)
+    let active=true
+    try {
+      controller.current=selected.create({container:el.current,release:selected.release,stops,route,cur,user:locOff?null:user,reduced,onFailure:()=>{if(active)onFailure()},onReady:()=>{if(active)setReady(true)}})
+    } catch(e) { if(active)onFailure() }
+    return ()=>{active=false;controller.current?.destroy();controller.current=null}
+  },[selected,stops,route,reduced])
+  useEffect(()=>controller.current?.setProgress(cur),[cur,selected])
+  useEffect(()=>controller.current?.setUser(locOff?null:user),[user,locOff,selected])
+  return <div className="walk-map-live" role="region" aria-label="Walk map" data-map-mode="offline-vector" data-route-source={geometry.source}>
+    <div ref={el} className="walk-map-canvas nob-vector-canvas" />
+    <div className="map-chip" role="status"><MapPin size={13} aria-hidden="true"/> {ready?'Offline map · labels unavailable':'Opening saved map…'}{locOff?' · Location off':''}</div>
+    {geometry.source==='straight'&&<div className="nob-route-fallback" role="status">Straight-line stop guide · not walking directions</div>}
+    <div className="nob-map-attribution"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a> · <a href="https://docs.protomaps.com/basemaps/downloads" target="_blank" rel="noreferrer">Protomaps</a></div>
+    <div className="map-btns">
+      <button type="button" className="map-btn" aria-label="Fit whole route" onClick={()=>controller.current?.fit()}><Ic i={Maximize2} size={18}/></button>
+      <button type="button" className="map-btn" aria-label="Centre on my location" disabled={!user||locOff} onClick={()=>controller.current?.locate(user)}><Ic i={Crosshair} size={18}/></button>
+    </div>
+  </div>
+}
+
+function WalkMap(props){
+  const {stops,route}=props
+  const enabled=LIVE&&import.meta.env.VITE_OFFLINE_MAPS!=='false'
+  const [selected,setSelected]=useState(null)
+  const [status,setStatus]=useState(enabled?'Checking saved map…':'Basemap unavailable · route only')
+  useEffect(()=>{
+    if(!enabled)return
+    const ctl=new AbortController()
+    setSelected(null)
+    setStatus('Checking saved map…')
+    ;(async()=>{
+      try{
+        const release=await getOfflineMap({points:mapGeometry(stops,route).bounds,signal:ctl.signal})
+        if(ctl.signal.aborted)return
+        if(!release){setStatus('No covering offline map · route only');return}
+        const {createOfflineRenderer}=await import('./offline-map-renderer.js')
+        if(!ctl.signal.aborted)setSelected({release,create:createOfflineRenderer})
+      }catch(e){if(!ctl.signal.aborted)setStatus('Saved map unavailable · route only')}
+    })()
+    return ()=>ctl.abort()
+  },[enabled,stops,route])
+  if(selected)return <OfflineWalkMap {...props} selected={selected} onFailure={()=>{setSelected(null);setStatus('Map graphics unavailable · route only')}} />
+  return <RouteOnlyWalkMap {...props} mapStatus={status}/>
 }
 
 function WalkPlayer({ walk: w, go, live }) {
@@ -1442,28 +1510,24 @@ function WalkPlayer({ walk: w, go, live }) {
   const [finishing, setFinishing] = useState(false)
   const [finErr, setFinErr] = useState('')
   const queueRef = useRef([])
+  const sealed = useRef(false)
   const curRef = useRef(cur)
   curRef.current = cur
-  const queue = (type, stopId) => { if (live) queueRef.current.push({ id: uid(), stopId, type, at: new Date() }) }
-  // Events go to the server when we can; otherwise they are stored on the phone and sent on reconnect.
-  const sessRef = useRef(live ? live.session : null)
-  const stash = (events, completed = false) => addPending(w.id, sessRef.current.id, events, completed)
-  // An offline start has no session yet: create (or resume) it the first time we can reach the server.
-  const ensureSession = async () => {
-    if (!sessRef.current.id) sessRef.current = await api.sessions.start(w.id)
-    return sessRef.current.id
+  const stash = (events, completed = false) => addPending(w.id, live.session.id, events, completed, live.sessionVersion, live.owner)
+  const persist = (completed = false) => {
+    const batch=queueRef.current.slice()
+    if(batch.length||completed){stash(batch,completed);queueRef.current.splice(0,batch.length)}
+  }
+  const queue = (type, stopId) => {
+    if (!live||sealed.current)return
+    queueRef.current.push({ id: uid(), stopId, type, at: new Date() })
+    try{persist()}catch(e){setFinErr(friendlyError(e))}
   }
   const flush = async () => {
-    if (!live) return
-    const batch = queueRef.current.splice(0)
-    try {
-      const sid = await ensureSession()
-      if (getPending()) await syncPending()
-      if (batch.length) await api.sessions.sendEvents(sid, batch)
-    } catch (e) {
-      if (isNetworkError(e)) { if (batch.length) stash(batch) } else queueRef.current.unshift(...batch)
-      throw e
-    }
+    if (!live)return
+    persist()
+    if(profile.user?.id!==live.owner)return
+    return syncPending()
   }
   const [user, setUser] = useState(null)
   const [loc, setLoc] = useState('pending')   // pending | ok | denied | unavailable
@@ -1503,7 +1567,7 @@ function WalkPlayer({ walk: w, go, live }) {
     return () => { document.removeEventListener('visibilitychange', vis); if (lock) lock.release().catch(() => {}) }
   }, [])
   const onPosition = c => {   // entering the next stop's trigger radius moves the walk on, in order
-    if (!live) return
+    if (!live || sealed.current) return
     const nxt = stops[curRef.current + 1]
     if (!nxt) return
     if (metres([c.latitude, c.longitude], nxt.coords) <= Math.max(nxt.radius || 30, 20) + Math.min(c.accuracy || 0, 25)) setCur(curRef.current + 1)
@@ -1541,24 +1605,27 @@ function WalkPlayer({ walk: w, go, live }) {
   const cycleSpeed = () => setSpeed(v => { const n = SPEEDS[(SPEEDS.indexOf(v) + 1) % SPEEDS.length]; if (live && audioRef.current) audioRef.current.playbackRate = n; return n })
   const finish = async () => {
     if (!live) return go('complete')
-    setFinishing(true); setFinErr('')
+    if (finishing)return
+    sealed.current=true
+    audioRef.current?.pause()
+    setFinishing(true);setFinErr('')
     try {
-      await flush()
-      const sid = await ensureSession()
-      await api.sessions.complete(sid)
-      lastWalk.summary = await api.sessions.summary(sid)
-      await dropPackage(w.id)
+      // Persist the completion intent BEFORE networking. A lost response can be retried.
+      persist(true)
+      const summary=await syncPending()
+      if(profile.user?.id!==live.owner)return
+      if(!summary?.completed)throw Object.assign(new Error('Completion is not confirmed. Retry synchronization.'),{nob:true})
+      lastWalk.summary=summary
       go('complete')
-    } catch (e) {
-      if (isNetworkError(e)) {
-        // No signal at the end of the walk: keep it on the phone, show a local summary, sync later.
-        const evs = queueRef.current.splice(0)
-        addPending(w.id, sessRef.current.id, evs, true)
-        lastWalk.summary = { stops_visited: stops.length, stop_count: stops.length, distance_km: String(w.distance || '').replace(/[^\d.]/g, '') || '–', duration_min: String(w.duration || '').replace(/[^\d]/g, '') || '–', avg_rating: null, liked: false, my_rating: null, offline: true }
-        go('complete')
-        return
+    } catch(e) {
+      if(isNetworkError(e)){
+        const p=getPending()
+        if(p?.completed&&p.tourId===w.id){
+          lastWalk.summary={stops_visited:Math.min(stops.length,Math.max(live.session.stops_visited||0,curRef.current+1)),stop_count:stops.length,distance_km:String(w.distance||'').replace(/[^\d.]/g,'')||'–',duration_min:String(w.duration||'').replace(/[^\d]/g,'')||'–',avg_rating:null,liked:false,my_rating:null,offline:true}
+          go('complete');return
+        }
       }
-      setFinErr(friendlyError(e, "We couldn't finish the walk. Check your connection and try again.")); setFinishing(false)
+      setFinErr(friendlyError(e,"We couldn't finish the walk. Saved progress is retained; try again."));setFinishing(false)
     }
   }
   const endEarly = () => {
@@ -1578,7 +1645,7 @@ function WalkPlayer({ walk: w, go, live }) {
           onEnded={() => { setAudioDone(true); setPlaying(false); queue('audio_finished', stop.id) }} />}
         <div className={cx('gps-banner', gps && 'show')} role="status"><Ic i={WifiOff} size={15} /> Signal lost — we'll resume when you're back in range</div>
         <div className="walk-hdr"><span className="wname">{w.t}</span><span className="wpill">Stop {cur + 1} / {stops.length}</span></div>
-        <WalkMap stops={stops} cur={cur} user={user} locOff={loc === 'denied' || loc === 'unavailable'} />
+        <WalkMap stops={stops} route={live?.route} cur={cur} user={user} locOff={loc === 'denied' || loc === 'unavailable'} />
         <div className="walk-line-wrap">
           <div className="walk-line-track">
             {stops.map((_, i) => (
@@ -1732,45 +1799,76 @@ function StartGate({ walk: w, stop, onStart, go }) {
 function Walk({ walk: w, go }) {
   const [st, setSt] = useState(LIVE ? { s: 'loading', msg: 'Preparing your walk…' } : { s: 'demo' })
   const [tryN, setTryN] = useState(0)
-  // The session (and so "walk started") only begins when the walker taps Start at the starting point.
-  const begin = async (stops, audio, saved) => {
+  const ownedAudio = useRef(null)
+  useEffect(() => () => releaseAudio(ownedAudio.current), [])
+  // New sessions must be authorized online. Only previously authorized
+  // sessions may resume without a connection.
+  const begin = async (candidate,audio,owner) => {
     let session
-    try {
-      session = await api.sessions.start(w.id)
-      savePackage(w.id, stops, session)
-    } catch (e) {
-      if (!(isNetworkError(e) && saved)) throw e
-      const pend = getPending()
-      session = { id: (pend && pend.tourId === w.id && pend.sessionId) || saved.sessionId, stops_visited: saved.stops_visited, offline: true }
+    const pending=getPending()
+    if(pending&&pending.tourId!==w.id)throw Object.assign(new Error('Reconnect and sync your previous walk before starting another.'),{nob:true})
+    if(pending?.completed)throw Object.assign(new Error('This walk has a pending completion. Reconnect to synchronize it.'),{nob:true})
+    const known=Object.hasOwn(candidate,'sessionVersion')
+    const requested=known?candidate.sessionVersion:(candidate.contentVersion??null)
+    try{
+      session=await api.sessions.start(w.id,requested)
+      if(profile.user?.id!==owner)return
+      const version=session.content_version??null
+      // Existing legacy sessions remain unpinned; never fabricate a version.
+      if(version!==null&&version!==candidate.contentVersion)throw Object.assign(new Error('Download the authorized session version again before resuming.'),{nob:true})
+      if(known&&version!==candidate.sessionVersion)throw Object.assign(new Error('Session version changed. Contact support.'),{nob:true})
+      checkSession(session,{tourId:w.id,sessionId:candidate.sessionId,contentVersion:version})
+      candidate=savePackage(w.id,{...candidate,sessionVersion:version},session,owner)
+    }catch(e){
+      if(!isNetworkError(e))throw e
+      if(!candidate.sessionId||!known)throw Object.assign(new Error('Connect to the internet once to authorize this walk before starting.'),{nob:true})
+      session={id:candidate.sessionId,tour_id:w.id,content_version:candidate.sessionVersion,stops_visited:candidate.stops_visited||0,offline:true}
     }
-    setSt({ s: 'ready', live: { stops, audio, session } })
+    if(profile.user?.id!==owner)return
+    const p=getPending()
+    if(p&&p.tourId===w.id){
+      if(p.sessionId&&p.sessionId!==session.id||(p.contentVersion??null)!==(session.content_version??null))throw Object.assign(new Error('Saved progress belongs to another session or version. Contact support.'),{nob:true})
+      const arrivals=new Set(p.events.filter(e=>e.type==='arrived').map(e=>e.stopId))
+      const last=candidate.stops.reduce((n,s,i)=>arrivals.has(s.id)?Math.max(n,i+1):n,0)
+      session={...session,stops_visited:Math.max(session.stops_visited||0,last,candidate.stops_visited||0)}
+    }
+    setSt({s:'ready',live:{stops:candidate.stops,audio,session,owner,sessionVersion:session.content_version??null,contentVersion:candidate.contentVersion??null,route:candidate.route??null}})
   }
   useEffect(() => {
     if (!LIVE) return
     let dead = false
+    releaseAudio(ownedAudio.current); ownedAudio.current = null
     setSt({ s: 'loading', msg: 'Preparing your walk…' })
     ;(async () => {
       try {
-        const saved = loadPackage(w.id)
-        let stops
+        const owner = profile.user?.id
+        if (!owner) throw Object.assign(new Error('Sign in before downloading a walk.'), { nob: true })
+        const saved = loadPackage(w.id), pending = getPending()
+        if(pending && (pending.tourId!==w.id || pending.completed))throw Object.assign(new Error('A walk has unsynchronized progress or completion. Reconnect before continuing.'),{nob:true})
+        let fresh = null
         try {
-          const pkg = await api.tours.package(w.id)
-          stops = pkg.stops.map(x => ({ id: x.id, e: x.icon, n: x.name, d: x.blurb, coords: [x.lat, x.lng], radius: x.trigger_radius_m, audioUrl: x.audio_url }))
+          fresh = normalizeDownload(w.id, await api.tours.package(w.id))
         } catch (e) {
           if (!(isNetworkError(e) && saved)) throw e
-          stops = saved.stops   // offline: use the copy saved on this phone
         }
-        const audio = await prepareAudio(stops, (i, n) => { if (!dead) setSt({ s: 'loading', msg: `Downloading audio… ${i} of ${n}` }) })
-        if (dead) return
-        savePackage(w.id, stops, saved ? { id: saved.sessionId, stops_visited: saved.stops_visited } : null)
-        const resuming = (saved && saved.stops_visited > 0) || bookingsData.upcoming.some(b => b.walkName === w.t && b.walkStatus === 'in_progress')
-        if (resuming) await begin(stops, audio, saved)
-        else setSt({ s: 'gate', stops, audio, saved })
+        if (dead || profile.user?.id !== owner) return
+        const candidate = pickDownload(fresh, saved, pending, w.id)
+        const {saved: next,audio} = await stageDownload(candidate, {
+          prepare: c => prepareAudio(c.stops, (i,n) => { if (!dead) setSt({ s: 'loading', msg: `Downloading audio… ${i} of ${n}` }) }, {owner,tourId:w.id,contentVersion:c.contentVersion}),
+          commit: c => savePackage(w.id,c,null,owner),
+          isCurrent: () => !dead && profile.user?.id === owner,
+          release: releaseAudio,
+        })
+        if (dead || profile.user?.id !== owner) { releaseAudio(audio); return }
+        ownedAudio.current = audio
+        const resuming = Boolean(next.sessionId || next.stops_visited > 0 || pending?.tourId===w.id || bookingsData.upcoming.some(b => b.tourId === w.id && b.walkStatus === 'in_progress'))
+        if (resuming) await begin(next, audio, owner)
+        else setSt({ s: 'gate', candidate: next, audio, owner })
       } catch (e) { if (!dead) setSt({ s: 'error', e }) }
     })()
     return () => { dead = true }
   }, [w.id, tryN])
-  if (st.s === 'gate') return <StartGate walk={w} stop={st.stops[0]} go={go} onStart={() => begin(st.stops, st.audio, st.saved).catch(e => { setSt({ s: 'error', e }) })} />
+  if (st.s === 'gate') return <StartGate walk={w} stop={st.candidate.stops[0]} go={go} onStart={() => begin(st.candidate, st.audio, st.owner).catch(e => { setSt({ s: 'error', e }) })} />
   if (st.s === 'demo') return <WalkPlayer walk={w} go={go} />
   if (st.s === 'ready') return <WalkPlayer walk={w} go={go} live={st.live} />
   const e = st.e
@@ -1914,6 +2012,7 @@ function Settings({ go }) {
           <Row icon={<Ic i={MapPin} />} title="GPS tracking" sub="Required for audio triggers" right={<Toggle on label="GPS tracking" />} />
           <Row icon={<Ic i={Bell} />} title="Notifications" sub="Walk reminders & updates" right={<Toggle label="Notifications" on={LIVE ? !!(profile.user && profile.user.notifications_enabled) : false} onChange={n => pref({ notificationsEnabled: n })} />} />
         </div>
+        {LIVE && import.meta.env.VITE_OFFLINE_MAPS !== 'false' && <OfflineMapSettings />}
         <div className="settings-section" style={{ marginTop: 12 }}>
           <h2>Privacy &amp; Preferences</h2>
           <Row icon={<Ic i={BarChart3} />} title="Analytics sharing" sub="Help improve the app (opt-in)" right={<Toggle label="Analytics sharing" on={LIVE ? !!(profile.user && profile.user.analytics_opt_in) : false} onChange={n => pref({ analyticsOptIn: n })} />} />
@@ -1986,7 +2085,7 @@ export default function App() {
     setNotice(reason === 'other_device' ? 'You were signed out because this account was signed in on another device.' : 'Your session has ended. Please sign in again.')
     setPage('login')
   }), [])
-  const onAuthed = async () => { setNotice(''); await hydrateUser().catch(() => {}) }
+  const onAuthed = async () => { setNotice(''); await hydrateUser().catch(() => {}); syncPending().catch(() => {}) }
   // on every screen change: set the page title and move focus to the new screen (for keyboard / screen-reader users)
   useEffect(() => {
     const label = (NAV.find(n => n[0] === page) || [page, page])[1].replace(/^[^A-Za-z]+/, '')
