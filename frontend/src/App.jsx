@@ -1393,17 +1393,17 @@ function RouteOnlyWalkMap({ stops, route, cur, user, locOff, mapStatus }) {
   const map = useRef(null)
   const marks = useRef([])
   const me = useRef(null)
-  const [tilesOk, setTilesOk] = useState(true)
+  const [tilesOk, setTilesOk] = useState(false)
+  const tileUrl = LIVE ? import.meta.env.VITE_ONLINE_TILE_URL : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
   const geometry = mapGeometry(stops, route)
   const fitPoints = geometry.bounds
   const fallback = geometry.source === 'straight'
   useEffect(() => {
     const m = L.map(el.current, { zoomControl: false, scrollWheelZoom: false, attributionControl: true, zoomSnap: 0.1, zoomDelta: 0.5, zoomAnimation: !reduced, fadeAnimation: !reduced, markerZoomAnimation: !reduced })
     map.current = m
-    // Prototype retains its preview tiles. An active live walk never requests
-    // external basemap tiles, even when the local archive is unavailable.
-    if (!LIVE) {
-      const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(m)
+    // Online fallback is opt-in; offline archives remain preferred.
+    if (tileUrl) {
+      const tiles = L.tileLayer(tileUrl, { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(m)
       let errs = 0
       tiles.on('tileerror', () => { if (++errs >= 3) setTilesOk(false) })
       tiles.on('tileload', () => { errs = 0; setTilesOk(true) })
@@ -1433,10 +1433,10 @@ function RouteOnlyWalkMap({ stops, route, cur, user, locOff, mapStatus }) {
   const fit = () => map.current && fitPoints.length && map.current.fitBounds(L.latLngBounds(fitPoints), { padding: [30, 30], maxZoom: 18, animate: !reduced })
   const locate = () => map.current && user && map.current.setView(user, 17)
   return (
-    <div className="walk-map-live" role="region" aria-label="Walk map" data-map-mode={LIVE ? 'route-only' : 'prototype'} data-route-source={geometry.source}>
+    <div className="walk-map-live" role="region" aria-label="Walk map" data-map-mode={LIVE ? (tilesOk ? 'online-raster' : 'route-only') : 'prototype'} data-route-source={geometry.source}>
       <div ref={el} className="walk-map-canvas" />
       {LIVE && fallback && <div className="nob-route-fallback" role="status">Straight-line stop guide · not walking directions</div>}
-      {LIVE ? <div className="map-chip" role="status"><WifiOff size={13} aria-hidden="true" /> {mapStatus || 'Basemap unavailable · route only'}{locOff ? ' · Location off' : ''}</div> : locOff && <div className="map-chip" role="status"><MapPin size={13} aria-hidden="true" /> Location is off: showing the route only</div>}
+      {LIVE ? <div className="map-chip" role="status">{tilesOk ? <MapPin size={13} aria-hidden="true" /> : <WifiOff size={13} aria-hidden="true" />} {tilesOk ? 'Online street map' : (mapStatus || 'Basemap unavailable · route only')}{locOff ? ' · Location off' : ''}</div> : locOff && <div className="map-chip" role="status"><MapPin size={13} aria-hidden="true" /> Location is off: showing the route only</div>}
       {!LIVE && !tilesOk && <div className="map-offline" role="status"><WifiOff size={13} aria-hidden="true" /> No map tiles (offline)</div>}
       <div className="map-btns">
         <button type="button" className="map-btn" aria-label="Fit whole route" onClick={fit}><Ic i={Maximize2} size={18} /></button>
