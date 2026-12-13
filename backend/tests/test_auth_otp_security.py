@@ -1,10 +1,13 @@
 """Regression tests for the OTP account-takeover (the code used to be returned
 in the API response, letting anyone sign in as any email, admin included)."""
+import asyncio
+
 import pytest
-from sqlalchemy import update
+from sqlalchemy import func, select, update
 
 from app.config import Settings, settings
 from app.models import OtpRequest, User
+from app.services import otp as otp_service
 from app.core.security import hash_password
 from tests.helpers import auth, last_otp_code, login, new_device, new_email, signup
 
@@ -40,7 +43,9 @@ async def test_attacker_cannot_take_over_existing_admin(client, db_engine):
     assert set(resp.json()) == {"message"}  # nothing but a generic message
 
     # Attacker's best remaining move is guessing; a wrong guess must fail.
-    guess = await _verify(client, "admin@nob.app", "000000")
+    real = last_otp_code()
+    wrong = "000000" if real != "000000" else "111111"
+    guess = await _verify(client, "admin@nob.app", wrong)
     assert guess.status_code in (400, 429)
     assert "access_token" not in guess.json()
 
@@ -90,6 +95,73 @@ async def test_expired_code_rejected(client):
         await db.commit()
     resp = await _verify(client, email, code)
     assert resp.status_code == 400 and resp.json()["error"]["code"] == "OTP_EXPIRED"
+
+
+async def test_expiry_boundary_is_rejected(client, monkeypatch):
+    """A code is expired at the exact expiry timestamp, not one tick later."""
+    email = new_email()
+    await _request(client, email)
+    code = last_otp_code()
+    async with client.session_factory() as db:
+        expires_at = (
+            await db.execute(select(OtpRequest.expires_at).where(OtpRequest.email == email))
+        ).scalar_one()
+
+    async def at_expiry(_db):
+        return expires_at
+
+    monkeypatch.setattr(otp_service, "_database_now", at_expiry)
+    resp = await _verify(client, email, code)
+    assert resp.status_code == 400 and resp.json()["error"]["code"] == "OTP_EXPIRED"
+
+
+async def test_concurrent_verification_consumes_code_once(client):
+    email = new_email()
+    await _request(client, email)
+    code = last_otp_code()
+    responses = await asyncio.gather(
+        *(_verify(client, email, code, new_device()) for _ in range(4))
+    )
+    assert [r.status_code for r in responses].count(200) == 1
+    for response in responses:
+        if response.status_code != 200:
+            assert response.status_code == 400
+            assert response.json()["error"]["code"] == "OTP_NOT_FOUND"
+
+
+async def test_concurrent_wrong_guesses_obey_attempt_limit(client):
+    email = new_email()
+    await _request(client, email)
+    code = last_otp_code()
+    wrong = "000000" if code != "000000" else "111111"
+    limit = settings.OTP_MAX_ATTEMPTS
+    responses = await asyncio.gather(
+        *(_verify(client, email, wrong, new_device()) for _ in range(limit + 2))
+    )
+    assert [r.status_code for r in responses].count(400) == limit
+    assert [r.status_code for r in responses].count(429) == 2
+    async with client.session_factory() as db:
+        attempts = (
+            await db.execute(select(OtpRequest.attempt_count).where(OtpRequest.email == email))
+        ).scalar_one()
+    assert attempts == limit
+
+
+async def test_concurrent_requests_obey_limit_and_leave_one_pending_code(client):
+    email = new_email()
+    limit = settings.OTP_MAX_REQUESTS_PER_WINDOW
+    responses = await asyncio.gather(*(_request(client, email) for _ in range(limit + 2)))
+    assert [r.status_code for r in responses].count(200) == limit
+    assert [r.status_code for r in responses].count(429) == 2
+    async with client.session_factory() as db:
+        pending = (
+            await db.execute(
+                select(func.count(OtpRequest.id)).where(
+                    OtpRequest.email == email, OtpRequest.used.is_(False)
+                )
+            )
+        ).scalar_one()
+    assert pending == 1
 
 
 async def test_new_code_invalidates_old_one(client, outbox):
