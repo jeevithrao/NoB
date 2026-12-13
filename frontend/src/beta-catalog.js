@@ -3,19 +3,19 @@
 // These editorial windows are recommendations, not verified venue hours.
 export const BETA_WALKS = [
   {
-    slug: 'malleshwaram', name: 'Malleshwaram', icon: '🌸', bg: '#A28D6E', theme: 'Heritage',
+    slug: 'malleshwaram', name: 'Malleshwaram', icon: '🌸', bg: '#DCE7DD', theme: 'Heritage',
     overview: 'Discover the rhythm of old Bengaluru through Malleshwaram’s heritage, everyday neighbourhood traditions and lively street culture. A self-guided audio experience invites you to slow down, notice the details and connect with the character of this neighbourhood.',
     windows: ['7:00–11:00 AM', '4:30–7:00 PM'],
     timingNote: 'Suggested windows for a comfortable walk; allow time to finish before the window ends. Venue access and timings are not yet verified.',
   },
   {
-    slug: 'basavanagudi', name: 'Basavanagudi', icon: '📚', bg: '#2E2520', theme: 'Culture',
+    slug: 'basavanagudi', name: 'Basavanagudi', icon: '📚', bg: '#8EB0A5', theme: 'Culture',
     overview: 'Experience the cultural and spiritual character of Basavanagudi through its traditional streets, local life and temple heritage. Follow an audio-led story at your own pace and discover the quieter details of this beloved Bengaluru neighbourhood.',
     windows: ['7:00 AM–12:00 PM', '6:00–8:00 PM'],
     timingNote: 'Morning and evening are recommended for this temple-focused walk; finish before noon or by 8 PM. Individual temple opening hours and access must be confirmed before visiting.',
   },
   {
-    slug: 'rt-nagar', name: 'RT Nagar', icon: '🚶', bg: '#B8A898', theme: '',
+    slug: 'rt-nagar', name: 'RT Nagar', icon: '🚶', bg: '#DCE7DD', theme: '',
     overview: 'An audio-led exploration of RT Nagar is being prepared. The final story, route and practical details will be shared when the walk is ready.',
     windows: ['7:00–10:00 AM', '4:00–6:00 PM'],
     timingNote: 'Provisional suggestions only. The final route, opening hours and walking windows have not been confirmed.',

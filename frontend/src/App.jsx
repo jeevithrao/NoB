@@ -7,13 +7,14 @@ import OfflineMapSettings from './OfflineMapSettings.jsx'
 import 'leaflet/dist/leaflet.css'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
 import { BETA_WALKS, betaProfile, betaWalks, betaNeighbourhoods, betaReviews } from './beta-catalog.js'
-import { REMOTE, WIKI, localPhoto, wikiImage, altFor } from './images'
+import { REMOTE, WIKI, LOCAL_PHOTO_CREDITS, localPhoto, wikiImage, altFor } from './images'
 import { LIVE, api, profile, hydrateCatalog, hydrateUser, clearUserData, onSessionEnded, friendlyError, downloadJson, uid, lastWalk, prepareAudio, releaseAudio, savePackage, loadPackage, walkRoute, addPending, syncPending, getPending, isNetworkError, GOOGLE_ID, loadGoogle, openCheckout } from './live'
-import { User, Search, Bell, Home as HomeIcon, Compass, Settings as SettingsIcon, ArrowLeft, Eye, EyeOff, MapPin, Smartphone, CreditCard, Star, X, Lock, Play, Pause, Ticket, BookOpen, Download, Heart, MessageCircle, Map as MapIcon, CheckCircle2, Pencil, Trash2, FileText, Wallet, Mail, Info, LogOut, BarChart3, ChevronRight, WifiOff, Footprints, Languages, Activity, RotateCcw, RotateCw, Crosshair, Maximize2 } from 'lucide-react'
+import { User, Search, Bell, Home as HomeIcon, Compass, Settings as SettingsIcon, ArrowLeft, Eye, EyeOff, MapPin, Smartphone, CreditCard, Star, X, Lock, Play, Pause, Ticket, BookOpen, Download, Heart, MessageCircle, Map as MapIcon, CheckCircle2, Pencil, Trash2, FileText, Wallet, Mail, Info, LogOut, BarChart3, ChevronRight, WifiOff, Footprints, Languages, Activity, RotateCcw, RotateCw, Crosshair, Maximize2, Minimize2 } from 'lucide-react'
 const Ic = ({ i: I, size = 18 }) => <I size={size} strokeWidth={1.8} aria-hidden="true" />
 
 /* ───────── helpers ───────── */
 const cx = (...a) => a.filter(Boolean).join(' ')
+const BrandLogo = ({ className }) => <img className={className} src={`${import.meta.env.BASE_URL}brand/footnotes-wordmark.png`} alt="Footnotes of Bangalore" width="1774" height="886" />
 const mono = { fontFamily: 'var(--font-ui)' }
 
 // Keyboard-operable "button" for elements that stay <div>/<span> for styling reasons (Enter / Space activate it)
@@ -80,7 +81,7 @@ function Photo({ slug, n = 0, fallback = null, shade = false, alt }) {
     const key = n ? `${slug}-${n}` : slug
     setI(0); setLoaded(false); setDone(false)
     setSrcs([localPhoto(slug, n), ...(REMOTE[key] ? [REMOTE[key]] : [])])
-    const title = (WIKI[slug] || [])[n]
+    const title = n === 0 && LOCAL_PHOTO_CREDITS[slug] ? null : (WIKI[slug] || [])[n]
     if (title) wikiImage(title).then(u => { if (!live) return; if (u) setSrcs(s => [...s, u.big, u.small]); setDone(true) })
     else setDone(true)
     return () => { live = false }
@@ -224,13 +225,8 @@ function Splash({ go }) {
     <Phone caption="Entry — loading">
       <div className="screen">
         <div className="ob-splash">
-          <div className="ob-logo-wrap">
-            <div className="ob-dot-float d1" /><div className="ob-dot-float d2" />
-            <div className="ob-headphone"><div className="ob-band" /><div className="ob-cup l" /><div className="ob-cup r" /></div>
-          </div>
+          <BrandLogo className="splash-wordmark" />
           <div className="ob-kicker">Audio Guide</div>
-          <div className="ob-brandname">Neighbourhoods<br />of Bangalore</div>
-          <div className="ob-est">EST. 2023</div>
           <div className="ob-loadbar-wrap">
             <div className="ob-loadbar-track">
               <div className="ob-loadbar-fill" style={{ width: w + '%', transition: w ? 'width 2.2s cubic-bezier(.3,.1,.2,1)' : 'none' }} />
@@ -260,7 +256,7 @@ function About({ go }) {
                 <div className="ob-skip-link" {...press(() => setI(1), 'Skip to the last step')}>Skip →</div>
               </div>
               <div className="ob-about-body">
-                Neighbourhoods of Bangalore is an audio guide app designed to help you explore the city's diverse neighbourhoods and historic landmarks — on foot and at your own pace. With every step, you'll uncover captivating tales and age-old stories that bring the past to life.
+                Footnotes of Bangalore is an audio guide app designed to help you explore the city's diverse neighbourhoods and historic landmarks — on foot and at your own pace. With every step, you'll uncover captivating tales and age-old stories that bring the past to life.
               </div>
               <div className="ob-dots"><div className="ob-d active" /><div className="ob-d" /></div>
               <div className="ob-next-fab" {...press(() => setI(1), 'Next')}><span aria-hidden="true">→</span></div>
@@ -381,7 +377,7 @@ function Welcome({ go, onAuthed }) {
     <Phone caption="Welcome">
       <div className="screen">
         <div className="login-hero">
-          <span>Neighbourhoods of Bengaluru</span>
+          <span>Footnotes of Bangalore</span>
           <h1>Walk the city<br />with a story in your ears.</h1>
         </div>
         <div style={{ padding: '24px 18px 0', flex: 1, overflowY: 'auto' }}>
@@ -415,7 +411,7 @@ function Login({ go, onAuthed, notice }) {
     <Phone caption="Login">
       <div className="screen">
         <div className="login-hero">
-          <span>Neighbourhoods of Bengaluru</span>
+          <span>Footnotes of Bangalore</span>
           <h1>Welcome back.<br />Sign in to walk.</h1>
         </div>
         <div style={{ padding: '20px 18px 0', flex: 1, overflowY: 'auto' }}>
@@ -791,18 +787,17 @@ function Sheet({ walk, onClose, onStart }) {
 /* ───────── HOME ───────── */
 const cardStyle = (off, n) =>
   off < 0 ? { opacity: 0, transform: 'translateX(-110%) scale(.85)', zIndex: 0, pointerEvents: 'none' }
-  : off === 0 ? { opacity: 1, transform: 'translateX(0) scale(1)', zIndex: n, boxShadow: '0 12px 32px rgba(46,37,32,.16)', pointerEvents: 'auto' }
-  : off === 1 ? { opacity: .72, transform: 'translateY(12px) scale(.94)', zIndex: n - 1, boxShadow: '0 6px 16px rgba(46,37,32,.10)', pointerEvents: 'none' }
+  : off === 0 ? { opacity: 1, transform: 'translateX(0) scale(1)', zIndex: n, boxShadow: '0 12px 32px rgba(53,58,50,.13)', pointerEvents: 'auto' }
+  : off === 1 ? { opacity: .72, transform: 'translateY(12px) scale(.94)', zIndex: n - 1, boxShadow: '0 6px 16px rgba(53,58,50,.09)', pointerEvents: 'none' }
   : off === 2 ? { opacity: .45, transform: 'translateY(22px) scale(.88)', zIndex: n - 2, pointerEvents: 'none' }
   : { opacity: 0, transform: 'translateY(28px) scale(.84)', zIndex: 0, pointerEvents: 'none' }
 
-function Home({ go, openNb, startWalk, openWalk }) {
+function Home({ go, openNb, openWalk }) {
   const catalogue = betaWalks(walks)
   const visibleHoods = betaNeighbourhoods(neighbourhoods, walks)
   const publicReviews = betaReviews(reviews, walks)
-  const openFeatured = w => w.previewOnly ? openWalk(w) : setBooking(w)
+  const openFeatured = openWalk
   const [cur, setCur] = useState(0)
-  const [booking, setBooking] = useState(null)
   const startPoint = useRef(null)
   const moved = useRef(false)
   const wrapRef = useRef(null)
@@ -844,15 +839,17 @@ function Home({ go, openNb, startWalk, openWalk }) {
     if (e.key === 'ArrowLeft') { e.preventDefault(); selectFeatured(-1) }
   }
   return (
-    <Phone tab="home" go={go} caption="Home — swipe cards · tap to get a walk" overlay={booking && <Sheet walk={booking} onClose={() => setBooking(null)} onStart={() => startWalk(booking)} />}>
+    <Phone tab="home" go={go} caption="Home — swipe cards · explore a walk">
       <div className="screen">
-        <div className="hdr">
-          <div className="hdr-top">
-            <div className="hdr-title"><span>Bangalore, on foot</span>Ready to walk?</div>
+        <div className="hdr home-brand-header">
+          <div className="home-brand-row">
+            <BrandLogo className="home-wordmark" />
             <button className="frostbtn bell" aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'} title="Notifications" onClick={() => go('notifications')}>
               <Ic i={Bell} />{!!unread && <i className="bell-dot" aria-hidden="true" />}
             </button>
           </div>
+          <h1 className="hdr-title">Ready to walk?</h1>
+          <p className="home-location"><Ic i={MapPin} size={16} /> Bangalore, on foot</p>
           <button className="hdr-search" onClick={() => go('explore')}><Ic i={Search} size={16} /> Search walks &amp; neighbourhoods</button>
         </div>
 
@@ -862,7 +859,7 @@ function Home({ go, openNb, startWalk, openWalk }) {
           <div className="stack-wrap" ref={wrapRef} role="group" aria-roledescription="carousel" aria-label="Featured walks" onKeyDown={stackKeys}>
             {catalogue.map((w, i) => (
               <div key={w.id} className="stack-card" data-i={i} style={cardStyle(i - cur, catalogue.length)}
-                role="button" tabIndex={i === cur ? 0 : -1} aria-hidden={i === cur ? undefined : true} aria-label={w.previewOnly ? `${w.t}, coming soon` : `Get ${w.t}, ${w.price}, ${w.distance}, ${w.duration}`}
+                role="button" tabIndex={i === cur ? 0 : -1} aria-hidden={i === cur ? undefined : true} aria-label={w.previewOnly ? `${w.t}, coming soon` : `Explore ${w.t}, ${w.price}, ${w.distance}, ${w.duration}`}
                 onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFeatured(w) } }}
                 onMouseDown={e => { moved.current = false; startPoint.current = { x: e.clientX, y: e.clientY } }}
                 onTouchStart={e => { moved.current = false; const p = e.touches[0]; if (p) startPoint.current = { x: p.clientX, y: p.clientY } }}
@@ -879,7 +876,7 @@ function Home({ go, openNb, startWalk, openWalk }) {
                       {!w.previewOnly && <span className="card-rating"><Ic i={Star} size={14} /> {w.rating}</span>}
                       <span className="card-meta">{w.previewOnly ? 'Walk in preparation' : w.meta}</span>
                     </div>
-                    <span className="card-cta">{w.previewOnly ? 'Details' : 'Get'} <Ic i={ChevronRight} size={16} /></span>
+                    <span className="card-cta">{w.previewOnly ? 'Details' : 'Explore walk'} <Ic i={ChevronRight} size={16} /></span>
                   </div>
                 </div>
               </div>
@@ -905,6 +902,7 @@ function Home({ go, openNb, startWalk, openWalk }) {
                   <Photo slug={nb.slug} fallback={nb.emoji} />
                 </div>
                 <div className="nbhood-chip-name">{nb.name}</div>
+                {nb.tagline === 'Coming soon' && <span className="nbhood-coming-soon">Coming soon</span>}
               </div>
             ))}
           </div>
@@ -1007,7 +1005,7 @@ function Explore({ go, openWalk }) {
 }
 
 /* ───────── WALK DETAIL ───────── */
-function WalkDetail({ walk: w, go, onStart }) {
+function WalkDetail({ walk: w, onBack, onStart }) {
   const [scroll, setScroll] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [prog, setProg] = useState(0)
@@ -1044,7 +1042,7 @@ function WalkDetail({ walk: w, go, onStart }) {
   return (
     <Phone caption="Walk detail — parallax hero · audio sample" overlay={booking && <Sheet walk={w} onClose={() => setBooking(false)} onStart={onStart} />}>
       <div className={cx('screen detail-screen', !w.previewOnly && 'has-purchase')} onScroll={e => setScroll(e.currentTarget.scrollTop)}>
-        <PhotoHero variant="detail" slug={w.neighbourhood} bg={w.bg} fallback={w.icon} scroll={scroll} onBack={() => go('explore')} />
+        <PhotoHero variant="detail" slug={w.neighbourhood} bg={w.bg} fallback={w.icon} scroll={scroll} onBack={onBack} />
         <div className="detail-hero-content">
           <h1 className="detail-title">{w.t}</h1>
           <div className="detail-subtitle">{w.previewOnly ? 'Coming soon' : w.theme || 'Self-guided audio walk'}</div>
@@ -1403,8 +1401,17 @@ const STORY_SECS = 220   // PLACEHOLDER: every stop's audio is 3:40 until real a
 
 const pinIcon = (i, state) => L.divIcon({ className: `wmark ${state}`, html: `<span>${i + 1}</span>`, iconSize: [32, 32], iconAnchor: [16, 16] })
 
+// Keep the route fit and centre controls available independently of map size.
+function WalkMapActions({ fit, locate, canLocate, expanded, onToggleExpand }) {
+  return <div className="map-btns">
+    <button type="button" className="map-btn" aria-label={expanded ? 'Collapse map' : 'Expand map'} aria-expanded={expanded} title={expanded ? 'Collapse map' : 'Expand map'} onClick={onToggleExpand}><Ic i={expanded ? Minimize2 : Maximize2} size={19} /></button>
+    <button type="button" className="map-btn" aria-label="Fit whole route" title="Fit whole route" onClick={fit}><Ic i={MapIcon} size={19} /></button>
+    <button type="button" className="map-btn" aria-label="Centre on my location" title="Centre on my location" disabled={!canLocate} onClick={locate}><Ic i={Crosshair} size={19} /></button>
+  </div>
+}
+
 // Route-only Leaflet fallback stays usable without WebGL or downloaded tiles.
-function RouteOnlyWalkMap({ stops, route, cur, user, locOff, mapStatus }) {
+function RouteOnlyWalkMap({ stops, route, cur, user, locOff, mapStatus, expanded, onToggleExpand }) {
   const reduced = useReducedMotion()
   const el = useRef(null)
   const map = useRef(null)
@@ -1428,8 +1435,8 @@ function RouteOnlyWalkMap({ stops, route, cur, user, locOff, mapStatus }) {
     // The package is the authority for this walk. Never recalculate its route.
     if (geometry.line.length > 1) {
       const dash = fallback ? '5 8' : null
-      L.polyline(geometry.line, { color: '#2E2520', weight: 8, opacity: .9, lineJoin: 'round', dashArray: dash, smoothFactor: 0, interactive: false }).addTo(m)
-      L.polyline(geometry.line, { className: 'nob-active-route', color: '#E8845F', weight: 4, opacity: 1, lineJoin: 'round', dashArray: dash, smoothFactor: 0, interactive: false }).addTo(m)
+      L.polyline(geometry.line, { color: '#FFFDF7', weight: 8, opacity: 1, lineJoin: 'round', dashArray: dash, smoothFactor: 0, interactive: false }).addTo(m)
+      L.polyline(geometry.line, { className: 'nob-active-route', color: '#3E6B61', weight: 5, opacity: 1, lineJoin: 'round', dashArray: dash, smoothFactor: 0, interactive: false }).addTo(m)
     }
     marks.current = stops.map((s, i) => L.marker(s.coords, { icon: pinIcon(i, 'todo'), keyboard: false, interactive: false }).addTo(m))
     const fitRoute = () => { if (fitPoints.length) m.fitBounds(L.latLngBounds(fitPoints), { padding: [30, 30], maxZoom: 18, animate: false }) }
@@ -1439,7 +1446,7 @@ function RouteOnlyWalkMap({ stops, route, cur, user, locOff, mapStatus }) {
     ro.observe(el.current)
     return () => { ro.disconnect(); m.remove(); map.current = null; me.current = null }
   }, [])
-  useEffect(() => { marks.current.forEach((mk, i) => mk.setIcon(pinIcon(i, i < cur ? 'done' : i === cur ? 'now' : 'todo'))) }, [cur])
+  useEffect(() => { marks.current.forEach((mk, i) => { mk.setIcon(pinIcon(i, i < cur ? 'done' : i === cur ? 'now' : 'todo')); mk.setZIndexOffset(i === cur ? 500 : 0) }) }, [cur])
   useEffect(() => {
     const m = map.current
     if (!m) return
@@ -1453,19 +1460,19 @@ function RouteOnlyWalkMap({ stops, route, cur, user, locOff, mapStatus }) {
     <div className="walk-map-live" role="region" aria-label="Walk map" data-map-mode={LIVE ? (tilesOk ? 'online-raster' : 'route-only') : 'prototype'} data-route-source={geometry.source}>
       <div ref={el} className="walk-map-canvas" />
       {LIVE && fallback && <div className="nob-route-fallback" role="status">Straight-line stop guide · not walking directions</div>}
-      {LIVE ? <div className="map-chip" role="status">{tilesOk ? <MapPin size={13} aria-hidden="true" /> : <WifiOff size={13} aria-hidden="true" />} {tilesOk ? 'Online street map' : (mapStatus || 'Basemap unavailable · route only')}{locOff ? ' · Location off' : ''}</div> : locOff && <div className="map-chip" role="status"><MapPin size={13} aria-hidden="true" /> Location is off: showing the route only</div>}
-      {!LIVE && !tilesOk && <div className="map-offline" role="status"><WifiOff size={13} aria-hidden="true" /> No map tiles (offline)</div>}
-      <div className="map-btns">
-        <button type="button" className="map-btn" aria-label="Fit whole route" onClick={fit}><Ic i={Maximize2} size={18} /></button>
-        <button type="button" className="map-btn" aria-label="Centre on my location" disabled={!user || locOff} onClick={locate}><Ic i={Crosshair} size={18} /></button>
+      <div className="walk-map-status">
+        {LIVE && <div className="map-chip" role="status">{tilesOk ? <MapPin size={14} aria-hidden="true" /> : <WifiOff size={14} aria-hidden="true" />} <span>{tilesOk ? 'Online street map' : (mapStatus || 'Basemap unavailable · route only')}</span></div>}
+        {locOff && <div className="map-chip location-off" role="status"><MapPin size={14} aria-hidden="true" /><span>GPS off · Route only</span></div>}
+        {!LIVE && !tilesOk && <div className="map-chip" role="status"><WifiOff size={14} aria-hidden="true" /><span>No map tiles (offline)</span></div>}
       </div>
+      <WalkMapActions fit={fit} locate={locate} canLocate={!!user && !locOff} expanded={expanded} onToggleExpand={onToggleExpand} />
     </div>
   )
 }
 
 
 // The vector renderer is lazy-loaded only when a verified, covering archive exists.
-function OfflineWalkMap({stops, route, cur, user, locOff, selected, onFailure}) {
+function OfflineWalkMap({stops, route, cur, user, locOff, selected, onFailure, expanded, onToggleExpand}) {
   const reduced=useReducedMotion()
   const el=useRef(null), controller=useRef(null)
   const [ready,setReady]=useState(false)
@@ -1482,13 +1489,13 @@ function OfflineWalkMap({stops, route, cur, user, locOff, selected, onFailure}) 
   useEffect(()=>controller.current?.setUser(locOff?null:user),[user,locOff,selected])
   return <div className="walk-map-live" role="region" aria-label="Walk map" data-map-mode="offline-vector" data-route-source={geometry.source}>
     <div ref={el} className="walk-map-canvas nob-vector-canvas" />
-    <div className="map-chip" role="status"><MapPin size={13} aria-hidden="true"/> {ready?'Offline map · labels unavailable':'Opening saved map…'}{locOff?' · Location off':''}</div>
+    <div className="walk-map-status">
+      <div className="map-chip" role="status"><MapPin size={14} aria-hidden="true"/><span>{ready?'Offline map · labels unavailable':'Opening saved map…'}</span></div>
+      {locOff && <div className="map-chip location-off" role="status"><MapPin size={14} aria-hidden="true"/><span>GPS off · Route only</span></div>}
+    </div>
     {geometry.source==='straight'&&<div className="nob-route-fallback" role="status">Straight-line stop guide · not walking directions</div>}
     <div className="nob-map-attribution"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a> · <a href="https://docs.protomaps.com/basemaps/downloads" target="_blank" rel="noreferrer">Protomaps</a></div>
-    <div className="map-btns">
-      <button type="button" className="map-btn" aria-label="Fit whole route" onClick={()=>controller.current?.fit()}><Ic i={Maximize2} size={18}/></button>
-      <button type="button" className="map-btn" aria-label="Centre on my location" disabled={!user||locOff} onClick={()=>controller.current?.locate(user)}><Ic i={Crosshair} size={18}/></button>
-    </div>
+    <WalkMapActions fit={()=>controller.current?.fit()} locate={()=>controller.current?.locate(user)} canLocate={!!user && !locOff} expanded={expanded} onToggleExpand={onToggleExpand} />
   </div>
 }
 
@@ -1520,6 +1527,7 @@ function WalkMap(props){
 function WalkPlayer({ walk: w, go, live }) {
   const stops = live ? live.stops : w.stops
   const [gps, setGps] = useState(false)
+  const [mapExpanded, setMapExpanded] = useState(false)
   const [cur, setCur] = useState(live ? Math.max(0, Math.min(live.session.stops_visited - 1, stops.length - 1)) : Math.min(1, stops.length - 1))
   const audioRef = useRef(null)
   const [dur, setDur] = useState(STORY_SECS)
@@ -1653,29 +1661,32 @@ function WalkPlayer({ walk: w, go, live }) {
 
   return (
     <Phone caption="Active walk — GPS + audio (GPS banner demo)">
-      <div className="screen walk-hc">
+      <div className={cx('screen walk-hc walk-player', mapExpanded && 'map-expanded')}>
         {live && <audio ref={audioRef} preload="auto"
           onTimeUpdate={e => setT(e.currentTarget.currentTime)}
           onLoadedMetadata={e => setDur(e.currentTarget.duration || STORY_SECS)}
           onPlay={() => { setPlaying(true); queue('audio_started', stop.id) }}
           onPause={() => setPlaying(false)}
           onEnded={() => { setAudioDone(true); setPlaying(false); queue('audio_finished', stop.id) }} />}
-        <div className={cx('gps-banner', gps && 'show')} role="status"><Ic i={WifiOff} size={15} /> Signal lost — we'll resume when you're back in range</div>
-        <div className="walk-hdr"><span className="wname">{w.t}</span><span className="wpill">Stop {cur + 1} / {stops.length}</span></div>
-        <WalkMap stops={stops} route={live?.route} cur={cur} user={user} locOff={loc === 'denied' || loc === 'unavailable'} />
+        <div className="walk-hdr"><h1 className="wname">{w.t}</h1><span className="wpill">Stop {cur + 1} of {stops.length}</span></div>
+        {gps && <div className="gps-banner show" role="status"><Ic i={WifiOff} size={15} /> GPS signal lost · Location updates paused</div>}
+        <WalkMap stops={stops} route={live?.route} cur={cur} user={user} locOff={loc === 'denied' || loc === 'unavailable'} expanded={mapExpanded} onToggleExpand={() => setMapExpanded(e => !e)} />
         <div className="walk-line-wrap">
-          <div className="walk-line-track">
+          <div className="walk-line-track" role="list" aria-label="Walk progress">
             {stops.map((_, i) => (
               <Fragment key={i}>
-                {i > 0 && <div className="wl-line"><div className="wl-line-fill" style={{ width: i <= cur ? '100%' : '0%' }} /></div>}
-                <div className="wl-stop"><div className={cx('wl-dot', i < cur && 'visited', i === cur && 'active')} /><div className={cx('wl-num', i < cur && 'visited', i === cur && 'active')}>{String(i + 1).padStart(2, '0')}</div></div>
+                {i > 0 && <div className="wl-line" aria-hidden="true"><div className="wl-line-fill" style={{ width: i <= cur ? '100%' : '0%' }} /></div>}
+                <div className="wl-stop" role="listitem" aria-current={i === cur ? 'step' : undefined} aria-label={`Stop ${i + 1}, ${i < cur ? 'completed' : i === cur ? 'current' : 'upcoming'}`}><div className={cx('wl-dot', i < cur && 'visited', i === cur && 'active')} /><div className={cx('wl-num', i < cur && 'visited', i === cur && 'active')}>{String(i + 1).padStart(2, '0')}</div></div>
               </Fragment>
             ))}
           </div>
         </div>
         <div className="audio-card">
-          <div className={cx('audio-stop-label nob-audio-state', playing && !ended && 'is-playing')} role="status" aria-live="polite">{ended ? 'STORY FINISHED' : playing ? 'NOW PLAYING' : 'PAUSED'} · STOP {String(cur + 1).padStart(2, '0')}</div>
-          <div className="audio-stop-name">{stop.n}</div>
+          <div className="walk-audio-meta">
+            <div className={cx('audio-stop-label nob-audio-state', playing && !ended && 'is-playing')} role="status" aria-live="polite">{ended ? 'Story finished' : playing ? 'Now playing' : 'Paused'}</div>
+            <div className={cx('walk-waveform', playing && !ended && 'is-playing')} aria-hidden="true">{[8, 17, 12, 20, 10].map((h, i) => <i key={i} style={{ '--wave-h': h + 'px', '--wave-delay': i * -110 + 'ms' }} />)}</div>
+          </div>
+          <h2 key={cur} className="audio-stop-name">{stop.n}</h2>
           <div className="audio-prog-wrap">
             <input className="audio-seek" type="range" min={0} max={Math.round(total)} step={1} value={Math.round(t)} aria-label="Seek audio" aria-valuetext={`${fmtTime(t)} of ${fmtTime(total)}`}
               style={{ '--pct': (t / total) * 100 + '%' }} onChange={e => seek(+e.target.value)} />
@@ -1692,15 +1703,15 @@ function WalkPlayer({ walk: w, go, live }) {
         <div className="next-stop-hint">
           {last ? (
             <>
-              <div className="nsh-label">LAST STOP</div>
+              <div className="nsh-label">Last stop</div>
               <div className="nsh-name">You've reached the end of the route</div>
               <button type="button" className="next-btn" onClick={finish} disabled={finishing}>{finishing ? 'Finishing…' : 'Finish walk'} <Ic i={ChevronRight} size={18} /></button>
             </>
           ) : (
             <>
-              <div className="nsh-label">UP NEXT · STOP {String(cur + 2).padStart(2, '0')}</div>
+              <div className="nsh-label">Up next · Stop {String(cur + 2).padStart(2, '0')}</div>
               <div className="nsh-name">{next.n}</div>
-              <div className="nsh-dist">≈ {fmtDist(toNext)} {user ? 'from you' : 'from this stop'} · approximate</div>
+              <div className="nsh-dist"><Ic i={Footprints} size={15} /><span>Approx. {fmtDist(toNext)} {user ? 'from you' : 'from this stop'}</span></div>
               <button type="button" className="next-btn" onClick={() => goTo(cur + 1)}>Next stop <Ic i={ChevronRight} size={18} /></button>
             </>
           )}
@@ -2043,12 +2054,20 @@ function Settings({ go }) {
           <Row icon={<Ic i={Wallet} />} title="Refund policy" sub="Full refund if walk not started" />
           <Row icon={<Ic i={Mail} />} title="Data grievance officer" sub="grievance@nob.app" />
           <Row icon={<Ic i={Info} />} title="About NoB" sub="Version 1.1.0" />
-          <Row icon={<Ic i={Info} />} title="Photo credits" sub="Place photos come from Wikipedia" expanded={credits} onClick={() => setCredits(c => !c)}
+          <Row icon={<Ic i={Info} />} title="Photo credits" sub="Local photos and Wikipedia" expanded={credits} onClick={() => setCredits(c => !c)}
             right={<span className="sarrow" aria-hidden="true">{credits ? '⌄' : '›'}</span>} />
           {credits && (
             <div className="credits">
-              <p>Place photos are loaded from the Wikipedia articles below. They are openly licensed (Creative Commons or public domain); the author and licence of each photo are on its Wikipedia / Wikimedia Commons file page.</p>
-              {neighbourhoods.map(nb => (
+              <p>Local neighbourhood photos are credited below. Images are resized or cropped in the app; the original photo licences apply.</p>
+              {Object.entries(LOCAL_PHOTO_CREDITS).map(([slug, credit]) => (
+                <div key={slug} className="credits-group">
+                  <b>{credit.name}</b>
+                  <p>{credit.author} · <a href={credit.licenseUrl} target="_blank" rel="noopener noreferrer">{credit.license}</a></p>
+                  <a href={credit.source} target="_blank" rel="noopener noreferrer">{credit.title}</a>
+                </div>
+              ))}
+              <p>Additional gallery images may load from Wikipedia. See the article's photo file page for author and licence details.</p>
+              {betaNeighbourhoods(neighbourhoods, walks).filter(nb => WIKI[nb.slug]).map(nb => (
                 <div key={nb?.slug} className="credits-group">
                   <b>{nb.name}</b>
                   <ul>{[...new Set(WIKI[nb.slug] || [])].map(t => <li key={t}><a href={`https://en.wikipedia.org/wiki/${encodeURIComponent(t)}`} target="_blank" rel="noopener noreferrer">{t.replace(/_/g, ' ')}</a></li>)}</ul>
@@ -2080,6 +2099,7 @@ const USER_PAGES = ['bookings', 'passport', 'notifications', 'profile', 'setting
 export default function App() {
   const [page, setPage] = useState(() => { try { return LIVE && localStorage.getItem('nob.seenIntro') ? 'welcome' : 'splash' } catch { return 'splash' } })
   const [walk, setWalk] = useState(() => betaWalks(walks)[0])
+  const [walkReturn, setWalkReturn] = useState('explore')
   const [nb, setNb] = useState(() => betaNeighbourhoods(neighbourhoods, walks)[0])
   const [earned, setEarned] = useState(false)
   const [boot, setBoot] = useState(LIVE ? 'loading' : 'ready')   // loading | ready | error
@@ -2122,7 +2142,7 @@ export default function App() {
     if (p !== 'passport') setEarned(false)
     setPage(p)
   }
-  const openWalk = w => { setWalk(w); setPage('walk-detail') }
+  const openWalk = w => { setWalkReturn(['home', 'neighbourhood', 'explore'].includes(page) ? page : 'explore'); setWalk(w); setPage('walk-detail') }
   const openNb = n => { setNb(n); setPage('neighbourhood') }
   const startWalk = w => { if (!w || w.previewOnly) return; setWalk(w); setPage('walk') }
   const toPassport = e => { setEarned(e); setPage('passport') }
@@ -2137,9 +2157,9 @@ export default function App() {
     forgot: <ForgotPassword go={go} setNotice={setNotice} />,
     consent: <Consent go={go} next={consentNext} />,
     'location-prime': <LocationPrime go={go} />,
-    home: <Home go={go} openNb={openNb} startWalk={startWalk} openWalk={openWalk} />,
+    home: <Home go={go} openNb={openNb} openWalk={openWalk} />,
     explore: <Explore go={go} openWalk={openWalk} />,
-    'walk-detail': <WalkDetail key={walk?.id} walk={walk} go={go} onStart={() => startWalk(walk)} />,
+    'walk-detail': <WalkDetail key={walk?.id} walk={walk} onBack={() => go(walkReturn)} onStart={() => startWalk(walk)} />,
     bookings: <Bookings go={go} startWalk={startWalk} />,
     passport: <Passport go={go} earned={earned} />,
     neighbourhood: <Neighbourhood key={nb?.slug} nb={nb} go={go} openWalk={openWalk} />,

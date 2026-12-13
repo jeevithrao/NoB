@@ -7,17 +7,17 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icons/apple-touch-icon.png'],
+      includeAssets: ['icons/apple-touch-icon.png', 'brand/footnotes-wordmark.png', 'images/malleshwaram.jpg', 'images/basavanagudi.jpg', 'images/rt-nagar.jpg'],
       manifest: {
-        name: 'NoB — Neighbourhoods of Bangalore',
-        short_name: 'NoB',
+        name: 'Footnotes of Bangalore',
+        short_name: 'Footnotes',
         description: 'Self-guided audio walking tours of Bangalore neighbourhoods.',
         start_url: '/',
         scope: '/',
         display: 'standalone',
         orientation: 'portrait',
-        background_color: '#F4F0EA',
-        theme_color: '#2E2520',
+        background_color: '#F6F2E9',
+        theme_color: '#F6F2E9',
         icons: [
           { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },

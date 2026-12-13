@@ -38,11 +38,6 @@ with sync_playwright() as p:
             store = login_tokens()
             ctx.add_init_script('for (const [k,v] of Object.entries(' + json.dumps(store) + ')) localStorage.setItem(k,v);')
         pg = ctx.new_page()
-        # A deterministic image fixture exercises the loaded-photo path independently
-        # of Wikipedia/network availability. Leave RT Nagar on its fallback path.
-        pg.route('**/images/malleshwaram*.jpg', lambda route: route.fulfill(
-            content_type='image/svg+xml',
-            body='<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="#476749"/><rect y="200" width="640" height="200" fill="#A28D6E"/></svg>'))
         errors = []
         pg.on('pageerror', lambda err: errors.append(str(err)))
         pg.goto(URL)
@@ -61,6 +56,18 @@ with sync_playwright() as p:
         expect(pg.locator('.hdr-title')).to_have_css('font-weight', '600')
         assert pg.evaluate('''() => [...document.fonts].some(f => f.family.includes('Cormorant Garamond') && f.status === 'loaded' && f.weight === '600')''')
         assert pg.evaluate('''() => [...document.fonts].some(f => f.family.includes('DM Sans') && f.status === 'loaded')''')
+        expect(pg.locator('.home-brand-header')).to_have_css('background-color', 'rgb(246, 242, 233)')
+        expect(pg.locator('.hdr-title')).to_have_css('color', 'rgb(53, 58, 50)')
+        expect(pg.locator('.home-wordmark')).to_be_visible()
+        pg.wait_for_function('document.querySelector(".home-wordmark").naturalWidth > 0')
+        expect(pg.locator('.stack-card[tabindex="0"] .photo.loaded')).to_be_visible()
+        for slug in ['malleshwaram', 'basavanagudi', 'rt-nagar']:
+            pg.wait_for_function(f"""Array.from(document.querySelectorAll('.nbhood-strip img')).some(img => img.src.endsWith('/images/{slug}.jpg') && img.naturalWidth > 0)""")
+        expect(pg.locator('.nbhood-coming-soon')).to_have_text('Coming soon')
+        if 390 <= size['width'] <= 600:
+            assert pg.locator('.nbhood-coming-soon').bounding_box()['y'] + pg.locator('.nbhood-coming-soon').bounding_box()['height'] <= pg.locator('.tabbar').bounding_box()['y'] + 1
+        expect(pg.locator('.stack-card[tabindex="0"] .card-cta')).to_have_css('background-color', 'rgb(62, 107, 97)')
+        assert pg.locator('.screen').evaluate('(el) => el.scrollWidth <= el.clientWidth + 1')
         prev = pg.get_by_role('button', name='Previous featured walk')
         nxt = pg.get_by_role('button', name='Next featured walk')
         expect(prev).to_be_disabled(timeout=15000)
@@ -77,6 +84,12 @@ with sync_playwright() as p:
         pg.keyboard.press('ArrowRight')
         expect(pg.locator('.nob-featured-count')).to_contain_text('2 /')
         assert pg.locator('.stack-card[tabindex="0"]').evaluate('(el) => el.matches(":focus-visible")')
+        # Featured walk opens the description, and booking remains available there.
+        pg.locator('.stack-card[tabindex="0"]').click()
+        expect(pg.locator('.detail-title')).to_have_text('Basavanagudi')
+        expect(pg.locator('.detail-sticky-bar .bookbtn')).to_be_visible()
+        expect(pg.locator('.detail-sticky-bar .bookbtn')).to_have_css('background-color', 'rgb(62, 107, 97)')
+        pg.get_by_role('button', name='Back', exact=True).click()
         # Existing navigation and search should remain intact.
         pg.get_by_role('button', name='Search walks & neighbourhoods').click()
         search = pg.get_by_role('searchbox')
@@ -133,14 +146,58 @@ with sync_playwright() as p:
         assert pg.locator('.editorial-hero-back').bounding_box()['y'] >= pg.locator('.offline-bar').bounding_box()['y'] + pg.locator('.offline-bar').bounding_box()['height'] - 1
         ctx.set_offline(False)
         expect(pg.locator('.offline-bar')).not_to_be_visible()
-        if not API and size['width'] > 600:
+        if not API:
+            # Exercise the real map and player on every viewport, not only desktop.
+            # No map tiles should be required for route-only navigation.
+            pg.route('https://tile.openstreetmap.org/**', lambda route: route.abort())
+            pg.set_viewport_size({'width': 1280, 'height': 900})
             pg.locator('.nav-row').get_by_role('button', name='Active Walk', exact=True).click()
+            pg.set_viewport_size(size)
             player = pg.locator('.nob-audio-state')
-            expect(player).to_contain_text('NOW PLAYING')
+            expect(player).to_have_text('Now playing')
+            expect(pg.locator('.walk-player .walk-hdr')).to_have_css('background-color', 'rgb(246, 242, 233)')
+            expect(pg.locator('.walk-player .audio-card')).to_have_css('background-color', 'rgb(255, 253, 247)')
+            expect(pg.locator('.walk-player .next-stop-hint')).to_have_css('background-color', 'rgb(220, 231, 221)')
+            expect(pg.locator('.walk-player .wmark.now')).to_have_css('background-color', 'rgb(62, 107, 97)')
+            expect(pg.locator('.walk-player .wl-stop[aria-current=step]')).to_have_count(1)
+            expect(pg.locator('.walk-player .walk-map-live')).to_have_css('border-top-width', '1px')
+            assert pg.locator('.walk-player').evaluate('(el) => el.scrollWidth <= el.clientWidth + 1')
             pg.get_by_role('button', name='Pause', exact=True).click()
-            expect(player).to_contain_text('PAUSED')
+            expect(player).to_have_text('Paused')
+            expect(pg.locator('.walk-waveform')).not_to_have_class(re.compile('is-playing'))
+            slider = pg.get_by_role('slider', name='Seek audio')
+            assert slider.bounding_box()['height'] >= 44
+            slider.fill('30')
+            pg.get_by_role('button', name='Back 15 seconds').click()
+            expect(slider).to_have_value('15')
+            pg.get_by_role('button', name='Forward 15 seconds').click()
+            expect(slider).to_have_value('30')
+            pg.get_by_role('button', name='Playback speed 1 times. Change speed').click()
+            expect(pg.get_by_role('button', name='Playback speed 1.25 times. Change speed')).to_be_visible()
+            compact = pg.locator('.walk-map-live').bounding_box()['height']
+            pg.get_by_role('button', name='Expand map').click()
+            expect(pg.get_by_role('button', name='Collapse map')).to_have_attribute('aria-expanded', 'true')
+            pg.wait_for_function("(h) => document.querySelector('.walk-map-live').getBoundingClientRect().height > h + 5", arg=compact)
+            pg.get_by_role('button', name='Fit whole route').click()
+            expect(pg.get_by_role('button', name='Play', exact=True)).to_be_visible()
+            expect(slider).to_have_value('30')
+            pg.get_by_role('button', name='Collapse map').click()
+            pg.wait_for_function("(h) => Math.abs(document.querySelector('.walk-map-live').getBoundingClientRect().height - h) <= 1", arg=compact)
             pg.get_by_role('button', name='Play', exact=True).click()
-            expect(player).to_contain_text('NOW PLAYING')
+            expect(player).to_have_text('Now playing')
+            expect(pg.locator('.walk-waveform')).to_have_class(re.compile('is-playing'))
+            if reduced == 'reduce':
+                expect(pg.locator('.walk-waveform i').first).to_have_css('animation-name', 'none')
+                expect(pg.locator('.wmark.now')).to_have_css('animation-name', 'none')
+            pg.get_by_role('button', name='Demo: Toggle GPS lost banner', exact=False).click()
+            expect(pg.locator('.gps-banner')).to_contain_text('GPS signal lost')
+            pg.get_by_role('button', name='Demo: Toggle GPS lost banner', exact=False).click()
+            expect(pg.locator('.gps-banner')).to_have_count(0)
+            old_name = pg.locator('.audio-stop-name').inner_text()
+            pg.get_by_role('button', name='Next stop', exact=True).click()
+            expect(pg.locator('.audio-stop-name')).not_to_have_text(old_name)
+            expect(pg.locator('.wl-stop[aria-current=step]')).to_have_attribute('aria-label', 'Stop 3, current')
+            expect(pg.locator('.wmark.now')).to_have_text('3')
         assert not errors, errors
         print('PASS', size, reduced, 'live' if API else 'prototype')
         ctx.close()
