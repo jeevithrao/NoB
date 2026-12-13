@@ -55,6 +55,12 @@ with sync_playwright() as p:
             pg.set_viewport_size({'width': 1280, 'height': 900})
             pg.locator('.nav-row').get_by_role('button', name='Home', exact=True).click()
             pg.set_viewport_size(size)
+        # Verify real local webfonts, not merely CSS family names or a system fallback.
+        pg.evaluate('document.fonts.ready')
+        assert pg.locator('.hdr-title').evaluate('(el) => getComputedStyle(el).fontFamily.startsWith("Cormorant Garamond") || getComputedStyle(el).fontFamily.includes("Cormorant Garamond")')
+        expect(pg.locator('.hdr-title')).to_have_css('font-weight', '600')
+        assert pg.evaluate('''() => [...document.fonts].some(f => f.family.includes('Cormorant Garamond') && f.status === 'loaded' && f.weight === '600')''')
+        assert pg.evaluate('''() => [...document.fonts].some(f => f.family.includes('DM Sans') && f.status === 'loaded')''')
         prev = pg.get_by_role('button', name='Previous featured walk')
         nxt = pg.get_by_role('button', name='Next featured walk')
         expect(prev).to_be_disabled(timeout=15000)
@@ -79,10 +85,15 @@ with sync_playwright() as p:
         expect(pg.get_by_text('No walks match')).to_be_visible()
         pg.get_by_role('button', name='Clear filters').click()
         expect(pg.locator('.explore-card').first).to_be_visible()
+        expect(pg.locator('.explore-card-name').first).to_have_css('font-weight', '600')
+        assert pg.locator('.explore-card-name').first.evaluate('(el) => getComputedStyle(el).fontFamily.includes("Cormorant Garamond")')
         expect(pg.locator('.explore-card-name')).to_have_text(['Malleshwaram', 'Basavanagudi', 'RT Nagar'])
         assert pg.locator('.explore-screen').evaluate('(el) => el.scrollWidth <= el.clientWidth + 1')
         pg.locator('.explore-card').filter(has_text='RT Nagar').click()
         expect(pg.locator('.detail-title')).to_have_text('RT Nagar')
+        expect(pg.locator('.walk-overview p')).to_have_css('font-weight', '400')
+        expect(pg.locator('.walk-overview p')).to_have_css('font-size', '14px')
+        assert pg.locator('.walk-overview p').evaluate('(el) => getComputedStyle(el).fontFamily.includes("DM Sans")')
         expect(pg.locator('.preview-notice')).to_contain_text('Booking and navigation will become available')
         expect(pg.locator('.recommended-times')).to_contain_text('Provisional')
         expect(pg.locator('.detail-sticky-bar .bookbtn')).to_have_count(0)
@@ -95,6 +106,8 @@ with sync_playwright() as p:
         pg.locator('.detail-sticky-bar .bookbtn').click()
         sheet = pg.get_by_role('dialog', name='Basavanagudi')
         expect(sheet).to_be_visible()
+        expect(sheet.locator('.bookbtn')).to_have_css('font-weight', '500')
+        assert sheet.locator('.bookbtn').evaluate('(el) => getComputedStyle(el).fontFamily.includes("DM Sans")')
         expect(sheet.locator('.recommended-times')).to_contain_text('6:00–8:00 PM')
         expect(sheet).not_to_contain_text('Itinerary')
         expect(sheet).not_to_contain_text('Meeting point')
@@ -109,6 +122,17 @@ with sync_playwright() as p:
         assert pg.locator('.detail-screen').evaluate('(el) => el.scrollWidth <= el.clientWidth + 1')
         assert pg.locator('.detail-title').bounding_box()['y'] >= pg.locator('.detail-hero-wrap').bounding_box()['y'] + pg.locator('.detail-hero-wrap').bounding_box()['height'] - 1
         expect(pg.locator('.detail-sticky-bar .bookbtn')).to_be_visible()
+        # An offline banner must reserve space rather than hide the back control.
+        ctx.set_offline(True)
+        expect(pg.locator('.offline-bar')).to_be_visible()
+        pg.wait_for_function('''() => {
+          const bar = document.querySelector('.offline-bar').getBoundingClientRect();
+          const screen = document.querySelector('.detail-screen').getBoundingClientRect();
+          return screen.top >= bar.bottom - 1;
+        }''')
+        assert pg.locator('.editorial-hero-back').bounding_box()['y'] >= pg.locator('.offline-bar').bounding_box()['y'] + pg.locator('.offline-bar').bounding_box()['height'] - 1
+        ctx.set_offline(False)
+        expect(pg.locator('.offline-bar')).not_to_be_visible()
         if not API and size['width'] > 600:
             pg.locator('.nav-row').get_by_role('button', name='Active Walk', exact=True).click()
             player = pg.locator('.nob-audio-state')

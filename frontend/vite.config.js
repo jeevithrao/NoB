@@ -26,10 +26,11 @@ export default defineConfig({
       },
       workbox: {
         navigateFallback: '/index.html',
+        // Include locally bundled fonts in the installed offline shell.
+        globPatterns: ['**/*.{js,css,html,woff,woff2}'],
         // The API is never cached by the service worker: purchases, sessions and signed audio URLs must always be live.
         // Walk audio is stored separately by the app (Cache API "nob-audio-v1").
         runtimeCaching: [
-          { urlPattern: /^https:\/\/fonts\.(googleapis|gstatic)\.com\/.*/i, handler: 'StaleWhileRevalidate', options: { cacheName: 'nob-fonts', expiration: { maxEntries: 20 } } },
           { urlPattern: /^https:\/\/tile\.openstreetmap\.org\/.*/i, handler: 'CacheFirst', options: { cacheName: 'nob-map-tiles', expiration: { maxEntries: 300, maxAgeSeconds: 7 * 24 * 3600 }, cacheableResponse: { statuses: [0, 200] } } },
           { urlPattern: /^https:\/\/upload\.wikimedia\.org\/.*/i, handler: 'CacheFirst', options: { cacheName: 'nob-photos', expiration: { maxEntries: 60, maxAgeSeconds: 30 * 24 * 3600 }, cacheableResponse: { statuses: [0, 200] } } },
         ],

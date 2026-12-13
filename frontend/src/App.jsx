@@ -145,8 +145,20 @@ const TabBar = ({ active, go }) => (
 // `tab` = which bottom tab is active; omit it on screens that must not show the tab bar
 const OfflineBar = () => {
   const { online } = useOnline()
+  const barRef = useRef(null)
+  useLayoutEffect(() => {
+    const bar = barRef.current
+    if (!bar || !bar.parentElement) return
+    const phone = bar.parentElement
+    if (online) { phone.style.removeProperty('--offline-notice-height'); return }
+    const measure = () => phone.style.setProperty('--offline-notice-height', bar.offsetHeight + 'px')
+    measure()
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
+    observer?.observe(bar)
+    return () => { observer?.disconnect(); phone.style.removeProperty('--offline-notice-height') }
+  }, [online])
   return (
-    <div className={cx('offline-bar', !online && 'show')} role="status" aria-hidden={online}>
+    <div ref={barRef} className={cx('offline-bar', !online && 'show')} role="status" aria-hidden={online}>
       {!online && <><WifiOff size={14} aria-hidden="true" /> You're offline. Photos and map tiles may not load until you're back online.</>}
     </div>
   )
