@@ -20,8 +20,8 @@ export function offlineStyle(manifest,tileUrl,geometry){
     layer('buildings','fill','buildings',{'fill-color':'#CDBDA6','fill-outline-color':'#B5A38C','fill-opacity':.82},polygons),
     layer('road-casing','line','roads',{'line-color':'#C8B89F','line-width':casingWidth},lines),
     layer('roads','line','roads',{'line-color':'#FAF7F1','line-width':roadWidth},lines),
-    {id:'walk-casing',type:'line',source:'walk',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#2E2520','line-width':8,...(recorded?{}:{'line-dasharray':[1,1.6]})}},
-    {id:'walk-line',type:'line',source:'walk',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#E8845F','line-width':4,...(recorded?{}:{'line-dasharray':[1,1.6]})}},
+    {id:'walk-casing',type:'line',source:'walk',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#FFFDF7','line-width':8,...(recorded?{}:{'line-dasharray':[1,1.6]})}},
+    {id:'walk-line',type:'line',source:'walk',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#3E6B61','line-width':5,...(recorded?{}:{'line-dasharray':[1,1.6]})}},
   ]}
 }
 

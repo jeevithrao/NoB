@@ -35,7 +35,7 @@ with sync_playwright() as p:
     pg.fill('input[autocomplete=name]', 'Pay Tester'); pg.fill('input[type=email]', email)
     pw = pg.query_selector_all('input[autocomplete=new-password]'); pw[0].fill('correct-horse-1'); pw[1].fill('correct-horse-1')
     pg.check('#consentTos'); pg.click('text=Create account → Enable location'); pg.wait_for_timeout(1500); pg.click('text=Not now'); pg.wait_for_timeout(1000)
-    pg.click('text=Search walks'); pg.wait_for_timeout(1200); pg.click('text=Gandhi Bazaar Book Lanes'); pg.wait_for_timeout(1000)
+    pg.click('text=Search walks'); pg.wait_for_timeout(1200); pg.locator('.explore-card').filter(has_text='Basavanagudi').click(); pg.wait_for_timeout(1000)
     pg.evaluate("document.querySelector('.screen').scrollTo(0, 400)"); pg.wait_for_timeout(500)
     pg.click('.detail-sticky-bar .bookbtn'); pg.wait_for_timeout(900); pg.click('.sheet .bookbtn'); pg.wait_for_timeout(700)
     for mode in ['dismiss', 'fail', 'badsig']:
