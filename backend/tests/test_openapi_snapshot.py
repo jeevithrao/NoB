@@ -11,7 +11,7 @@ def test_openapi_snapshot_is_current():
     snapshot = ROOT / "docs" / "openapi.json"
     assert snapshot.exists(), "run: python backend/scripts/export_openapi.py"
     expected = json.dumps(app.openapi(), indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-    assert snapshot.read_text() == expected, "API changed: run python backend/scripts/export_openapi.py and commit docs/openapi.json"
+    assert snapshot.read_text(encoding="utf-8") == expected, "API changed: run python backend/scripts/export_openapi.py and commit docs/openapi.json"
 
 
 def test_every_documented_route_has_a_summary_path_and_error_envelope_free_of_detail_arrays():
