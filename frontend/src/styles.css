@@ -1701,3 +1701,175 @@ button.toggle::before { content: ''; position: absolute; inset: -12px -4px; }   
 .nob-map-settings-card .nob-map-error { color:#8B2F1E; }
 .nob-map-settings-card .nob-map-note { font-size:11px; }
 .nob-map-note a { color:inherit; text-decoration:underline; }
+
+/* FootNote UI refinement — preserve existing palette, type, navigation and
+   map contrast. A single final layer overrides legacy component geometry. */
+:root {
+  --radius-small: 12px;
+  --radius-card: 20px;
+  --radius-hero: 24px;
+  --radius-pill: 999px;
+  --space-page: 18px;
+  --space-section: 24px;
+  --motion-fast: 160ms;
+  --motion-smooth: 280ms;
+  --motion-ease: cubic-bezier(.22,.61,.36,1);
+}
+.phone :is(.btn-primary,.btn-ghost,.bookbtn,.pay-btn,.explore-btn-big,
+  .ticket-action-btn,.next-btn,.end-walk-btn,.lc-btn,.nob-map-action,.ob-cta-btn,
+  .frostbtn.wide,.explore-chip,.pill,.tag,.card-tag,.card-price,.explore-card-tag) {
+  border-radius: var(--radius-pill);
+}
+.phone :is(.btn-primary,.btn-ghost,.bookbtn,.explore-btn-big,.ticket-action-btn,
+  .lc-btn,.nob-map-action,.pay-btn,.ob-cta-btn) {
+  min-height: 44px;
+  transition-timing-function: var(--motion-ease);
+}
+.phone :is(.rcard,.ticket-card,.explore-card,.audio-sample-card,.audio-card,
+  .next-stop-hint,.next-sheet,.profile-entry-row,.cstat,.nob-map-settings-card,
+  .payment-method-row,.inline-empty,.stamp-face,.srow) { border-radius: var(--radius-card); }
+.phone :is(.ticket-thumb,.nb-walk-thumb,.gallery-thumb,.pay-error,.credits) { border-radius: var(--radius-small); }
+.phone :is(.sheet,.cancel-sheet) { border-radius: var(--radius-hero) var(--radius-hero) 0 0; }
+.phone :is(.detail-back,.nb-back,.sheetclose,.map-btn) { border-radius: 50%; min-width: 44px; min-height: 44px; }
+.phone :is(.hdr-title,.detail-title,.sheet-title,.nb-hero-title h1) { line-height: 1.22; overflow-wrap: anywhere; }
+.phone :is(.rtext,.sheet-text,.nb-context,.ob-about-body,.ssub,.notif-subtitle,.payment-method-sub) { line-height: 1.6; overflow-wrap: anywhere; }
+.phone :is(.field-label,.sk,.explore-card-meta,.card-meta,.ticket-meta) { line-height: 1.4; }
+.phone .field-wrap { margin-bottom: 20px; }
+.phone .field-label { margin-bottom: 7px; }
+.phone .field { min-height: 44px; padding-block: 10px; }
+.phone .field-wrap .field { border-radius: 0; } /* preserve the editorial underline */
+.phone .hdr { padding: 17px var(--space-page) 22px; border-radius: 0 0 24px 24px; }
+.phone .hdr-search { border-radius: var(--radius-pill); min-height: 46px; }
+.phone .hdr-top { margin-bottom: 18px; }
+.phone .hdr-title span { margin-bottom: 7px; }
+.phone .stack-section { padding: 20px var(--space-page) 14px; }
+.phone .stack-label { font-size: 18px; line-height: 1.3; margin-bottom: 13px; }
+.phone .stack-wrap { height: clamp(284px, 36dvh, 326px); margin-bottom: 4px; }
+.phone .stack-card { display: flex; flex-direction: column; height: calc(100% - 30px); border-radius: var(--radius-hero); background: var(--paper); }
+.phone .card-img { flex: 1 1 auto; min-height: 106px; height: auto; padding: 14px; border-radius: var(--radius-hero) var(--radius-hero) 0 0; }
+.phone .card-img::after { background: linear-gradient(to bottom, transparent 46%, var(--paper) 100%); pointer-events: none; }
+.phone .card-icon { left: 50%; right: auto; top: 45%; bottom: auto; transform: translate(-50%, -50%); font-size: 52px; opacity: .75; }
+.phone .card-tag,.phone .card-price { padding: 5px 10px; line-height: 1.3; }
+.phone .card-bottom { flex: 0 0 auto; display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 0 15px 15px; }
+.phone .card-name-block { position: static; padding: 0; }
+.phone .card-name-block .cname { color: var(--text); text-shadow: none; font-size: 22px; line-height: 1.2; }
+.phone .card-info-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.phone .card-bar-info { gap: 7px; min-width: 0; }
+.phone .card-meta { font-size: 12px; }
+.phone .card-cta { flex-shrink: 0; border-radius: var(--radius-pill); padding: 7px 11px; background: var(--color-ink); color: var(--color-cream); }
+.phone .nob-featured-controls { margin-bottom: 6px; }
+.phone .nbhood-strip-section { padding: 0 var(--space-page) 22px; }
+.phone .nbhood-strip { gap: 13px; }
+.phone .nbhood-chip { width: 76px; }
+.phone .nbhood-chip-img { width: 66px; height: 66px; }
+.phone .nbhood-chip-name { font-size: 12px; line-height: 1.35; }
+.phone .review-scroll { gap: 12px; }
+.phone .rcard { padding: 14px; }
+.phone .reviews-section h2 { margin-bottom: 12px; font-size: 18px; }
+.phone .tabbar { border-top-left-radius: 18px; border-top-right-radius: 18px; box-shadow: 0 -4px 16px rgba(46,37,32,.05); }
+.phone .tab-item { gap: 5px; }
+.phone .tab-item.active::before { border-radius: var(--radius-pill); top: 0; height: 3px; }
+
+/* Search, chips and photo-led catalogue cards */
+.phone .explore-band { padding: 15px var(--space-page) 18px; border-radius: 0 0 22px 22px; }
+.phone .explore-search-wrap { padding: 13px var(--space-page) 0; }
+.phone .explore-search-input { border-radius: var(--radius-pill); height: 44px; }
+.phone .explore-chip { min-height: 40px; padding: 8px 12px; }
+.phone .explore-grid { gap: 13px; padding: 14px var(--space-page) 20px; }
+.phone .explore-card { min-width: 0; }
+.phone .explore-card-img { height: 112px; padding: 9px; align-items: flex-start; }
+.phone .explore-card-img::after { background: linear-gradient(to bottom, transparent 50%, var(--paper) 100%); pointer-events: none; }
+.phone .explore-card-emoji { left: 50%; top: 46%; right: auto; bottom: auto; transform: translate(-50%, -50%); opacity: .72; }
+.phone .explore-card-tag { font-size: 10px; letter-spacing: 0; padding: 5px 8px; background: var(--paper); }
+.phone .explore-card-body { padding: 4px 11px 13px; }
+.phone .explore-card-name { font-size: 16px; line-height: 1.3; margin-bottom: 6px; overflow-wrap: anywhere; }
+.phone .explore-card-meta { font-size: 12px; }
+.phone .explore-card-price { font-size: 13px; margin-top: 7px; }
+
+/* The photograph fades to the actual adjacent surface rather than black.
+   Content is in normal document flow, not overlaid on the photograph. */
+.phone .editorial-hero {
+  --hero-surface: var(--bg);
+  height: clamp(214px, 34dvh, 300px);
+  position: relative; flex: 0 0 auto; overflow: hidden; isolation: isolate;
+  border-radius: 0;
+}
+.phone .editorial-hero-image { position: absolute; inset: -24px 0 0; display: grid; place-items: center; }
+.phone .editorial-hero .photo { z-index: 0; }
+.phone .editorial-hero-fallback { font-size: 76px; opacity: .8; }
+.phone .editorial-hero-fade { position: absolute; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(180deg, transparent 46%, var(--hero-surface) 100%); }
+.phone .editorial-hero-back { position: absolute; top: 12px; left: var(--space-page); right: auto; width: 44px; height: 44px; background: var(--paper); color: var(--color-ink); z-index: 2; border: 1px solid rgba(46,37,32,.14); box-shadow: 0 3px 10px var(--shadow); }
+.phone .editorial-hero-back.sheetclose { left: auto; right: 14px; }
+.phone .detail-hero-content,.phone .nb-hero-title,.phone .sheet-intro { position: static; flex: 0 0 auto; padding: 2px var(--space-page) 8px; }
+.phone .detail-title,.phone .nb-hero-title h1,.phone .sheet-title { color: var(--text); font-size: 26px; line-height: 1.2; text-shadow: none; }
+.phone .detail-subtitle,.phone .nb-hero-title p,.phone .sheet-sub,.phone .detail-rating span { color: var(--text-soft); font-size: 13px; line-height: 1.5; text-shadow: none; }
+.phone .detail-rating { margin-top: 8px; gap: 7px; }
+.phone .detail-rating .stars { color: var(--rust); }
+.phone .detail-facts { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin-top: 15px; }
+.phone .detail-facts > div { min-width: 0; display: flex; flex-direction: column; gap: 4px; background: var(--paper); padding: 11px 9px; border-radius: 16px; }
+.phone .detail-facts span { font-size: 11px; color: var(--text-soft); }
+.phone .detail-facts strong { font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+.phone .detail-section { flex: 0 0 auto; padding: var(--space-section) var(--space-page) 0; }
+.phone .detail-screen { padding-bottom: 18px; }
+.phone .detail-screen.has-purchase { bottom: calc(74px + env(safe-area-inset-bottom, 0px)); }
+.phone .detail-sticky-bar { position: absolute; inset: auto 0 0; min-height: 74px; padding: 10px var(--space-page) calc(10px + env(safe-area-inset-bottom, 0px)); box-shadow: 0 -4px 18px rgba(46,37,32,.08); border-radius: 18px 18px 0 0; transform: none; }
+.phone .detail-price-big { line-height: 1.25; }
+.phone .walk-overview h2,.phone .recommended-times h2 { font-family: var(--font-heading); font-size: 17px; line-height: 1.3; margin: 0 0 9px; color: var(--text); }
+.phone .walk-overview p,.phone .recommended-times p { font-family: var(--font-body); font-size: 13px; line-height: 1.65; color: var(--text-soft); overflow-wrap: anywhere; }
+.phone .recommended-times { flex: 0 0 auto; margin: 22px var(--space-page) 6px; padding: 16px 14px; background: var(--paper); border-radius: var(--radius-card); border: 1px solid rgba(46,37,32,.08); }
+.phone .time-windows { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; margin: 12px 0; }
+.phone .time-window { display: flex; flex-direction: column; gap: 6px; padding: 11px 9px; border-radius: 14px; background: var(--bg); min-width: 0; }
+.phone .time-label { font-size: 11px; line-height: 1.3; color: var(--text-soft); }
+.phone .time-window strong { font-size: 13px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
+.phone .recommended-times p { font-size: 12px; }
+.phone .preview-notice { flex: 0 0 auto; margin: 16px var(--space-page); color: var(--text); padding: 15px; background: var(--paper); border-radius: var(--radius-card); font-size: 13px; line-height: 1.6; }
+.phone .audio-sample-card { padding: 15px; }
+.phone .audio-sample-card .play-btn { min-width: 44px; min-height: 44px; }
+.phone .gallery-strip { gap: 10px; }
+.phone .gallery-thumb { width: 92px; height: 74px; }
+.phone .nb-context { padding: 16px var(--space-page); }
+.phone .nb-walks-label { padding: 8px var(--space-page) 12px; }
+.phone .nb-walk-row { background: var(--paper); margin: 0 var(--space-page) 12px; border-radius: var(--radius-card); padding: 12px; gap: 12px; }
+.phone .nb-walk-thumb { height: 54px; width: 54px; }
+
+/* Sheets, forms and active-walk controls retain their existing behavior. */
+.phone .sheet-hero-wrap { --hero-surface: var(--paper); height: 172px; }
+.phone .sheet-intro { padding-top: 2px; }
+.phone .sheet-facts { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin-top: 12px; }
+.phone .sfact { border-radius: 14px; padding: 10px 8px; }
+.phone .sheet-stats { border-radius: 16px; margin-top: 14px; }
+.phone .section-label { margin-top: 20px; }
+.phone .sheet-text { line-height: 1.65; }
+.phone .bookbar,.phone .pay-bar { padding-top: 12px; border-radius: 18px 18px 0 0; }
+.phone .payment-method-row { padding: 14px 12px; }
+.phone .walk-hdr { gap: 8px; }
+.phone .walk-hdr .wpill { border-radius: var(--radius-pill); }
+.phone .walk-map-live { margin: 10px 14px 0; border: 2px solid var(--color-ink); border-radius: var(--radius-card); overflow: hidden; flex-shrink: 0; min-height: 180px; }
+.phone .walk-hc .audio-card,.phone .walk-hc .next-stop-hint { padding: 14px; flex-shrink: 0; }
+.phone .walk-hc .audio-stop-label { margin-bottom: 6px; }
+.phone .walk-hc .next-stop-hint { margin-top: 12px; }
+.phone .walk-hc .nsh-dist { line-height: 1.5; }
+.phone .player-row { gap: 2px; }
+.phone .next-btn { border-radius: var(--radius-pill); }
+.phone .next-sheet { margin: 12px 14px 0; }
+.phone .lc-row { gap: 10px; }
+.phone .complete-stats { gap: 10px; }
+.phone .profile-entry-row,.phone .srow { padding: 14px; margin-bottom: 10px; gap: 10px; }
+.phone .notif-row { margin: 0 12px 8px; background: var(--paper); border-radius: 16px; }
+.phone .stamp-front.uncollected { opacity: .65; }
+.phone .ticket-actions { flex-wrap: wrap; }
+.phone .ticket-action-btn { min-width: min-content; }
+
+@media (max-width: 350px) {
+  .phone .time-windows { grid-template-columns: minmax(0,1fr); }
+  .phone .detail-facts { gap: 5px; }
+  .phone .detail-facts > div { padding-inline: 6px; }
+  .phone .explore-grid { gap: 10px; padding-inline: 14px; }
+  .phone .explore-card-name { font-size: 15px; }
+  .phone .player-row .pl-btn { width: 46px; }
+  .phone .play-btn.big { width: 60px; height: 60px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .phone .editorial-hero-image { transform: none !important; }
+  .phone :is(.btn-primary,.btn-ghost,.bookbtn,.explore-btn-big,.ticket-action-btn,.next-btn,.lc-btn):active { transform: none; }
+}

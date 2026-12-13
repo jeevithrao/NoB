@@ -6,6 +6,7 @@ import { getOfflineMap } from './offline-map-store.js'
 import OfflineMapSettings from './OfflineMapSettings.jsx'
 import 'leaflet/dist/leaflet.css'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
+import { BETA_WALKS, betaProfile, betaWalks, betaNeighbourhoods, betaReviews } from './beta-catalog.js'
 import { REMOTE, WIKI, localPhoto, wikiImage, altFor } from './images'
 import { LIVE, api, profile, hydrateCatalog, hydrateUser, clearUserData, onSessionEnded, friendlyError, downloadJson, uid, lastWalk, prepareAudio, releaseAudio, savePackage, loadPackage, walkRoute, addPending, syncPending, getPending, isNetworkError, GOOGLE_ID, loadGoogle, openCheckout } from './live'
 import { User, Search, Bell, Home as HomeIcon, Compass, Settings as SettingsIcon, ArrowLeft, Eye, EyeOff, MapPin, Smartphone, CreditCard, Star, X, Lock, Play, Pause, Ticket, BookOpen, Download, Heart, MessageCircle, Map as MapIcon, CheckCircle2, Pencil, Trash2, FileText, Wallet, Mail, Info, LogOut, BarChart3, ChevronRight, WifiOff, Footprints, Languages, Activity, RotateCcw, RotateCw, Crosshair, Maximize2 } from 'lucide-react'
@@ -92,6 +93,34 @@ function Photo({ slug, n = 0, fallback = null, shade = false, alt }) {
       {!exhausted && <img key={srcs[i]} className={cx('photo', loaded && 'loaded')} src={srcs[i]} alt={alt ?? altFor(slug, n)} referrerPolicy="no-referrer" onLoad={() => setLoaded(true)} onError={() => setI(x => x + 1)} />}
       {shade && <div className="photo-shade" />}
     </>
+  )
+}
+
+// A shared photographic header that fades into the screen/sheet surface.
+function PhotoHero({ variant, slug, bg, fallback, scroll = 0, onBack, close = false }) {
+  const reduced = useReducedMotion()
+  return (
+    <div className={cx('editorial-hero', variant + '-hero-wrap')} style={{ backgroundColor: bg }}>
+      <div className="editorial-hero-image" style={{ transform: reduced ? 'none' : `translateY(${Math.min(24, scroll * .16)}px)` }}>
+        <Photo slug={slug} fallback={<span className="editorial-hero-fallback" aria-hidden="true">{fallback}</span>} />
+      </div>
+      <div className="editorial-hero-fade" aria-hidden="true" />
+      <button type="button" className={cx('editorial-hero-back', close ? 'sheetclose' : variant + '-back')} aria-label={close ? 'Close' : 'Back'} onClick={onBack}>
+        <Ic i={close ? X : ArrowLeft} size={20} />
+      </button>
+    </div>
+  )
+}
+
+function RecommendedTimes({ walk }) {
+  return (
+    <section className="recommended-times" aria-label="Recommended walking times">
+      <h2>Recommended walking times</h2>
+      <div className="time-windows">{(walk.recommendedWindows || []).map((time, i) => (
+        <div className="time-window" key={time}><span className="time-label">{i === 0 ? 'Morning' : 'Evening'}</span><strong>{time}</strong></div>
+      ))}</div>
+      <p>{walk.timingNote}</p>
+    </section>
   )
 }
 
@@ -619,7 +648,6 @@ function ReadMore({ children }) {
 function Sheet({ walk, onClose, onStart }) {
   const [show, setShow] = useState(false)
   const [panel, setPanel] = useState('detail')
-  const place = neighbourhoods.find(n => n.slug === walk.neighbourhood)
   const [method, setMethod] = useState('upi')
   const [paying, setPaying] = useState(false)
   const sheetRef = useRef(null)
@@ -628,6 +656,7 @@ function Sheet({ walk, onClose, onStart }) {
   const close = cb => { setShow(false); setTimeout(() => (cb || onClose)(), 400) }
   const to = p => { setPanel(p); if (sheetRef.current) sheetRef.current.scrollTop = 0 }
   const pay = async () => {
+    if (walk.previewOnly) return
     if (!navigator.onLine) { setPayErr("You're offline, so we couldn't take the payment. Check your connection and try again. You haven't been charged."); return }
     if (LIVE) {
       if (!api.isSignedIn()) { setPayErr('Please sign in to get this walk.'); return }
@@ -677,14 +706,9 @@ function Sheet({ walk, onClose, onStart }) {
         {panel === 'detail' && (
           <div className={cls}>
             <div className="sheet-scroll">
-              <div className="sheet-hero" style={{ background: walk.bg }}>
-                <Photo slug={walk.neighbourhood} shade />
-                <button className="sheetclose" aria-label="Close" onClick={() => close()}><Ic i={X} size={18} /></button>
-                <div className="sheet-title">{walk.t}</div>
-                <div className="sheet-sub">{walk.tag}</div>
-              </div>
+              <PhotoHero variant="sheet" slug={walk.neighbourhood} bg={walk.bg} fallback={walk.icon} onBack={() => close()} close />
+              <div className="sheet-intro"><h1 className="sheet-title">{walk.t}</h1><p className="sheet-sub">{walk.theme || 'Self-guided audio walk'}</p></div>
               <div className="sheet-facts">
-                <div className="sfact wide"><Ic i={MapPin} size={18} /><div><div className="sk">Meeting point</div><div className="sv">{walk.start}</div></div></div>
                 <div className="sfact"><Ic i={Languages} size={18} /><div><div className="sk">Language</div><div className="sv">{walk.language}</div></div></div>
                 <div className="sfact"><Ic i={Activity} size={18} /><div><div className="sk">Difficulty</div><div className="sv">{walk.difficulty}</div></div></div>
               </div>
@@ -693,16 +717,9 @@ function Sheet({ walk, onClose, onStart }) {
                 <div className="sstat"><div className="sv">{walk.duration}</div><div className="sk">Duration</div></div>
                 <div className="sstat"><div className="sv">{walk.price}</div><div className="sk">Price</div></div>
               </div>
-              <div className="section-label">About {walk.tag}</div>
-              <ReadMore>{place && place.description}</ReadMore>
               <div className="section-label">About this walk</div>
-              <ReadMore>{walk.desc}</ReadMore>
-              <div className="section-label">Stops on this walk</div>
-              <ul className="included-list" style={{ padding: '0 16px 14px' }}>
-                {(walk.stops || []).map((s, i) => (
-                  <li className="included-item" key={i}><span style={{ fontSize: 16 }}>{s.e}</span><span><b style={{ fontWeight: 'normal', color: 'var(--text)' }}>{s.n}</b><br /><span style={{ fontSize: 11, color: 'var(--text-soft)' }}>{s.d}</span></span></li>
-                ))}
-              </ul>
+              <ReadMore>{walk.overview || walk.desc}</ReadMore>
+              <RecommendedTimes walk={walk} />
             </div>
             <div className="bookbar"><div className="bp">{walk.price}<span>One-time purchase</span></div><button className="bookbtn" onClick={() => to('payment')}>Get this walk</button></div>
           </div>
@@ -767,7 +784,11 @@ const cardStyle = (off, n) =>
   : off === 2 ? { opacity: .45, transform: 'translateY(22px) scale(.88)', zIndex: n - 2, pointerEvents: 'none' }
   : { opacity: 0, transform: 'translateY(28px) scale(.84)', zIndex: 0, pointerEvents: 'none' }
 
-function Home({ go, openNb, startWalk }) {
+function Home({ go, openNb, startWalk, openWalk }) {
+  const catalogue = betaWalks(walks)
+  const visibleHoods = betaNeighbourhoods(neighbourhoods, walks)
+  const publicReviews = betaReviews(reviews, walks)
+  const openFeatured = w => w.previewOnly ? openWalk(w) : setBooking(w)
   const [cur, setCur] = useState(0)
   const [booking, setBooking] = useState(null)
   const startPoint = useRef(null)
@@ -782,7 +803,7 @@ function Home({ go, openNb, startWalk }) {
       startPoint.current = null
       if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.25) {
         moved.current = true
-        setCur(c => Math.max(0, Math.min(Math.max(0, walks.length - 1), c + (dx < 0 ? 1 : -1))))
+        setCur(c => Math.max(0, Math.min(Math.max(0, catalogue.length - 1), c + (dx < 0 ? 1 : -1))))
       }
     }
     const mu = e => end(e.clientX, e.clientY)
@@ -803,9 +824,9 @@ function Home({ go, openNb, startWalk }) {
   useEffect(() => { const w = wrapRef.current; if (w && w.contains(document.activeElement)) { const c = w.querySelector(`[data-i="${cur}"]`); c && c.focus({ preventScroll: true }) } }, [cur])
   const selectFeatured = delta => {
     moved.current = false
-    setCur(c => Math.max(0, Math.min(Math.max(0, walks.length - 1), c + delta)))
+    setCur(c => Math.max(0, Math.min(Math.max(0, catalogue.length - 1), c + delta)))
   }
-  useEffect(() => { setCur(c => Math.min(c, Math.max(0, walks.length - 1))) }, [walks.length])
+  useEffect(() => { setCur(c => Math.min(c, Math.max(0, catalogue.length - 1))) }, [catalogue.length])
   const stackKeys = e => {
     if (e.key === 'ArrowRight') { e.preventDefault(); selectFeatured(1) }
     if (e.key === 'ArrowLeft') { e.preventDefault(); selectFeatured(-1) }
@@ -825,27 +846,29 @@ function Home({ go, openNb, startWalk }) {
 
         <div className="stack-section">
           <div className="stack-label">Featured walks</div>
-          {walks.length > 0 ? <>
+          {catalogue.length > 0 ? <>
           <div className="stack-wrap" ref={wrapRef} role="group" aria-roledescription="carousel" aria-label="Featured walks" onKeyDown={stackKeys}>
-            {walks.map((w, i) => (
-              <div key={w.id} className="stack-card" data-i={i} style={cardStyle(i - cur, walks.length)}
-                role="button" tabIndex={i === cur ? 0 : -1} aria-hidden={i === cur ? undefined : true} aria-label={`Get ${w.t}, ${w.tag}, ${w.price}, ${w.distance}, ${w.duration}`}
-                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setBooking(w) } }}
+            {catalogue.map((w, i) => (
+              <div key={w.id} className="stack-card" data-i={i} style={cardStyle(i - cur, catalogue.length)}
+                role="button" tabIndex={i === cur ? 0 : -1} aria-hidden={i === cur ? undefined : true} aria-label={w.previewOnly ? `${w.t}, coming soon` : `Get ${w.t}, ${w.price}, ${w.distance}, ${w.duration}`}
+                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFeatured(w) } }}
                 onMouseDown={e => { moved.current = false; startPoint.current = { x: e.clientX, y: e.clientY } }}
                 onTouchStart={e => { moved.current = false; const p = e.touches[0]; if (p) startPoint.current = { x: p.clientX, y: p.clientY } }}
-                onClick={() => { if (moved.current) { moved.current = false; return } setBooking(w) }}>
+                onClick={() => { if (moved.current) { moved.current = false; return } openFeatured(w) }}>
                 <div className="card-img" style={{ background: w.bg }}>
                   <Photo slug={w.neighbourhood} fallback={<div className="card-icon">{w.icon}</div>} />
-                  <div className="card-tag">{w.tag}</div>
-                  <div className="card-price">{w.price}</div>
-                  <div className="card-name-block"><div className="cname">{w.t}</div></div>
+                  <div className="card-tag">{w.previewOnly ? 'Coming soon' : w.theme || 'Audio walk'}</div>
+                  {!w.previewOnly && <div className="card-price">{w.price}</div>}
                 </div>
                 <div className="card-bottom">
-                  <div className="card-bar-info">
-                    <span className="card-rating"><Ic i={Star} size={14} /> {w.rating}</span>
-                    <span className="card-meta">{w.meta}</span>
+                  <div className="card-name-block"><div className="cname">{w.t}</div></div>
+                  <div className="card-info-row">
+                    <div className="card-bar-info">
+                      {!w.previewOnly && <span className="card-rating"><Ic i={Star} size={14} /> {w.rating}</span>}
+                      <span className="card-meta">{w.previewOnly ? 'Walk in preparation' : w.meta}</span>
+                    </div>
+                    <span className="card-cta">{w.previewOnly ? 'Details' : 'Get'} <Ic i={ChevronRight} size={16} /></span>
                   </div>
-                  <span className="card-cta">Get <Ic i={ChevronRight} size={16} /></span>
                 </div>
               </div>
             ))}
@@ -853,10 +876,10 @@ function Home({ go, openNb, startWalk }) {
           <div className="nob-featured-controls" role="group" aria-label="Browse featured walks">
             <button className="nob-carousel-btn" type="button" aria-label="Previous featured walk" disabled={cur <= 0} onClick={() => selectFeatured(-1)}><Ic i={ArrowLeft} size={19} /></button>
             <div className="nob-featured-indicator">
-              <span className="nob-featured-count" aria-live="polite" aria-atomic="true">{Math.min(cur + 1, walks.length)} / {walks.length}<span className="sr-only"> · {walks[cur]?.t || ''}</span></span>
-              <div className="stack-dots" aria-hidden="true">{walks.map((w, i) => <div key={w.id} className={cx('stack-dot', i === cur && 'active')} />)}</div>
+              <span className="nob-featured-count" aria-live="polite" aria-atomic="true">{Math.min(cur + 1, catalogue.length)} / {catalogue.length}<span className="sr-only"> · {catalogue[cur]?.t || ''}</span></span>
+              <div className="stack-dots" aria-hidden="true">{catalogue.map((w, i) => <div key={w.id} className={cx('stack-dot', i === cur && 'active')} />)}</div>
             </div>
-            <button className="nob-carousel-btn" type="button" aria-label="Next featured walk" disabled={cur >= walks.length - 1} onClick={() => selectFeatured(1)}><Ic i={ChevronRight} size={19} /></button>
+            <button className="nob-carousel-btn" type="button" aria-label="Next featured walk" disabled={cur >= catalogue.length - 1} onClick={() => selectFeatured(1)}><Ic i={ChevronRight} size={19} /></button>
           </div>
           </> : <div className="nob-featured-empty" role="status">New walks are being prepared. Explore again soon.</div>}
         </div>
@@ -864,7 +887,7 @@ function Home({ go, openNb, startWalk }) {
         <div className="nbhood-strip-section">
           <div className="stack-label" style={{ marginBottom: 10 }}>By neighbourhood</div>
           <div className="nbhood-strip">
-            {neighbourhoods.map(nb => (
+            {visibleHoods.map(nb => (
               <div className="nbhood-chip" key={nb?.slug} {...press(() => openNb(nb), `${nb.name} neighbourhood`)}>
                 <div className="nbhood-chip-img" style={{ background: nb.bg }}>
                   <Photo slug={nb.slug} fallback={nb.emoji} />
@@ -875,10 +898,10 @@ function Home({ go, openNb, startWalk }) {
           </div>
         </div>
 
-        <div className="reviews-section">
+        {publicReviews.length > 0 && <div className="reviews-section">
           <h2>What walkers say</h2>
-          <div className="review-scroll"><Reviews list={reviews.slice(0, 4)} /></div>
-        </div>
+          <div className="review-scroll"><Reviews list={publicReviews.slice(0, 4)} /></div>
+        </div>}
       </div>
     </Phone>
   )
@@ -886,10 +909,9 @@ function Home({ go, openNb, startWalk }) {
 
 /* ───────── EXPLORE ───────── */
 const filterGroups = {
-  neighbourhood: ['Malleshwaram', 'Basavanagudi', 'Cubbon Park', 'MG Road'],
+  neighbourhood: BETA_WALKS.map(item => item.name),
   duration: ['< 60 min', '60–90 min', '> 90 min'],
   price: ['Free', '< ₹200', '₹200+'],
-  theme: ['Heritage', 'Culture', 'Nature', 'Colonial'],
 }
 const emptyFilters = { neighbourhood: [], duration: [], price: [], theme: [] }
 function matches(w, q, f) {
@@ -917,7 +939,9 @@ function Explore({ go, openWalk }) {
   const toggle = (g, o) => setF(p => ({ ...p, [g]: p[g].includes(o) ? p[g].filter(x => x !== o) : [...p[g], o] }))
   const clear = () => { setF(emptyFilters); setVal('') }
   const active = Object.values(f).some(a => a.length) || !!q
-  const visible = walks.filter(w => matches(w, q, f))   // non-matching walks are removed, so results reflow
+  const catalogue = betaWalks(walks)
+  const groups = { ...filterGroups, theme: [...new Set(catalogue.filter(w => !w.previewOnly).map(w => w.theme).filter(Boolean))] }
+  const visible = catalogue.filter(w => matches(w, q, f))   // non-matching walks are removed, so results reflow
   return (
     <Phone tab="explore" go={go} caption="Explore / browse all walks">
       <div className="screen explore-screen">
@@ -925,7 +949,7 @@ function Explore({ go, openWalk }) {
         <div className="explore-search-wrap">
           <input className="explore-search-input" type="search" aria-label="Search walks and neighbourhoods" placeholder="Search walks, neighbourhoods…" value={val} onChange={e => setVal(e.target.value)} />
           <div className="explore-chips-wrap" role="group" aria-label="Filters">
-            {Object.entries(filterGroups).flatMap(([g, opts], gi) => [
+            {Object.entries(groups).filter(([, opts]) => opts.length).flatMap(([g, opts], gi) => [
               gi > 0 && <span key={g + '-sep'} className="chip-sep" aria-hidden="true" />,
               ...opts.map(o => (
                 <button key={g + o} type="button" aria-pressed={f[g].includes(o)} className={cx('explore-chip', f[g].includes(o) && 'active')} onClick={() => toggle(g, o)}>{o}</button>
@@ -945,12 +969,12 @@ function Explore({ go, openWalk }) {
                   onClick={() => openWalk(w)} onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), openWalk(w))}>
                   <div className="explore-card-img" style={{ background: w.bg }}>
                     <Photo slug={w.neighbourhood} fallback={<div className="explore-card-emoji">{w.icon}</div>} />
-                    <div className="explore-card-tag">{w.tag}</div>
+                    <div className="explore-card-tag">{w.previewOnly ? "Coming soon" : w.theme || "Audio walk"}</div>
                   </div>
                   <div className="explore-card-body">
                     <div className="explore-card-name">{w.t}</div>
-                    <div className="explore-card-meta">{w.meta}</div>
-                    <div className="explore-card-price">{w.price}</div>
+                    <div className="explore-card-meta">{w.previewOnly ? "Walk in preparation" : w.meta}</div>
+                    {!w.previewOnly && <div className="explore-card-price">{w.price}</div>}
                   </div>
                 </div>
               ))}
@@ -972,7 +996,6 @@ function Explore({ go, openWalk }) {
 
 /* ───────── WALK DETAIL ───────── */
 function WalkDetail({ walk: w, go, onStart }) {
-  const reduced = useReducedMotion()
   const [scroll, setScroll] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [prog, setProg] = useState(0)
@@ -982,11 +1005,12 @@ function WalkDetail({ walk: w, go, onStart }) {
   const realSample = LIVE && !!w.sampleUrl
   useEffect(() => () => { if (audioRef.current) audioRef.current.pause() }, [])
   useEffect(() => {
-    if (!playing || realSample) return
+    if (!playing || realSample || w.previewOnly) return
     const t = setInterval(() => setProg(p => (p + 100 / 15 >= 100 ? 0 : p + 100 / 15)), 1000)
     return () => clearInterval(t)
   }, [playing])
   const toggle = () => {
+    if (w.previewOnly) return
     if (realSample) {
       if (!audioRef.current) {
         const a = new Audio(api.mediaUrl(w.sampleUrl))
@@ -1007,35 +1031,23 @@ function WalkDetail({ walk: w, go, onStart }) {
   const walkReviews = reviews.filter(r => r.walkId === w.id)
   return (
     <Phone caption="Walk detail — parallax hero · audio sample" overlay={booking && <Sheet walk={w} onClose={() => setBooking(false)} onStart={onStart} />}>
-      <div className="screen" onScroll={e => setScroll(e.currentTarget.scrollTop)}>
-        <div className="detail-hero-wrap" style={{ background: w.bg }}>
-          <div className="detail-hero-img" style={{ transform: reduced ? 'none' : `translateY(${scroll * 0.45}px)` }}>
-            <Photo slug={w.neighbourhood} fallback={w.icon} />
-          </div>
-          <div className="detail-hero-overlay" />
-          <button className="detail-back" aria-label="Back" onClick={() => go('explore')}><Ic i={ArrowLeft} size={20} /></button>
-          <div className="detail-hero-content">
-            <div className="detail-title">{w.t}</div>
-            <div className="detail-subtitle">{w.tag} · {w.distance} · {w.duration}</div>
-            <div className="detail-rating"><span className="stars" aria-hidden="true">{w.stars}</span><span>{w.reviewCount ? `${w.rating} (${w.reviewCount} reviews)` : 'No ratings yet'}</span></div>
-          </div>
+      <div className={cx('screen detail-screen', !w.previewOnly && 'has-purchase')} onScroll={e => setScroll(e.currentTarget.scrollTop)}>
+        <PhotoHero variant="detail" slug={w.neighbourhood} bg={w.bg} fallback={w.icon} scroll={scroll} onBack={() => go('explore')} />
+        <div className="detail-hero-content">
+          <h1 className="detail-title">{w.t}</h1>
+          <div className="detail-subtitle">{w.previewOnly ? 'Coming soon' : w.theme || 'Self-guided audio walk'}</div>
+          {!w.previewOnly && <div className="detail-rating"><span className="stars" aria-hidden="true">{w.stars}</span><span>{w.reviewCount ? `${w.rating} (${w.reviewCount} reviews)` : 'No ratings yet'}</span></div>}
+          {!w.previewOnly && <div className="detail-facts">
+            {[[w.distance, 'Distance'], [w.duration, 'Duration'], [w.difficulty, 'Difficulty']].filter(([v]) => v).map(([v,k]) => <div key={k}><span>{k}</span><strong>{v}</strong></div>)}
+          </div>}
         </div>
-
-        <div className="detail-section"><div className="detail-sect-label">Your itinerary</div></div>
-        <div className="stop-carousel">
-          {(w.stops || []).map((s, i) => (
-            <div className="stop-card" key={i}>
-              <div className="stop-card-emoji">{s.e}</div>
-              <div className="stop-card-num">STOP {String(i + 1).padStart(2, '0')}</div>
-              <div className="stop-card-name">{s.n}</div>
-            </div>
-          ))}
-        </div>
-
-        <div className="detail-section">
+        <section className="detail-section walk-overview"><h2>About this walk</h2><p>{w.overview || w.desc}</p></section>
+        <RecommendedTimes walk={w} />
+        {w.previewOnly ? <div className="preview-notice" role="status">This walk is in preparation. Booking and navigation will become available when its route and audio are ready.</div> : <>
+        {(!LIVE || realSample) && <div className="detail-section">
           <div className="detail-sect-label">Listen to a sample</div>
           <div className="audio-sample-card">
-            <div className="audio-sample-title">{(w.sample || {}).title || 'Audio sample'}</div>
+            <div className="audio-sample-title">Audio preview</div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <button className="play-btn" aria-label={playing ? 'Pause sample' : 'Play sample'} onClick={toggle}>{playing ? <Ic i={Pause} size={20} /> : <Ic i={Play} size={20} />}</button>
               <div className={cx('equalizer', !playing && 'paused')}>{eq.map((h, i) => <div key={i} className="eq-bar" style={{ height: h }} />)}</div>
@@ -1045,7 +1057,7 @@ function WalkDetail({ walk: w, go, onStart }) {
               </div>
             </div>
           </div>
-        </div>
+        </div>}
 
         <div className="detail-section">
           <div className="detail-sect-label">Photos</div>
@@ -1073,12 +1085,12 @@ function WalkDetail({ walk: w, go, onStart }) {
           ? <div className="review-scroll" style={{ paddingLeft: 16, paddingRight: 36, paddingBottom: 10 }}><Reviews list={walkReviews} /></div>
           : <div className="inline-empty">No reviews yet. Be the first to review this walk after you've walked it.</div>}
 
-        <div className="detail-spacer" />
-        <div className={cx('detail-sticky-bar', scroll > 150 && 'visible')}>
+        </>}
+      </div>
+      {!w.previewOnly && <div className="detail-sticky-bar visible">
           <div><div className="detail-price-big">{w.price}</div><div className="detail-price-sub">One-time purchase</div></div>
           <button className="bookbtn" style={{ flexShrink: 0 }} onClick={() => setBooking(true)}>Get this walk</button>
-        </div>
-      </div>
+        </div>}
     </Phone>
   )
 }
@@ -1281,32 +1293,25 @@ function Passport({ go, earned }) {
 
 /* ───────── NEIGHBOURHOOD ───────── */
 function Neighbourhood({ nb, go, openWalk }) {
-  const reduced = useReducedMotion()
   const [scroll, setScroll] = useState(0)
-  const list = walks.filter(w => w.neighbourhood === nb.slug)
+  const list = betaWalks(walks).filter(w => betaProfile(w.neighbourhood)?.slug === betaProfile(nb.slug)?.slug)
   return (
     <Phone caption="Neighbourhood hub — Malleshwaram">
       <div className="screen" onScroll={e => setScroll(e.currentTarget.scrollTop)}>
-        <div className="nb-hero-wrap" style={{ background: nb.bg }}>
-          <div className="nb-hero-img" style={{ transform: reduced ? 'none' : `translateY(${scroll * 0.45}px)` }}>
-            <Photo slug={nb.slug} fallback={nb.emoji} />
-          </div>
-          <div className="nb-hero-overlay" />
-          <button className="nb-back" aria-label="Back" onClick={() => go('home')}><Ic i={ArrowLeft} size={20} /></button>
-          <div className="nb-hero-title"><h1>{nb.name}</h1><p>{nb.tagline}</p></div>
-        </div>
+        <PhotoHero variant="nb" slug={nb.slug} bg={nb.bg} fallback={nb.emoji} scroll={scroll} onBack={() => go('home')} />
+        <div className="nb-hero-title"><h1>{nb.name}</h1><p>{nb.tagline}</p></div>
         <div className="nb-context">{nb.description}</div>
         <div className="nb-walks-label">Walks in this neighbourhood</div>
         <div>
           {!list.length
             ? <div style={{ padding: 16, fontSize: 13, color: 'var(--text-soft)' }}>No walks yet in this neighbourhood — coming soon!</div>
             : list.map((w, i) => (
-              <div key={w.id} className="nb-walk-row stagger-item" style={{ animationDelay: i * 60 + 'ms' }} {...press(() => openWalk(w), `${w.t}, ${w.meta}, ${w.price}`)}>
+              <div key={w.id} className="nb-walk-row stagger-item" style={{ animationDelay: i * 60 + 'ms' }} {...press(() => openWalk(w), `${w.t}, ${w.previewOnly ? "coming soon" : w.meta + ", " + w.price}`)}>
                 <div className="nb-walk-thumb" style={{ background: w.bg }}>
                   <Photo slug={w.neighbourhood} fallback={w.icon} />
                 </div>
-                <div><div className="nb-walk-name">{w.t}</div><div className="nb-walk-meta">{w.meta}</div></div>
-                <div className="nb-walk-price">{w.price}</div>
+                <div><div className="nb-walk-name">{w.t}</div><div className="nb-walk-meta">{w.previewOnly ? "Coming soon" : w.meta}</div></div>
+                {!w.previewOnly && <div className="nb-walk-price">{w.price}</div>}
               </div>
             ))}
         </div>
@@ -2062,8 +2067,8 @@ const USER_PAGES = ['bookings', 'passport', 'notifications', 'profile', 'setting
 
 export default function App() {
   const [page, setPage] = useState(() => { try { return LIVE && localStorage.getItem('nob.seenIntro') ? 'welcome' : 'splash' } catch { return 'splash' } })
-  const [walk, setWalk] = useState(walks[0])
-  const [nb, setNb] = useState(neighbourhoods[0])
+  const [walk, setWalk] = useState(() => betaWalks(walks)[0])
+  const [nb, setNb] = useState(() => betaNeighbourhoods(neighbourhoods, walks)[0])
   const [earned, setEarned] = useState(false)
   const [boot, setBoot] = useState(LIVE ? 'loading' : 'ready')   // loading | ready | error
   const [notice, setNotice] = useState('')
@@ -2072,7 +2077,7 @@ export default function App() {
     setBoot('loading')
     try {
       await hydrateCatalog()
-      setWalk(walks[0]); setNb(neighbourhoods[0])
+      setWalk(betaWalks(walks)[0]); setNb(betaNeighbourhoods(neighbourhoods, walks)[0])
       if (api.isSignedIn()) { await hydrateUser().catch(() => {}); setConsentNext('home'); setPage(profile.user && profile.user.consent_required ? 'consent' : 'home'); syncPending().catch(() => {}) }
       setBoot('ready')
     } catch (e) { setBoot('error') }
@@ -2094,6 +2099,7 @@ export default function App() {
     if (el) { el.setAttribute('tabindex', '-1'); el.setAttribute('role', 'main'); el.setAttribute('aria-label', label); el.focus({ preventScroll: true }) }
   }, [page])
   const go = async p => {
+    if ((p === 'walk' || p === 'complete') && walk?.previewOnly) { setPage('walk-detail'); return }
     if (LIVE) {
       const signedIn = api.isSignedIn()
       if (USER_PAGES.includes(p) && !signedIn) { setNotice('Please sign in to continue.'); setPage('login'); return }
@@ -2106,7 +2112,7 @@ export default function App() {
   }
   const openWalk = w => { setWalk(w); setPage('walk-detail') }
   const openNb = n => { setNb(n); setPage('neighbourhood') }
-  const startWalk = w => { setWalk(w); setPage('walk') }
+  const startWalk = w => { if (!w || w.previewOnly) return; setWalk(w); setPage('walk') }
   const toPassport = e => { setEarned(e); setPage('passport') }
 
   const screens = {
@@ -2119,7 +2125,7 @@ export default function App() {
     forgot: <ForgotPassword go={go} setNotice={setNotice} />,
     consent: <Consent go={go} next={consentNext} />,
     'location-prime': <LocationPrime go={go} />,
-    home: <Home go={go} openNb={openNb} startWalk={startWalk} />,
+    home: <Home go={go} openNb={openNb} startWalk={startWalk} openWalk={openWalk} />,
     explore: <Explore go={go} openWalk={openWalk} />,
     'walk-detail': <WalkDetail key={walk?.id} walk={walk} go={go} onStart={() => startWalk(walk)} />,
     bookings: <Bookings go={go} startWalk={startWalk} />,

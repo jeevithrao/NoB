@@ -5,6 +5,7 @@ Install playwright and its Chromium browser first. Never point at production.
 """
 import json
 import os
+import re
 import uuid
 import urllib.request
 from urllib.parse import urlparse
@@ -31,12 +32,17 @@ def login_tokens():
 with sync_playwright() as p:
     options = {'executable_path': os.environ['NOB_CHROMIUM']} if os.environ.get('NOB_CHROMIUM') else {}
     browser = p.chromium.launch(**options)
-    for size, reduced in [({'width': 390, 'height': 844}, 'no-preference'), ({'width': 320, 'height': 680}, 'reduce'), ({'width': 1280, 'height': 900}, 'no-preference')]:
+    for size, reduced in [({'width': 390, 'height': 844}, 'no-preference'), ({'width': 320, 'height': 680}, 'reduce'), ({'width': 430, 'height': 932}, 'no-preference'), ({'width': 1280, 'height': 900}, 'no-preference')]:
         ctx = browser.new_context(viewport=size, reduced_motion=reduced)
         if API:
             store = login_tokens()
             ctx.add_init_script('for (const [k,v] of Object.entries(' + json.dumps(store) + ')) localStorage.setItem(k,v);')
         pg = ctx.new_page()
+        # A deterministic image fixture exercises the loaded-photo path independently
+        # of Wikipedia/network availability. Leave RT Nagar on its fallback path.
+        pg.route('**/images/malleshwaram*.jpg', lambda route: route.fulfill(
+            content_type='image/svg+xml',
+            body='<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="#476749"/><rect y="200" width="640" height="200" fill="#A28D6E"/></svg>'))
         errors = []
         pg.on('pageerror', lambda err: errors.append(str(err)))
         pg.goto(URL)
@@ -73,7 +79,35 @@ with sync_playwright() as p:
         expect(pg.get_by_text('No walks match')).to_be_visible()
         pg.get_by_role('button', name='Clear filters').click()
         expect(pg.locator('.explore-card').first).to_be_visible()
-        pg.locator('.explore-card').first.click()
+        expect(pg.locator('.explore-card-name')).to_have_text(['Malleshwaram', 'Basavanagudi', 'RT Nagar'])
+        assert pg.locator('.explore-screen').evaluate('(el) => el.scrollWidth <= el.clientWidth + 1')
+        pg.locator('.explore-card').filter(has_text='RT Nagar').click()
+        expect(pg.locator('.detail-title')).to_have_text('RT Nagar')
+        expect(pg.locator('.preview-notice')).to_contain_text('Booking and navigation will become available')
+        expect(pg.locator('.recommended-times')).to_contain_text('Provisional')
+        expect(pg.locator('.detail-sticky-bar .bookbtn')).to_have_count(0)
+        pg.get_by_role('button', name='Back', exact=True).click()
+        pg.locator('.explore-card').filter(has_text='Basavanagudi').click()
+        expect(pg.locator('.recommended-times')).to_contain_text('7:00 AM–12:00 PM')
+        expect(pg.locator('.recommended-times')).to_contain_text('6:00–8:00 PM')
+        expect(pg.locator('.detail-screen')).not_to_contain_text('Itinerary')
+        expect(pg.locator('.detail-screen')).not_to_contain_text('Gandhi Bazaar Arch')
+        pg.locator('.detail-sticky-bar .bookbtn').click()
+        sheet = pg.get_by_role('dialog', name='Basavanagudi')
+        expect(sheet).to_be_visible()
+        expect(sheet.locator('.recommended-times')).to_contain_text('6:00–8:00 PM')
+        expect(sheet).not_to_contain_text('Itinerary')
+        expect(sheet).not_to_contain_text('Meeting point')
+        expect(sheet).not_to_contain_text('Gandhi Bazaar Arch')
+        sheet.get_by_role('button', name='Close', exact=True).click()
+        expect(sheet).to_have_count(0)
+        pg.get_by_role('button', name='Back', exact=True).click()
+        pg.locator('.explore-card').filter(has_text='Malleshwaram').click()
+        expect(pg.locator('.detail-hero-wrap .photo.loaded')).to_be_visible()
+        expect(pg.locator('.editorial-hero-fade')).to_have_css('background-image', re.compile('linear-gradient'))
+        assert pg.locator('.editorial-hero-back').evaluate('(el) => el.offsetWidth >= 44 && el.offsetHeight >= 44')
+        assert pg.locator('.detail-screen').evaluate('(el) => el.scrollWidth <= el.clientWidth + 1')
+        assert pg.locator('.detail-title').bounding_box()['y'] >= pg.locator('.detail-hero-wrap').bounding_box()['y'] + pg.locator('.detail-hero-wrap').bounding_box()['height'] - 1
         expect(pg.locator('.detail-sticky-bar .bookbtn')).to_be_visible()
         if not API and size['width'] > 600:
             pg.locator('.nav-row').get_by_role('button', name='Active Walk', exact=True).click()

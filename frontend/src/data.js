@@ -77,9 +77,7 @@ const passportSlots = [
 ];
 
 const bookingsData = {
-  upcoming: [
-    { id:'B001', walkName:'Colonial Cantonment Walk', neighbourhood:'MG Road', validUntil:'Dec 6, 2026', price:'₹229', icon:'🏛️', bg:'#2E2520' },
-  ],
+  upcoming: [],
   past: [
     { id:'B002', walkName:'Sampige Road & the Agraharam', neighbourhood:'Malleshwaram', walkedOn:'Mon, Aug 12', price:'₹249', icon:'🌸', reviewed:true, bg:'#A28D6E' },
     { id:'B003', walkName:'Gandhi Bazaar Book Lanes', neighbourhood:'Basavanagudi', walkedOn:'Sun, Jul 28', price:'₹199', icon:'📚', reviewed:false, bg:'#2E2520' },
@@ -87,9 +85,6 @@ const bookingsData = {
 };
 
 const notificationsData = [
-  { id:1, type:'reminder', icon:'🔔', title:'Your walk is ready when you are', subtitle:'Colonial Cantonment Walk — MG Road', time:'2h ago', unread:true },
-  { id:2, type:'confirmed', icon:'✅', title:'You\'re in!', subtitle:'Colonial Cantonment Walk — valid until Dec 6', time:'3h ago', unread:true },
-  { id:3, type:'new', icon:'🗺️', title:'New walk: Yelahanka Fort Trail', subtitle:'North Bangalore · 2.8km · ₹279', time:'Yesterday', unread:false },
   { id:4, type:'review', icon:'⭐', title:'How was your walk?', subtitle:'Leave a review for Gandhi Bazaar Book Lanes', time:'1 week ago', unread:false },
 ];
 
