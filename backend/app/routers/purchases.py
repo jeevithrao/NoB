@@ -84,7 +84,7 @@ async def create_purchase(
                               .with_for_update(read=True, of=Tour)
                               .execution_options(populate_existing=True))
     tour = result.unique().scalar_one_or_none()
-    if tour is None or not tour.is_published:
+    if tour is None or not tour.is_published or tour.archived_at is not None:
         raise _api_error(status.HTTP_404_NOT_FOUND, "TOUR_NOT_FOUND", "Tour not found.")
     if tour.is_free:
         return await _claim_free_tour(db, current_user, tour)

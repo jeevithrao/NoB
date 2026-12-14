@@ -32,6 +32,7 @@ wait_http() {
 if [[ $mode == live ]]; then
   [[ ${ENVIRONMENT:-} == development && ${DATABASE_URL_SYNC:-} == postgresql://nob_ci:nob_ci_only@localhost:5432/nob_ci && ${DATABASE_URL:-} == postgresql+asyncpg://nob_ci:nob_ci_only@localhost:5432/nob_ci && ${MOCK_PAYMENTS:-} == true && ${EXPOSE_DEV_OTP:-} == true ]] || { echo 'Refusing non-CI backend settings' >&2; exit 2; }
   assert_port_free 8000
+  (cd backend && PYTHONPATH=. python scripts/seed_ui_catalogue_fixture.py)
   (cd backend && exec python -m uvicorn app.main:app --host 127.0.0.1 --port 8000) >ci-logs/live-api.log 2>&1 &
   pids+=("$!")
   wait_http http://localhost:8000/health "${pids[-1]}"

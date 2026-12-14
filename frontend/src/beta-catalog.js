@@ -26,10 +26,12 @@ const key = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '')
 const canonical = value => key(value) === 'malleswaram' ? 'malleshwaram' : key(value)
 export const betaProfile = slug => BETA_WALKS.find(item => canonical(item.slug) === canonical(slug))
 const same = (a, b) => canonical(a) === canonical(b)
+const rank = slug => { const n=BETA_WALKS.findIndex(item=>same(item.slug,slug)); return n<0?BETA_WALKS.length:n }
 
 // Explicitly allow one public walk per approved neighbourhood. Use actual IDs
 // when available; preview IDs are presentation-only and cannot be purchased.
-export function betaWalks(catalogue = []) {
+export function betaWalks(catalogue = [], live = false) {
+  if (live) return [...catalogue].sort((a,b)=>rank(a.neighbourhood)-rank(b.neighbourhood))
   return BETA_WALKS.map(item => {
     const actual = catalogue.find(w => same(w.neighbourhood || w.tag, item.slug))
     const presentation = {
@@ -47,7 +49,12 @@ export function betaWalks(catalogue = []) {
   })
 }
 
-export function betaNeighbourhoods(neighbourhoods = [], catalogue = []) {
+export function betaNeighbourhoods(neighbourhoods = [], catalogue = [], live = false) {
+  if (live) return neighbourhoods.filter(n=>catalogue.some(w=>same(w.neighbourhood,n.slug))).sort((a,b)=>rank(a.slug)-rank(b.slug)).map(n=>{
+    const items=catalogue.filter(w=>same(w.neighbourhood,n.slug))
+    const available=items.filter(w=>!w.previewOnly).length
+    return {...n,tagline:available?available+' walk'+(available===1?'':'s')+' available':'Coming soon'}
+  })
   const publicWalks = betaWalks(catalogue)
   return BETA_WALKS.map((item, index) => {
     const n = neighbourhoods.find(h => same(h.slug || h.name, item.slug))
@@ -61,7 +68,7 @@ export function betaNeighbourhoods(neighbourhoods = [], catalogue = []) {
 }
 
 // Preserve all real booking/history data; filter only promotional reviews.
-export function betaReviews(reviews = [], catalogue = []) {
-  const ids = new Set(betaWalks(catalogue).filter(w => !w.previewOnly).map(w => w.id))
+export function betaReviews(reviews = [], catalogue = [], live = false) {
+  const ids = new Set(betaWalks(catalogue,live).filter(w => !w.previewOnly).map(w => w.id))
   return reviews.filter(r => ids.has(r.walkId))
 }

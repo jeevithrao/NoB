@@ -9,6 +9,7 @@ FROM nginx:stable-alpine@sha256:f0727776f9401cbf050049551a438f4a5343b007220b14c9
 COPY --from=walker /build/dist/ /srv/walker/
 COPY admin/index.html admin/styles.css /srv/admin/
 COPY admin/src/ /srv/admin/src/
+COPY admin/assets/ /srv/admin/assets/
 COPY deploy/staging/nginx.conf /etc/nginx/nginx.conf
 COPY deploy/staging/proxy.conf /etc/nginx/nob-proxy.conf
 USER nginx

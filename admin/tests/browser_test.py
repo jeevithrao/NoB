@@ -48,7 +48,7 @@ try:
         def static(route):
             relative=route.request.url.removeprefix(url) or 'index.html'
             file=(ROOT/relative).resolve()
-            if relative not in ('index.html','styles.css','src/app.js','src/api.js','src/config.js','src/editor.js') or not file.is_relative_to(ROOT) or not file.is_file(): return route.fulfill(status=404,body='Not found')
+            if (relative not in ('index.html','styles.css','src/app.js','src/api.js','src/config.js','src/editor.js') and not file.is_relative_to(ROOT/'assets')) or not file.is_relative_to(ROOT) or not file.is_file(): return route.fulfill(status=404,body='Not found')
             route.fulfill(status=200,content_type=mimetypes.guess_type(file.name)[0] or 'text/plain',body=file.read_bytes())
         page.route(url+'**',static)
         page.route(url+'api/**',mock)
@@ -57,6 +57,10 @@ try:
         def heading(name): expect(page.get_by_role('heading',name=name,exact=True)).to_be_visible(timeout=10000)
         def login_visible(): expect(page.get_by_role('button',name='Sign in',exact=True)).to_be_enabled(timeout=10000)
         page.goto(url); login_visible(); assert not calls; mark('Unauthenticated UI makes no API call')
+        page.wait_for_function('document.querySelector(".login-logo").naturalWidth > 0')
+        page.evaluate('document.fonts.ready')
+        assert page.evaluate("Array.from(document.fonts).some(f=>f.family.includes('DM Sans')&&f.status==='loaded')")
+        mark('Actual Footnotes logo and bundled typography load')
         login('wrong'); expect(page.get_by_role('alert')).to_contain_text('Sign-in failed'); login_visible(); mark('Invalid credentials rejected')
         mode['role']='user'; login(); expect(page.get_by_role('alert')).to_contain_text('Administrator access'); login_visible(); mark('Non-admin denied in UI')
         mode['role']='admin';mode['probe_denied']=True;login();login_visible();expect(page.get_by_role('alert')).to_contain_text('Administrator access');mode['probe_denied']=False;mark('Server authorization failure denies access')
@@ -64,7 +68,7 @@ try:
         assert page.evaluate('localStorage.length===0 && sessionStorage.length===0'); assert not ctx.cookies();mark('No tokens in local/session storage or cookies')
         assert page.evaluate('window.xss===undefined');expect(page.get_by_text('Cubbon Park <script>window.xss=1</script>',exact=True)).to_be_visible();mark('Server text rendered literally, no script injection')
         page.get_by_label('Filter publication status').select_option('draft');expect(page.get_by_role('button',name='Gandhi Bazaar')).to_have_count(0);page.get_by_label('Filter publication status').select_option('all');page.get_by_role('searchbox').fill('nothing');expect(page.get_by_text('No walks match this page.',exact=False)).to_be_visible();page.get_by_role('searchbox').fill('Gandhi');expect(page.get_by_role('button',name='Gandhi Bazaar')).to_be_visible();mark('Search and live/draft filter')
-        page.get_by_role('button',name='Gandhi Bazaar').click();heading('Gandhi Bazaar');expect(page.get_by_text('Stop 2 needs audio.')).to_be_visible();expect(page.get_by_text('Archived',exact=True)).to_be_visible();expect(page.get_by_text('2 recorded points')).to_be_visible();page.get_by_role('button',name='Close details').click();expect(page.get_by_role('button',name='Gandhi Bazaar')).to_be_focused();mark('Publishing blockers, archived stops and route count; focus restoration')
+        page.get_by_role('button',name='Gandhi Bazaar').click();heading('Gandhi Bazaar');expect(page.get_by_text('Stop 2 needs audio.')).to_be_visible();expect(page.get_by_role('cell',name='Archived',exact=True)).to_be_visible();expect(page.get_by_text('2 recorded points')).to_be_visible();page.get_by_role('button',name='Close details').click();expect(page.get_by_role('button',name='Gandhi Bazaar')).to_be_focused();mark('Publishing blockers, archived stops and route count; focus restoration')
         mode['fail']=True;page.get_by_role('button',name='Purchases',exact=True).click();expect(page.get_by_role('alert')).to_contain_text('Server request failed');mode['fail']=False;page.get_by_role('button',name='Retry').click();expect(page.get_by_text('TEST-01')).to_be_visible();mark('Purchases error state and retry')
         page.get_by_role('button',name='Audit log',exact=True).click();expect(page.get_by_text('tour.publish')).to_be_visible();mark('Audit log')
         mode['many']=True;page.get_by_role('button',name='Walks',exact=True).click();expect(page.get_by_role('button',name='Next page')).to_be_enabled();page.get_by_role('button',name='Next page').click();expect(page.get_by_text('Page 2')).to_be_visible();expect(page.get_by_role('button',name='Next page')).to_be_disabled();page.get_by_role('button',name='Previous page').click();expect(page.get_by_text('Page 1')).to_be_visible();mode['many']=False;mark('Pagination boundaries')

@@ -18,7 +18,7 @@ from sqlalchemy import select
 ADMIN_EMAIL = settings.ADMIN_EMAIL.strip().lower()
 
 
-async def seed() -> None:
+async def seed(*, include_demo: bool = True) -> None:
     async with AsyncSessionLocal() as db:
         result = await db.execute(select(User).where(User.email == ADMIN_EMAIL))
         admin = result.scalar_one_or_none()
@@ -51,7 +51,7 @@ async def seed() -> None:
                 print(f"Created neighbourhood: {hood.name}")
             hoods[hood.slug] = hood
 
-        for tour_data in TOURS:
+        for tour_data in (TOURS if include_demo else []):
             result = await db.execute(select(Tour).where(Tour.name == tour_data["name"]))
             if result.scalar_one_or_none() is not None:
                 print(f"Tour already exists, skipping: {tour_data['name']}")

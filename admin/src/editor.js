@@ -8,6 +8,8 @@ export function draftFields(tour = {}) {
     is_free: tour.is_free === true, duration_min: String(tour.duration_min ?? ''), distance_km: String(tour.distance_km ?? ''),
     theme: tour.theme ?? '', difficulty: tour.difficulty ?? '', start_point: tour.start_point ?? '',
     neighbourhood_id: tour.neighbourhood_id ?? '', is_featured: tour.is_featured === true,
+    coming_soon: tour.coming_soon === true, windowsText: (tour.recommended_windows || []).join('\n'),
+    timing_note: tour.timing_note ?? '', languagesText: (tour.languages || []).join(', '),
   }
 }
 function bounded(value, name, max, required = false) {
@@ -38,7 +40,11 @@ export function validateDraft(form) {
   if (difficulty && !['Easy', 'Moderate', 'Hard'].includes(difficulty)) throw Error('Choose a valid difficulty.')
   const neighbourhood_id = form.neighbourhood_id || null
   if (neighbourhood_id && !UUID.test(neighbourhood_id)) throw Error('Choose a valid neighbourhood.')
-  return { name, city, description: bounded(form.description, 'Description', 10000), price_paise, is_free,
+  const windows = String(form.windowsText || '').split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
+  const languages = String(form.languagesText || '').split(',').map(s=>s.trim()).filter(Boolean)
+  if (windows.length > 4 || windows.some(s=>s.length > 80)) throw Error('Enter up to four walking windows, one per line (80 characters each).')
+  if (languages.length > 12 || languages.some(s=>s.length > 80)) throw Error('Enter up to twelve languages (80 characters each).')
+  return { coming_soon: form.coming_soon === true, recommended_windows: windows, timing_note: bounded(form.timing_note, 'Timing note', 500), languages, name, city, description: bounded(form.description, 'Description', 10000), price_paise, is_free,
     duration_min: minutes ? Number(minutes) : null, distance_km: distance ? Number(distance) : null,
     theme: bounded(form.theme, 'Theme', 50), difficulty, start_point: bounded(form.start_point, 'Start point', 255),
     neighbourhood_id, is_featured: form.is_featured === true }

@@ -285,7 +285,7 @@ async def recent_reviews(
         .outerjoin(
             TourRating, (TourRating.user_id == TourComment.user_id) & (TourRating.tour_id == TourComment.tour_id)
         )
-        .where(TourComment.is_deleted.is_(False), Tour.is_published.is_(True))
+        .where(TourComment.is_deleted.is_(False), Tour.is_published.is_(True), Tour.archived_at.is_(None))
         .order_by(TourComment.created_at.desc(), TourComment.id)
         .limit(limit)
     )

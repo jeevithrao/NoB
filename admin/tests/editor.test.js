@@ -20,3 +20,13 @@ test('unsafe IDs, versions and publish fields rejected before HTTP request',asyn
 test('conflict is surfaced, never retried automatically',async()=>{const {api,calls}=fixture({writeStatus:409});await signIn(api);await assert.rejects(api.updateDraft(ID,4,validateDraft(valid)),/Reload the walk/);assert.equal(calls.length,3);assert.ok(api.isSignedIn())})
 test('published or malformed mutation response cannot be treated as success',async()=>{const {api}=fixture({published:true});await signIn(api);await assert.rejects(api.createDraft(validateDraft(valid)),/could not be confirmed/)})
 test('city query encoded, includes empty neighbourhoods',async()=>{const {api,calls}=fixture();await signIn(api);await api.neighbourhoods('Bangalore & city=bad');const u=new URL(calls.at(-1).url);assert.equal(u.pathname,'/neighbourhoods');assert.equal(u.searchParams.get('city'),'Bangalore & city=bad');assert.equal(u.searchParams.get('include_empty'),'true')})
+
+test('admin metadata includes editable recommended windows, languages and visibility',()=>{
+  const form={...valid,coming_soon:true,windowsText:'7 AM–12 PM\n6–8 PM',timing_note:'Provisional',languagesText:'English, Kannada'}
+  const body=validateDraft(form)
+  assert.deepEqual(body.recommended_windows,['7 AM–12 PM','6–8 PM'])
+  assert.deepEqual(body.languages,['English','Kannada'])
+  assert.equal(body.coming_soon,true);assert.equal(body.timing_note,'Provisional')
+  assert.throws(()=>validateDraft({...form,windowsText:'a\nb\nc\nd\ne'}),/four/)
+  assert.throws(()=>validateDraft({...form,timing_note:'x'.repeat(501)}),/500/)
+})

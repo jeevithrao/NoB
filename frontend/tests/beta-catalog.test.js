@@ -47,3 +47,11 @@ test('neighbourhood discovery and promotional reviews follow the same allow-list
   assert.deepEqual(betaNeighbourhoods([{ slug: 'cubbon-park' }], catalogue).map(n => n.name), ['Malleshwaram', 'Basavanagudi', 'RT Nagar'])
   assert.deepEqual(betaReviews([{walkId:'m'}, {walkId:'c'}, {walkId:'b'}], catalogue).map(r => r.walkId), ['m', 'b'])
 })
+
+test('live discovery respects actual admin catalogue and coming-soon visibility',()=>{
+  const data=[{id:'new',t:'New approved walk',neighbourhood:'rt-nagar',overview:'Admin story',recommendedWindows:['9 AM'],previewOnly:true}]
+  assert.deepEqual(betaWalks(data,true),data)
+  assert.deepEqual(betaWalks([],true),[])
+  const hoods=betaNeighbourhoods([{slug:'rt-nagar',name:'RT Nagar'},{slug:'cubbon-park',name:'Cubbon Park'}],data,true)
+  assert.equal(hoods.length,1);assert.equal(hoods[0].tagline,'Coming soon')
+})
