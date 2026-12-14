@@ -48,7 +48,7 @@ try:
         def static(route):
             relative=route.request.url.removeprefix(url) or 'index.html'
             file=(ROOT/relative).resolve()
-            if relative not in ('index.html','styles.css','src/app.js','src/api.js','src/config.js','src/editor.js') or not file.is_relative_to(ROOT) or not file.is_file(): return route.fulfill(status=404,body='Not found')
+            if (relative not in ('index.html','styles.css','src/app.js','src/api.js','src/config.js','src/editor.js') and not file.is_relative_to(ROOT/'assets')) or not file.is_relative_to(ROOT) or not file.is_file(): return route.fulfill(status=404,body='Not found')
             route.fulfill(status=200,content_type=mimetypes.guess_type(file.name)[0] or 'text/plain',body=file.read_bytes())
         page.route(url+'**',static)
         page.route(url+'api/**',mock)
@@ -57,6 +57,10 @@ try:
         def heading(name): expect(page.get_by_role('heading',name=name,exact=True)).to_be_visible(timeout=10000)
         def login_visible(): expect(page.get_by_role('button',name='Sign in',exact=True)).to_be_enabled(timeout=10000)
         page.goto(url); login_visible(); assert not calls; mark('Unauthenticated UI makes no API call')
+        page.wait_for_function('document.querySelector(".login-logo").naturalWidth > 0')
+        page.evaluate('document.fonts.ready')
+        assert page.evaluate("Array.from(document.fonts).some(f=>f.family.includes('DM Sans')&&f.status==='loaded')")
+        mark('Actual Footnotes logo and bundled typography load')
         login('wrong'); expect(page.get_by_role('alert')).to_contain_text('Sign-in failed'); login_visible(); mark('Invalid credentials rejected')
         mode['role']='user'; login(); expect(page.get_by_role('alert')).to_contain_text('Administrator access'); login_visible(); mark('Non-admin denied in UI')
         mode['role']='admin';mode['probe_denied']=True;login();login_visible();expect(page.get_by_role('alert')).to_contain_text('Administrator access');mode['probe_denied']=False;mark('Server authorization failure denies access')

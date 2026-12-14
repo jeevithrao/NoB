@@ -42,11 +42,12 @@ export function toWalk(t, d = {}, i = 0) {
   const hood = x.neighbourhood || {}
   return {
     id: x.id, icon: hood.emoji, t: x.name, tag: hood.name, neighbourhood: hood.slug,
-    meta: `${x.distance_km}km · ${x.duration_min} min`, bg: BGS[i % BGS.length],
+    meta: [x.distance_km!=null?x.distance_km+" km":null,x.duration_min!=null?x.duration_min+" min":null].filter(Boolean).join(" · "), bg: BGS[i % BGS.length],
     price: formatPrice(x.price_paise), pricePaise: x.price_paise, free: x.is_free,
     stars: stars(x.avg_rating), rating: x.avg_rating == null ? 'New' : Number(x.avg_rating).toFixed(1),
     reviewCount: x.rating_count || 0,
-    distance: `${x.distance_km} km`, duration: `${x.duration_min} min`,
+    distance: x.distance_km==null?"":x.distance_km+" km", duration: x.duration_min==null?"":x.duration_min+" min",
+    previewOnly: x.coming_soon===true && x.is_published!==true, overview:x.description||"", recommendedWindows:x.recommended_windows||[], timingNote:x.timing_note||"",
     start: x.start_point || '', theme: x.theme || '', desc: x.description || '',
     stops: (x.stops_preview || []).map(s => ({ e: s.icon, n: s.name, d: s.blurb })),
     difficulty: x.difficulty || '', language: (x.languages || []).join(' · '),
@@ -85,7 +86,14 @@ export async function hydrateUser() {
     walkStatus: b.walk_status, canRefund: b.can_refund, deviceStatus: b.device_status, rebindAvailableAt: b.rebind_available_at,
     walkedOn: b.completed_at ? dayLabel(b.completed_at) : '', reviewed: b.my_rating != null,
   })
-  swap(bookingsData.upcoming, up.map(row))
+  const upcoming = await Promise.all(up.map(async (b,i)=>{
+    const item=row(b,i)
+    if(!walks.some(w=>w.id===item.tourId)){
+      try { item.walk=toWalk(await api.tours.detail(item.tourId),{},i) } catch {}
+    }
+    return item
+  }))
+  swap(bookingsData.upcoming, upcoming)
   swap(bookingsData.past, past.map(row))
   swap(passportSlots, pass.stamps.map(s => ({
     slug: s.neighbourhood.slug, name: s.neighbourhood.name, emoji: s.emoji || s.neighbourhood.emoji, collected: s.stamped,

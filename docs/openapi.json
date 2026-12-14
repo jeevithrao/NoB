@@ -99,9 +99,26 @@
       },
       "AdminTourFull": {
         "properties": {
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
           "city": {
             "title": "City",
             "type": "string"
+          },
+          "coming_soon": {
+            "default": false,
+            "title": "Coming Soon",
+            "type": "boolean"
           },
           "content_version": {
             "title": "Content Version",
@@ -180,6 +197,14 @@
             "title": "Is Published",
             "type": "boolean"
           },
+          "languages": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Languages",
+            "type": "array"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -206,6 +231,14 @@
               "type": "string"
             },
             "title": "Problems",
+            "type": "array"
+          },
+          "recommended_windows": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Recommended Windows",
             "type": "array"
           },
           "route": {
@@ -255,6 +288,17 @@
             ],
             "title": "Theme"
           },
+          "timing_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timing Note"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -281,9 +325,26 @@
       },
       "AdminTourSummary": {
         "properties": {
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
           "city": {
             "title": "City",
             "type": "string"
+          },
+          "coming_soon": {
+            "default": false,
+            "title": "Coming Soon",
+            "type": "boolean"
           },
           "content_version": {
             "title": "Content Version",
@@ -2750,6 +2811,11 @@
             "title": "City",
             "type": "string"
           },
+          "coming_soon": {
+            "default": false,
+            "title": "Coming Soon",
+            "type": "boolean"
+          },
           "cover_image": {
             "anyOf": [
               {
@@ -2896,6 +2962,16 @@
             "title": "Price Paise",
             "type": "integer"
           },
+          "recommended_windows": {
+            "items": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "Recommended Windows",
+            "type": "array"
+          },
           "start_point": {
             "anyOf": [
               {
@@ -2927,6 +3003,18 @@
               }
             ],
             "title": "Theme"
+          },
+          "timing_note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timing Note"
           }
         },
         "required": [
@@ -2951,6 +3039,11 @@
           "city": {
             "title": "City",
             "type": "string"
+          },
+          "coming_soon": {
+            "default": false,
+            "title": "Coming Soon",
+            "type": "boolean"
           },
           "content_version": {
             "default": 1,
@@ -3148,6 +3241,14 @@
             "title": "Rating Count",
             "type": "integer"
           },
+          "recommended_windows": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Recommended Windows",
+            "type": "array"
+          },
           "start_point": {
             "anyOf": [
               {
@@ -3201,6 +3302,17 @@
               }
             ],
             "title": "Theme"
+          },
+          "timing_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timing Note"
           }
         },
         "required": [
@@ -3234,6 +3346,11 @@
           "city": {
             "title": "City",
             "type": "string"
+          },
+          "coming_soon": {
+            "default": false,
+            "title": "Coming Soon",
+            "type": "boolean"
           },
           "cover_image": {
             "anyOf": [
@@ -3337,6 +3454,14 @@
             "title": "Rating Count",
             "type": "integer"
           },
+          "recommended_windows": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Recommended Windows",
+            "type": "array"
+          },
           "status": {
             "default": "not_purchased",
             "enum": [
@@ -3358,6 +3483,17 @@
               }
             ],
             "title": "Theme"
+          },
+          "timing_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timing Note"
           }
         },
         "required": [
@@ -3501,6 +3637,17 @@
               }
             ],
             "title": "City"
+          },
+          "coming_soon": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coming Soon"
           },
           "cover_image": {
             "anyOf": [
@@ -3691,6 +3838,23 @@
             ],
             "title": "Price Paise"
           },
+          "recommended_windows": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 4,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommended Windows"
+          },
           "start_point": {
             "anyOf": [
               {
@@ -3728,6 +3892,18 @@
               }
             ],
             "title": "Theme"
+          },
+          "timing_note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timing Note"
           }
         },
         "title": "TourUpdate",
@@ -4264,7 +4440,7 @@
     },
     "/admin/tours": {
       "get": {
-        "description": "Every tour including drafts (the public API never shows these).",
+        "description": "Walks including drafts; archived records are opt-in.",
         "operationId": "list_tours_admin_tours_get",
         "parameters": [
           {
@@ -4288,6 +4464,16 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Archived",
+              "type": "boolean"
             }
           }
         ],
@@ -4493,6 +4679,124 @@
         ]
       }
     },
+    "/admin/tours/{tour_id}/archive": {
+      "post": {
+        "description": "Remove from discovery and new purchases while preserving existing entitlements.",
+        "operationId": "archive_tour_admin_tours__tour_id__archive_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "draft_version",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Draft Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTourFull"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Archive Tour",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/tours/{tour_id}/copy-draft": {
+      "post": {
+        "description": "Copy active content to a new unpublished draft; never mutate sold content.",
+        "operationId": "copy_tour_draft_admin_tours__tour_id__copy_draft_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "draft_version",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Draft Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TourDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Copy Tour Draft",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/admin/tours/{tour_id}/publish": {
       "post": {
         "operationId": "publish_tour_admin_tours__tour_id__publish_post",
@@ -4553,6 +4857,65 @@
           }
         ],
         "summary": "Publish Tour",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/tours/{tour_id}/restore": {
+      "post": {
+        "description": "Restore a listing explicitly, without modifying its original content.",
+        "operationId": "restore_tour_admin_tours__tour_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "draft_version",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Draft Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTourFull"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Restore Tour",
         "tags": [
           "admin"
         ]

@@ -1,6 +1,6 @@
 import uuid
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, Annotated
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -37,6 +37,9 @@ class TourListItem(ORMBase):
     like_count: int = 0
     avg_rating: float | None = None
     rating_count: int = 0
+    coming_soon: bool = False
+    recommended_windows: list[str] = []
+    timing_note: str | None = None
 
 
 class StopPreview(ORMBase):
@@ -119,6 +122,9 @@ class StopCreate(BaseModel):
     icon: str | None = Field(default=None, max_length=16)
 
 
+WalkingWindow = Annotated[str, Field(min_length=1, max_length=80)]
+
+
 class TourCreate(BaseModel):
     _check_preview = field_validator("preview_audio_filename")(_safe_media_name)
 
@@ -141,6 +147,9 @@ class TourCreate(BaseModel):
     difficulty: Difficulty | None = None
     start_point: str | None = Field(default=None, max_length=255)
     tags: list[str] = []
+    coming_soon: bool = False
+    recommended_windows: list[WalkingWindow] = Field(default_factory=list, max_length=4)
+    timing_note: str | None = Field(default=None, max_length=500)
 
 
 class TourUpdate(BaseModel):
@@ -165,3 +174,6 @@ class TourUpdate(BaseModel):
     difficulty: Difficulty | None = None
     start_point: str | None = Field(default=None, max_length=255)
     tags: list[str] | None = None
+    coming_soon: bool | None = None
+    recommended_windows: list[WalkingWindow] | None = Field(default=None, max_length=4)
+    timing_note: str | None = Field(default=None, max_length=500)

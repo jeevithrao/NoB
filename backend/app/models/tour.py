@@ -44,6 +44,11 @@ class Tour(Base):
     price_paise: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     is_free: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_published: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    # Archive hides the listing without deleting purchases, sessions or media.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    coming_soon: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    recommended_windows: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    timing_note: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

@@ -16,7 +16,7 @@ from app.schemas.session import (
     SessionSummary,
     TourSessionOut,
 )
-from app.routers.tours import _BOUND_TO_OTHER_DEVICE_MSG
+from app.routers.tours import _BOUND_TO_OTHER_DEVICE_MSG, _archive_entitled
 from app.services import notifications
 from app.schemas.tour import NeighbourhoodRef
 from app.services.catalog import rating_stats
@@ -44,6 +44,9 @@ async def create_or_resume_session(
     tour = result.unique().scalar_one_or_none()
     if tour is None or not tour.is_published:
         raise _api_error(status.HTTP_404_NOT_FOUND, "TOUR_NOT_FOUND", "Tour not found.")
+
+    if tour.archived_at is not None and not await _archive_entitled(db, tour.id, current_user.id):
+        raise _api_error(404, "TOUR_NOT_FOUND", "Tour not found.")
 
     result = await db.execute(
         select(Purchase).where(

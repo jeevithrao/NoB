@@ -10,6 +10,8 @@ Security rules for this file:
 - A tour can only be published (or stay published) while it passes `publish_problems`.
 """
 import os
+from datetime import datetime, timezone
+from copy import deepcopy
 import re
 import secrets
 import uuid
@@ -84,6 +86,8 @@ async def _get_tour_for_write(db: AsyncSession, tour_id: uuid.UUID, draft_versio
     tour = result.unique().scalar_one_or_none()
     if tour is None:
         raise _api_error(status.HTTP_404_NOT_FOUND, "TOUR_NOT_FOUND", "Tour not found.")
+    if tour.archived_at is not None:
+        raise _api_error(409, "WALK_ARCHIVED", "Restore this walk before editing.")
     if draft_version is not None:
         if tour.is_published or await _draft_has_history(db, tour_id):
             raise _api_error(status.HTTP_409_CONFLICT, "DRAFT_NOT_EDITABLE",
@@ -113,6 +117,12 @@ async def _validate_draft_details(db: AsyncSession, tour: Tour, changes: dict) -
         invalid("Distance must be greater than 0 and at most 999.99 km.")
     if value("is_featured") is None:
         invalid("Featured status cannot be empty.")
+    if value("coming_soon") is None or value("recommended_windows") is None:
+        invalid("Visibility and walking windows cannot be null.")
+    if len(value("recommended_windows")) > 4 or any(not t.strip() for t in value("recommended_windows")):
+        invalid("Enter up to four nonempty walking windows.")
+    if value("languages") is None or len(value("languages")) > 12 or any(not isinstance(t, str) or not t.strip() or len(t)>80 for t in value("languages")):
+        invalid("Enter up to twelve valid languages.")
     hood_id = value("neighbourhood_id")
     if hood_id is not None:
         hood = await db.get(Neighbourhood, hood_id)
@@ -143,6 +153,12 @@ def publish_problems(tour: Tour, stops: list[Stop]) -> list[str]:
     problems: list[str] = []
     if not stops:
         problems.append("Add at least one stop.")
+    if tour.coming_soon:
+        points = (tour.route_geojson or {}).get("coordinates") or []
+        if len(points) < 2 or not any(p != points[0] for p in points):
+            problems.append("Save the verified walking route.")
+        if not tour.description or not tour.duration_min or not tour.distance_km or not tour.start_point:
+            problems.append("Complete the description, duration, distance and starting point.")
     for stop in stops:
         label = f"Stop {stop.order_index} ({stop.name})"
         if not stop.audio_filename:
@@ -241,9 +257,10 @@ async def update_neighbourhood(
 async def list_tours(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    include_archived: bool = Query(default=False),
     db: AsyncSession = Depends(get_db),
 ):
-    """Every tour including drafts (the public API never shows these)."""
+    """Walks including drafts; archived records are opt-in."""
     counts = (
         select(Stop.tour_id, func.count(Stop.id).label("n")).where(Stop.archived_at.is_(None)).group_by(Stop.tour_id).subquery()
     )
@@ -251,6 +268,7 @@ async def list_tours(
         await db.execute(
             select(Tour, func.coalesce(counts.c.n, 0))
             .outerjoin(counts, counts.c.tour_id == Tour.id)
+            .where(True if include_archived else Tour.archived_at.is_(None))
             .order_by(Tour.updated_at.desc(), Tour.id)
             .limit(limit)
             .offset(offset)
@@ -284,7 +302,10 @@ async def get_tour_full(tour_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
         theme=tour.theme,
         difficulty=tour.difficulty,
         start_point=tour.start_point,
-        draft_editable=not tour.is_published and not await _draft_has_history(db, tour.id),
+        draft_editable=tour.archived_at is None and not tour.is_published and not await _draft_has_history(db, tour.id),
+        recommended_windows=tour.recommended_windows,
+        timing_note=tour.timing_note,
+        languages=tour.languages,
         route=tour.route_geojson,
         stop_count=len(active),
         stops=[AdminStopOut.model_validate(s) for s in all_stops],
@@ -302,6 +323,8 @@ async def create_tour(
     await _write_limit(admin)
     await _require_neighbourhood(db, body.neighbourhood_id)
     tour = Tour(**body.model_dump())  # is_published is not settable here: new tours are always drafts
+    if body.coming_soon:
+        await _validate_draft_details(db, tour, {})
     db.add(tour)
     await db.flush()
     audit.record(db, admin, request, "tour.create", "tour", tour.id, name=tour.name)
@@ -322,6 +345,10 @@ async def update_tour(
     await _write_limit(admin)
     tour = await _get_tour_for_write(db, tour_id, draft_version)
     changes = body.model_dump(exclude_unset=True)
+    if any(k in changes and changes[k] is None for k in ("coming_soon", "recommended_windows", "languages")):
+        raise _api_error(422, "INVALID_DRAFT_DETAILS", "Visibility, walking windows and languages cannot be null.")
+    if tour.is_published and changes.get("coming_soon"):
+        raise _api_error(409, "ALREADY_LIVE", "A live walk cannot become a coming-soon preview.")
     if draft_version is not None:
         await _validate_draft_details(db, tour, changes)
     await _require_neighbourhood(db, changes.get("neighbourhood_id"))
@@ -377,6 +404,7 @@ async def publish_tour(
     first_publish = not tour.is_published
     if first_publish:
         tour.is_published = True
+        tour.coming_soon = False
         await notifications.tour_published(db, tour)
     _bump(tour)
     audit.record(db, admin, request, "tour.publish", "tour", tour.id, version=tour.content_version, first=first_publish)
@@ -408,6 +436,75 @@ async def unpublish_tour(
     await db.commit()
     await db.refresh(tour)
     return await _detail(db, tour)
+
+
+async def _catalogue_lock(db: AsyncSession, tour_id: uuid.UUID, version: int) -> Tour:
+    result = await db.execute(select(Tour).where(Tour.id == tour_id).with_for_update(of=Tour)
+                              .execution_options(populate_existing=True))
+    tour = result.unique().scalar_one_or_none()
+    if tour is None:
+        raise _api_error(404, "TOUR_NOT_FOUND", "Tour not found.")
+    if tour.content_version != version:
+        raise _api_error(409, "DRAFT_VERSION_MISMATCH", "Walk changed. Reload before continuing.")
+    return tour
+
+
+@router.post("/tours/{tour_id}/archive", response_model=AdminTourFull)
+async def archive_tour(tour_id: uuid.UUID, request: Request,
+                       draft_version: int = Query(ge=1), db: AsyncSession = Depends(get_db),
+                       admin: User = Depends(get_current_admin)):
+    """Remove from discovery and new purchases while preserving existing entitlements."""
+    await _write_limit(admin)
+    tour = await _catalogue_lock(db, tour_id, draft_version)
+    if tour.archived_at is not None:
+        raise _api_error(409, "WALK_ARCHIVED", "Walk is already archived.")
+    tour.archived_at = datetime.now(timezone.utc)
+    # Visibility is not a content version change; existing download/session pins remain valid.
+    audit.record(db, admin, request, "tour.archive", "tour", tour.id)
+    await db.commit()
+    return await get_tour_full(tour_id, db)
+
+
+@router.post("/tours/{tour_id}/restore", response_model=AdminTourFull)
+async def restore_tour(tour_id: uuid.UUID, request: Request,
+                       draft_version: int = Query(ge=1), db: AsyncSession = Depends(get_db),
+                       admin: User = Depends(get_current_admin)):
+    """Restore a listing explicitly, without modifying its original content."""
+    await _write_limit(admin)
+    tour = await _catalogue_lock(db, tour_id, draft_version)
+    if tour.archived_at is None:
+        raise _api_error(409, "WALK_NOT_ARCHIVED", "Walk is not archived.")
+    if tour.is_published:
+        problems = publish_problems(tour, await _active_stops(db, tour.id))
+        if problems:
+            raise _api_error(409, "NOT_PUBLISHABLE", " ".join(problems))
+    tour.archived_at = None
+    audit.record(db, admin, request, "tour.restore", "tour", tour.id)
+    await db.commit()
+    return await get_tour_full(tour_id, db)
+
+
+@router.post("/tours/{tour_id}/copy-draft", response_model=TourDetail, status_code=201)
+async def copy_tour_draft(tour_id: uuid.UUID, request: Request,
+                          draft_version: int = Query(ge=1), db: AsyncSession = Depends(get_db),
+                          admin: User = Depends(get_current_admin)):
+    """Copy active content to a new unpublished draft; never mutate sold content."""
+    await _write_limit(admin)
+    source = await _catalogue_lock(db, tour_id, draft_version)
+    fields = ("name", "description", "city", "neighbourhood_id", "cover_image", "duration_min",
+              "distance_km", "is_featured", "gallery_images", "includes", "languages", "preview_audio_filename",
+              "preview_audio_title", "theme", "difficulty", "start_point", "tags", "route_geojson",
+              "price_paise", "is_free", "recommended_windows", "timing_note")
+    draft = Tour(**{key: deepcopy(getattr(source, key)) for key in fields}, is_published=False, coming_soon=False)
+    db.add(draft)
+    await db.flush()
+    for stop in await _active_stops(db, source.id):
+        keys = ("order_index", "name", "narrative_text", "lat", "lng", "trigger_radius_m", "audio_filename", "blurb", "icon")
+        db.add(Stop(tour_id=draft.id, **{key: getattr(stop, key) for key in keys}))
+    audit.record(db, admin, request, "tour.copy_draft", "tour", draft.id, source_tour_id=str(source.id))
+    await db.commit()
+    await db.refresh(draft)
+    return await _detail(db, draft)
 
 
 # ---------------------------------------------------------------- stops

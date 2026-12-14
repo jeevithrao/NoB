@@ -3,7 +3,7 @@ areas a walker can collect passport stamps for."""
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -25,7 +25,7 @@ def _not_found() -> HTTPException:
 async def _tour_counts(db: AsyncSession) -> dict[uuid.UUID, int]:
     rows = await db.execute(
         select(Tour.neighbourhood_id, func.count(Tour.id))
-        .where(Tour.is_published.is_(True), Tour.neighbourhood_id.is_not(None))
+        .where(Tour.archived_at.is_(None), or_(Tour.is_published.is_(True), Tour.coming_soon.is_(True)), Tour.neighbourhood_id.is_not(None))
         .group_by(Tour.neighbourhood_id)
     )
     return {r[0]: r[1] for r in rows.all()}
@@ -67,7 +67,7 @@ async def get_neighbourhood(
     tours = (
         await db.execute(
             select(Tour)
-            .where(Tour.neighbourhood_id == hood.id, Tour.is_published.is_(True))
+            .where(Tour.neighbourhood_id == hood.id, Tour.archived_at.is_(None), or_(Tour.is_published.is_(True), Tour.coming_soon.is_(True)))
             .order_by(Tour.created_at.desc(), Tour.id)
         )
     ).scalars().unique().all()

@@ -11,3 +11,33 @@
 .route-canvas{display:block;width:100%;height:auto;border:1px solid #c9bba7;border-radius:8px;touch-action:none;overflow:hidden;cursor:crosshair}.route-canvas [data-route-point]{cursor:grab}.route-canvas [data-route-point]:active{cursor:grabbing}.route-canvas+ p{font-variant-numeric:tabular-nums}
 
 .walker-rehearsal{max-width:480px;margin:1rem auto;padding:1.25rem;border:1px solid #c9bba7;border-radius:12px;background:#f5f2ed;overflow-wrap:anywhere}.walker-rehearsal h3{font-family:Georgia,serif;font-size:1.65rem;margin:.4rem 0}.walker-rehearsal li{margin:.6rem 0}.walker-rehearsal .editor-actions{flex-wrap:wrap}
+
+/* Footnotes — shared Urban Botanical identity. Local fonts work without a CDN. */
+@font-face{font-family:"Cormorant Garamond";src:url("./assets/cormorant-garamond-latin-600-normal.woff2") format("woff2");font-weight:600;font-display:swap}
+@font-face{font-family:"DM Sans";src:url("./assets/dm-sans-latin-400-normal.woff2") format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"DM Sans";src:url("./assets/dm-sans-latin-500-normal.woff2") format("woff2");font-weight:500;font-display:swap}
+@font-face{font-family:"DM Sans";src:url("./assets/dm-sans-latin-600-normal.woff2") format("woff2");font-weight:600;font-display:swap}
+@font-face{font-family:"DM Sans";src:url("./assets/dm-sans-latin-700-normal.woff2") format("woff2");font-weight:700;font-display:swap}
+:root{--cream:#F6F2E9;--paper:#FFFDF7;--stone:#626C62;--brown:#3E6B61;--ink:#353A32;--rust:#A35445;--border:#CCD7CA;--line:#E2E8DF;--sage:#DCE7DD;font-family:"DM Sans",system-ui,sans-serif;line-height:1.6}
+h1,h2,.walker-rehearsal h3{font-family:"Cormorant Garamond",Georgia,serif;font-weight:600}
+h1{font-size:clamp(2.6rem,4vw,3.6rem);letter-spacing:-.035em}h2{font-size:2rem}
+.eyebrow{letter-spacing:.12em;color:var(--stone);font-weight:600}
+.dashboard{grid-template-columns:238px minmax(0,1fr)}
+.sidebar{background:var(--sage);color:var(--ink);border-right:1px solid var(--border);padding:1.8rem 1rem}
+.brand{padding:.25rem .65rem;gap:.65rem}.brand img{display:block;width:100%;max-width:190px;height:auto}.brand span{color:var(--stone);letter-spacing:.08em;font-size:.8rem}
+.login-logo{display:block;width:min(100%,230px);height:auto;margin:0 auto 1.6rem}
+.login-shell{background:radial-gradient(ellipse at 10% 0%,var(--sage) 0%,transparent 60%),var(--cream)}
+.login-card{border-radius:24px;box-shadow:0 16px 40px #353A320d}
+.nav-button{color:var(--ink);border-radius:14px}.nav-button[aria-current=page]{color:white;background:var(--brown);border-color:var(--brown)}.nav-button:not([aria-current=page]):hover,.account .secondary:hover{background:#CBDDCE}
+.sidebar :focus-visible{outline-color:var(--rust)}.account .secondary{color:var(--ink);border-color:#A9BBA9}
+.primary{background:var(--brown);border-color:var(--brown);color:white}.primary:hover{background:#30584F;border-color:#30584F}
+button,input,select,.edit-field textarea{border-radius:12px}button.primary,button.secondary{border-radius:999px}
+.workspace{padding:clamp(1rem,3.5vw,3rem)}.topline{margin-bottom:1.6rem}
+.panel,.summary>div{border-radius:20px;box-shadow:0 3px 14px #353A3207;border:1px solid var(--border)}
+.summary{gap:1rem;margin-bottom:1.25rem}.summary>div{padding:1.2rem 1.4rem}
+.summary strong{font-weight:600}.panel{padding:1.3rem}.toolbar{gap:.65rem}.toolbar input[type=checkbox]{width:18px;min-width:18px;flex:none}
+th,td{padding:.9rem .8rem}th{background:#F0F4ED;font-weight:600}.text-button{color:var(--brown);text-decoration:none}.text-button:hover{text-decoration:underline}
+.status{border-radius:999px;padding:.35rem .75rem;font-weight:600}.status.live{background:var(--sage);color:#30584F}.status.draft,.status.soon{background:#F2E2D9;color:#804034}.status.archived{background:#E9E9E4;color:#555B53}
+.notice,.blockers{border-radius:12px}.notice.error,.blockers{background:#F7E9E1;color:#804034}.stop-row,.route-canvas,.walker-rehearsal{border-radius:16px;border-color:var(--border);background:var(--paper)}
+.catalogue-actions{margin:1rem 0}.danger{color:#804034;border-color:#D6A79C}
+@media(max-width:700px){.dashboard{grid-template-columns:minmax(0,1fr)}.sidebar{padding:1rem;border-right:0;border-bottom:1px solid var(--border)}.brand{display:flex;align-items:center;gap:1rem}.brand img{max-width:130px}.panel{padding:.8rem}.summary>div{padding:.8rem}th,td{padding:.65rem .5rem}}

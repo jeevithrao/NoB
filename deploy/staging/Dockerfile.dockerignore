@@ -13,6 +13,8 @@
 !admin/styles.css
 !admin/src/
 !admin/src/**
+!admin/assets/
+!admin/assets/**
 !deploy/
 !deploy/staging/
 !deploy/staging/Dockerfile

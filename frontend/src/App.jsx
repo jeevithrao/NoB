@@ -114,11 +114,12 @@ function PhotoHero({ variant, slug, bg, fallback, scroll = 0, onBack, close = fa
 }
 
 function RecommendedTimes({ walk }) {
+  if (!walk.recommendedWindows?.length && !walk.timingNote) return null
   return (
     <section className="recommended-times" aria-label="Recommended walking times">
       <h2>Recommended walking times</h2>
       <div className="time-windows">{(walk.recommendedWindows || []).map((time, i) => (
-        <div className="time-window" key={time}><span className="time-label">{i === 0 ? 'Morning' : 'Evening'}</span><strong>{time}</strong></div>
+        <div className="time-window" key={i}><strong>{time}</strong></div>
       ))}</div>
       <p>{walk.timingNote}</p>
     </section>
@@ -793,9 +794,9 @@ const cardStyle = (off, n) =>
   : { opacity: 0, transform: 'translateY(28px) scale(.84)', zIndex: 0, pointerEvents: 'none' }
 
 function Home({ go, openNb, openWalk }) {
-  const catalogue = betaWalks(walks)
-  const visibleHoods = betaNeighbourhoods(neighbourhoods, walks)
-  const publicReviews = betaReviews(reviews, walks)
+  const catalogue = betaWalks(walks, LIVE)
+  const visibleHoods = betaNeighbourhoods(neighbourhoods, walks, LIVE)
+  const publicReviews = betaReviews(reviews, walks, LIVE)
   const openFeatured = openWalk
   const [cur, setCur] = useState(0)
   const startPoint = useRef(null)
@@ -929,6 +930,7 @@ function matches(w, q, f) {
   if (f.neighbourhood.length && !f.neighbourhood.includes(w.tag)) return false
   if (f.theme.length && !f.theme.includes(w.theme)) return false
   if (f.price.length) {
+    if(w.previewOnly)return false
     const p = w.price === 'Free' ? 0 : parseInt(w.price.replace('₹', ''))
     const ok = f.price.some(x => (x === 'Free' && w.price === 'Free') || (x === '< ₹200' && w.price !== 'Free' && p < 200) || (x === '₹200+' && w.price !== 'Free' && p >= 200))
     if (!ok) return false
@@ -949,8 +951,8 @@ function Explore({ go, openWalk }) {
   const toggle = (g, o) => setF(p => ({ ...p, [g]: p[g].includes(o) ? p[g].filter(x => x !== o) : [...p[g], o] }))
   const clear = () => { setF(emptyFilters); setVal('') }
   const active = Object.values(f).some(a => a.length) || !!q
-  const catalogue = betaWalks(walks)
-  const groups = { ...filterGroups, theme: [...new Set(catalogue.filter(w => !w.previewOnly).map(w => w.theme).filter(Boolean))] }
+  const catalogue = betaWalks(walks, LIVE)
+  const groups = { ...filterGroups, neighbourhood: LIVE ? [...new Set(catalogue.map(w=>w.tag).filter(Boolean))] : filterGroups.neighbourhood, theme: [...new Set(catalogue.filter(w => !w.previewOnly).map(w => w.theme).filter(Boolean))] }
   const visible = catalogue.filter(w => matches(w, q, f))   // non-matching walks are removed, so results reflow
   return (
     <Phone tab="explore" go={go} caption="Explore / browse all walks">
@@ -983,7 +985,7 @@ function Explore({ go, openWalk }) {
                   </div>
                   <div className="explore-card-body">
                     <div className="explore-card-name">{w.t}</div>
-                    <div className="explore-card-meta">{w.previewOnly ? "Walk in preparation" : w.meta}</div>
+                    <div className="explore-card-meta">{LIVE && w.tag && w.tag !== w.t ? w.tag + " · " : ""}{w.previewOnly ? "Walk in preparation" : w.meta}</div>
                     {!w.previewOnly && <div className="explore-card-price">{w.price}</div>}
                   </div>
                 </div>
@@ -1238,7 +1240,7 @@ function Bookings({ go, startWalk }) {
                     <>
                       {b.deviceStatus === 'other_device'
                         ? <button className="ticket-action-btn primary" onClick={() => moveHere(b)}>Use on this device</button>
-                        : walks.some(w => w.t === b.walkName) && <button className="ticket-action-btn primary" onClick={() => startWalk(walks.find(w => w.t === b.walkName))}>{b.walkStatus === 'in_progress' ? 'Resume walk' : 'Start walk'}</button>}
+                        : (b.walk || walks.find(w => w.id === b.tourId || (!LIVE && w.t === b.walkName))) && <button className="ticket-action-btn primary" onClick={() => startWalk(b.walk || walks.find(w => w.id === b.tourId || (!LIVE && w.t === b.walkName)))}>{b.walkStatus === 'in_progress' ? 'Resume walk' : 'Start walk'}</button>}
                       <button className="ticket-action-btn danger" onClick={() => setCancelId(b.id)}>Cancel</button>
                     </>
                   ) : (
@@ -1304,7 +1306,7 @@ function Passport({ go, earned }) {
 /* ───────── NEIGHBOURHOOD ───────── */
 function Neighbourhood({ nb, go, openWalk }) {
   const [scroll, setScroll] = useState(0)
-  const list = betaWalks(walks).filter(w => betaProfile(w.neighbourhood)?.slug === betaProfile(nb.slug)?.slug)
+  const list = betaWalks(walks, LIVE).filter(w => LIVE ? w.neighbourhood === nb.slug : betaProfile(w.neighbourhood)?.slug === betaProfile(nb.slug)?.slug)
   return (
     <Phone caption="Neighbourhood hub — Malleshwaram">
       <div className="screen" onScroll={e => setScroll(e.currentTarget.scrollTop)}>
@@ -2067,7 +2069,7 @@ function Settings({ go }) {
                 </div>
               ))}
               <p>Additional gallery images may load from Wikipedia. See the article's photo file page for author and licence details.</p>
-              {betaNeighbourhoods(neighbourhoods, walks).filter(nb => WIKI[nb.slug]).map(nb => (
+              {betaNeighbourhoods(neighbourhoods, walks, LIVE).filter(nb => WIKI[nb.slug]).map(nb => (
                 <div key={nb?.slug} className="credits-group">
                   <b>{nb.name}</b>
                   <ul>{[...new Set(WIKI[nb.slug] || [])].map(t => <li key={t}><a href={`https://en.wikipedia.org/wiki/${encodeURIComponent(t)}`} target="_blank" rel="noopener noreferrer">{t.replace(/_/g, ' ')}</a></li>)}</ul>
@@ -2098,9 +2100,9 @@ const USER_PAGES = ['bookings', 'passport', 'notifications', 'profile', 'setting
 
 export default function App() {
   const [page, setPage] = useState(() => { try { return LIVE && localStorage.getItem('nob.seenIntro') ? 'welcome' : 'splash' } catch { return 'splash' } })
-  const [walk, setWalk] = useState(() => betaWalks(walks)[0])
+  const [walk, setWalk] = useState(() => betaWalks(walks, LIVE)[0])
   const [walkReturn, setWalkReturn] = useState('explore')
-  const [nb, setNb] = useState(() => betaNeighbourhoods(neighbourhoods, walks)[0])
+  const [nb, setNb] = useState(() => betaNeighbourhoods(neighbourhoods, walks, LIVE)[0])
   const [earned, setEarned] = useState(false)
   const [boot, setBoot] = useState(LIVE ? 'loading' : 'ready')   // loading | ready | error
   const [notice, setNotice] = useState('')
@@ -2109,7 +2111,7 @@ export default function App() {
     setBoot('loading')
     try {
       await hydrateCatalog()
-      setWalk(betaWalks(walks)[0]); setNb(betaNeighbourhoods(neighbourhoods, walks)[0])
+      setWalk(betaWalks(walks, LIVE)[0]); setNb(betaNeighbourhoods(neighbourhoods, walks, LIVE)[0])
       if (api.isSignedIn()) { await hydrateUser().catch(() => {}); setConsentNext('home'); setPage(profile.user && profile.user.consent_required ? 'consent' : 'home'); syncPending().catch(() => {}) }
       setBoot('ready')
     } catch (e) { setBoot('error') }
