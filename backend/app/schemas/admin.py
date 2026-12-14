@@ -73,6 +73,8 @@ class AdminTourSummary(ORMBase):
     price_paise: int
     updated_at: datetime | None = None
     stop_count: int = 0
+    archived_at: datetime | None = None
+    coming_soon: bool = False
 
 
 class AdminTourFull(AdminTourSummary):
@@ -86,6 +88,9 @@ class AdminTourFull(AdminTourSummary):
     difficulty: Difficulty | None = None
     start_point: str | None = None
     draft_editable: bool = False
+    recommended_windows: list[str] = []
+    timing_note: str | None = None
+    languages: list[str] = []
     route: dict | None = None
     stops: list[AdminStopOut] = []
     problems: list[str] = []  # what still blocks publishing

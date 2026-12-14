@@ -26,7 +26,7 @@ async def rating_stats(db: AsyncSession, tour_ids: Sequence[uuid.UUID]) -> dict[
 
 def status_for(tour: Tour, *, owned: bool, latest_session: TourSession | None, signed_in: bool) -> str:
     """not_purchased | purchased | in_progress | completed_locked (Feature Spec 1)."""
-    if not tour.is_free and not (signed_in and owned):
+    if not tour.is_published or (not tour.is_free and not (signed_in and owned)):
         return "not_purchased"
     if latest_session is None:
         return "purchased"

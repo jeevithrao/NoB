@@ -18,8 +18,11 @@ def fake_router(route):
     route.fulfill(status=200, content_type='application/json', headers={'access-control-allow-origin': '*'},
                   body=json.dumps({'routes': [{'distance': 1500, 'geometry': {'coordinates': line}}]}))
 def sessions():
-    # DB login is configurable so the test runs on any machine; defaults are the original dev values.
-    env = {'PGPASSWORD': os.environ.get('E2E_PGPASSWORD', 'ethnodb26'), 'PATH': '/usr/bin:/bin'}
+    # Supply test database credentials explicitly via E2E_PGPASSWORD,
+    # PGPASSWORD, or the local PostgreSQL password file; no embedded password.
+    env = os.environ.copy()
+    if os.environ.get('E2E_PGPASSWORD'):
+        env['PGPASSWORD'] = os.environ['E2E_PGPASSWORD']
     out = subprocess.run(['psql', '-h', os.environ.get('E2E_PGHOST', 'localhost'), '-p', os.environ.get('E2E_PGPORT', '5433'),
         '-U', os.environ.get('E2E_PGUSER', 'ethnowalk_user'), os.environ.get('E2E_PGDB', 'nob_dev'), '-At', '-c',
         f"select count(*) from tour_sessions s join users u on u.id=s.user_id where u.email='{email}'"],
@@ -39,7 +42,7 @@ with sync_playwright() as p:
     pg.fill('input[autocomplete=name]', 'Gate Tester'); pg.fill('input[type=email]', email)
     pw = pg.query_selector_all('input[autocomplete=new-password]'); pw[0].fill('correct-horse-1'); pw[1].fill('correct-horse-1')
     pg.check('#consentTos'); pg.click('text=Create account → Enable location'); pg.wait_for_timeout(1500); pg.click('text=Not now'); pg.wait_for_timeout(1000)
-    pg.click('text=Search walks'); pg.wait_for_timeout(1200); pg.click('text=Gandhi Bazaar Book Lanes'); pg.wait_for_timeout(1000)
+    pg.click('text=Search walks'); pg.wait_for_timeout(1200); pg.locator('.explore-card').filter(has_text='Basavanagudi').click(); pg.wait_for_timeout(1000)
     pg.evaluate("document.querySelector('.screen').scrollTo(0, 400)"); pg.wait_for_timeout(500)
     pg.click('.detail-sticky-bar .bookbtn'); pg.wait_for_timeout(900); pg.click('.sheet .bookbtn'); pg.wait_for_timeout(700)
     pg.click('.pay-btn'); pg.wait_for_timeout(2500)

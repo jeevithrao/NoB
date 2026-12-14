@@ -23,8 +23,8 @@ def render() -> str:
 def main() -> int:
     text = render()
     if "--check" in sys.argv:
-        return 0 if TARGET.exists() and TARGET.read_text() == text else 1
-    TARGET.write_text(text)
+        return 0 if TARGET.exists() and TARGET.read_text(encoding="utf-8") == text else 1
+    TARGET.write_text(text, encoding="utf-8")
     print(f"wrote {TARGET} ({len(text.splitlines())} lines)")
     return 0
 

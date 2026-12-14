@@ -10,6 +10,9 @@
     "test": "node --test tests/*.test.js"
   },
   "dependencies": {
+    "@fontsource/cormorant-garamond": "5.3.1",
+    "@fontsource/dm-sans": "5.3.1",
+    "@fontsource/special-elite": "5.3.1",
     "leaflet": "^1.9.4",
     "lucide-react": "^1.59.0",
     "maplibre-gl": "6.21.0",

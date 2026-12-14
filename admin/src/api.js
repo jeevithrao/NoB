@@ -79,9 +79,9 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
     try { if (bearer) await request('/auth/logout', { method: 'POST', bearer }) }
     finally { signingOut = false }
   }
-  const page = (path, limit, offset) => {
+  const page = (path, limit, offset, extra = "") => {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200 || !Number.isSafeInteger(offset) || offset < 0) throw new AdminError('Invalid page.')
-    return protectedGet(`${path}?limit=${limit}&offset=${offset}`).then(rows => { if (!Array.isArray(rows)) throw new AdminError('Invalid list response.'); return rows })
+    return protectedGet(`${path}?limit=${limit}&offset=${offset}${extra}`).then(rows => { if (!Array.isArray(rows)) throw new AdminError('Invalid list response.'); return rows })
   }
   const checkedId = id => {
     if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new AdminError('Invalid tour ID.')
@@ -91,7 +91,7 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
     checkedId(id)
     return protectedGet(`/admin/tours/${id}`).then(data => { if (!data || data.id !== id || !Array.isArray(data.problems) || !Array.isArray(data.stops)) throw new AdminError('Invalid tour response.'); return data })
   }
-  const permitted = new Set(['name','city','description','price_paise','is_free','duration_min','distance_km','theme','difficulty','start_point','neighbourhood_id','is_featured'])
+  const permitted = new Set(['name','city','description','price_paise','is_free','duration_min','distance_km','theme','difficulty','start_point','neighbourhood_id','is_featured','coming_soon','recommended_windows','timing_note','languages'])
   const draftBody = body => {
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => !permitted.has(k))) throw new AdminError('Invalid draft fields.')
     return body
@@ -164,5 +164,10 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
       return data
     })
   }
-  return Object.freeze({ login, logout, setPublication, updateRoute, createDraft, updateDraft, neighbourhoods, createStop, updateStop, reorderStops, setArchived, uploadAudio, previewAudio, isSignedIn: () => Boolean(token), tours: (limit = 25, offset = 0) => page('/admin/tours', limit, offset), tour, purchases: (limit = 25, offset = 0) => page('/admin/purchases', limit, offset), audit: (limit = 25, offset = 0) => page('/admin/audit', limit, offset) })
+  const changeArchive = (id, version, archive) => protectedGet(guard(`/admin/tours/${checkedId(id)}/${archive?'archive':'restore'}`,version),{method:'POST'}).then(data=>{
+    if(!data || data.id!==id || Boolean(data.archived_at)!==archive) throw new AdminError('Archive result could not be confirmed. Reload before retrying.')
+    return data
+  })
+  const copyDraft = (id,version) => protectedGet(guard(`/admin/tours/${checkedId(id)}/copy-draft`,version),{method:'POST'}).then(data=>draftResult(data))
+  return Object.freeze({ login, logout, changeArchive, copyDraft, setPublication, updateRoute, createDraft, updateDraft, neighbourhoods, createStop, updateStop, reorderStops, setArchived, uploadAudio, previewAudio, isSignedIn: () => Boolean(token), tours: (limit = 25, offset = 0, includeArchived = false) => page('/admin/tours', limit, offset, includeArchived?'&include_archived=true':''), tour, purchases: (limit = 25, offset = 0) => page('/admin/purchases', limit, offset), audit: (limit = 25, offset = 0) => page('/admin/audit', limit, offset) })
 }

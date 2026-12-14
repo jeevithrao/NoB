@@ -31,7 +31,8 @@ def expect(path,status,**kw):
     return result
 
 _,h,b=expect("/",200)
-assert b"NoB" in b and h["cache-control"]=="no-store"
+assert b"<title>Footnotes of Bangalore</title>" in b, "Unexpected walker frontend title"
+assert h["cache-control"]=="no-store"
 assert h["x-frame-options"]=="DENY"
 assert "worker-src 'self' blob:" in h["content-security-policy-report-only"]
 expect("/sw.js",200)

@@ -87,7 +87,7 @@ async def list_tours(
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_current_user_optional),
 ):
-    stmt = select(Tour).where(Tour.city == city, Tour.is_published.is_(True))
+    stmt = select(Tour).where(Tour.city == city, Tour.archived_at.is_(None), or_(Tour.is_published.is_(True), Tour.coming_soon.is_(True)))
 
     if q and q.strip():
         like = f"%{_escape_like(q.strip())}%"
@@ -153,7 +153,7 @@ async def featured_tours(
     """The "Featured walks" carousel on Explore."""
     result = await db.execute(
         select(Tour)
-        .where(Tour.city == city, Tour.is_published.is_(True), Tour.is_featured.is_(True))
+        .where(Tour.city == city, Tour.archived_at.is_(None), or_(Tour.is_published.is_(True), Tour.coming_soon.is_(True)), Tour.is_featured.is_(True))
         .order_by(Tour.created_at.desc(), Tour.id)
         .limit(limit)
     )
@@ -167,9 +167,16 @@ async def get_tour(
     current_user: User | None = Depends(get_current_user_optional),
 ):
     tour = await db.get(Tour, tour_id)
-    if tour is None or not tour.is_published:
-        raise _api_error(status.HTTP_404_NOT_FOUND, "TOUR_NOT_FOUND", "Tour not found.")
-
+    if tour is None:
+        raise _api_error(404, "TOUR_NOT_FOUND", "Tour not found.")
+    if tour.archived_at is not None:
+        if current_user is None or not await _archive_entitled(db, tour.id, current_user.id):
+            raise _api_error(404, "TOUR_NOT_FOUND", "Tour not found.")
+    if not tour.is_published:
+        if tour.archived_at is not None or not tour.coming_soon:
+            raise _api_error(404, "TOUR_NOT_FOUND", "Tour not found.")
+        # An advertised draft exposes only catalogue metadata.
+        return TourDetail.model_validate(tour).model_copy(update={"status": "not_purchased", "start_point": None, "preview_audio_title": None})
     status_ = await _user_status_for_tour(db, current_user, tour)
     like_count = await _like_count(db, tour.id)
     stops = (await db.execute(select(Stop).where(Stop.tour_id == tour.id, Stop.archived_at.is_(None)).order_by(Stop.order_index))).scalars().all()
@@ -203,6 +210,15 @@ async def get_tour(
     return detail
 
 
+async def _archive_entitled(db, tour_id, user_id) -> bool:
+    purchased = await db.scalar(select(Purchase.id).where(Purchase.tour_id == tour_id,
+        Purchase.user_id == user_id, Purchase.status == "completed").limit(1))
+    if purchased is not None:
+        return True
+    return await db.scalar(select(TourSession.id).where(TourSession.tour_id == tour_id,
+        TourSession.user_id == user_id).limit(1)) is not None
+
+
 @router.get("/{tour_id}/package", response_model=TourPackage)
 async def get_tour_package(
     tour_id: uuid.UUID,
@@ -220,6 +236,9 @@ async def get_tour_package(
     tour = result.unique().scalar_one_or_none()
     if tour is None or not tour.is_published:
         raise _api_error(status.HTTP_404_NOT_FOUND, "TOUR_NOT_FOUND", "Tour not found.")
+
+    if tour.archived_at is not None and not await _archive_entitled(db, tour.id, current_user.id):
+        raise _api_error(404, "TOUR_NOT_FOUND", "Tour not found.")
 
     if not tour.is_free:
         result = await db.execute(
