@@ -4,6 +4,7 @@ set -euo pipefail
 mode=${1:-}
 [[ $mode == prototype || $mode == live ]] || { echo 'Usage: ci-browser.sh prototype|live' >&2; exit 2; }
 cd "$(dirname "$0")/.."
+if [[ $mode == prototype ]]; then python scripts/test_route_candidate.py; fi
 mkdir -p ci-logs
 pids=()
 cleanup() { for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done; }
