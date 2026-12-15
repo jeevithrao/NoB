@@ -157,6 +157,7 @@ function renderEditor(e) {
   return el('section',{class:'panel editor-panel','aria-labelledby':'editor-heading'},el('div',{class:'panel-title'},el('h2',{id:'editor-heading',tabindex:'-1'},e.id?'Edit draft details':'New draft'),el('span',{class:'status draft'},e.id?`Draft · v${e.version}`:'Unpublished')),el('p',{class:'muted'},'Save changes before adding stops and audio. Coming-soon listings display these details publicly but cannot be booked. Live content is protected; create a new draft to revise it.'),form)
 }
 function disposeStopEditor(e) {
+  if(e?.photoUrl){URL.revokeObjectURL(e.photoUrl); e.photoUrl=null}
   if ((e?.kind === 'stops' || e?.kind === 'preview') && e.audioUrl) { URL.revokeObjectURL(e.audioUrl); e.audioUrl = null }
 }
 function openStopEditor(tour) {
@@ -423,6 +424,54 @@ function walkTable() {
   const rows = filteredRows()
   return rows.length ? table(['Walk', 'Status', 'Stops', 'Version', 'Price'], rows.map(r => el('tr', {}, cell(button(r.name ?? 'Untitled', () => openTour(r.id), { class: 'text-button', 'data-tour': r.id })), cell(el('span', { class: `status ${walkStatus(r)}` }, statusLabel(r))), cell(r.stop_count), cell(r.content_version), cell(r.coming_soon&&!r.is_published?'Not on sale':formatMoney(r.price_paise))))) : el('p', { class: 'empty' }, 'No walks match this page. Change filters or go to another page.')
 }
+function openPhotoEditor(tour) {
+  if(!state.user||state.editor||state.actionBusy||!tour.draft_editable||tour.is_published) return
+  state.editor={kind:'photos',tour,dirty:false,busy:false,uncertain:false,error:'',message:'',photoUrl:null,previewSlot:null}
+  render();root.querySelector('#photo-heading')?.focus()
+}
+async function photoOperation(e, slot, action, file=null) {
+  if(e.busy||e.uncertain) return
+  if(action==='upload' && !window.confirm('Upload a photo you own or have permission to use? This replaces any image in this slot.'))return
+  if(action==='remove' && !window.confirm('Remove this photo from the walk?'))return
+  e.busy=true;e.error='';e.message='';disposeStopEditor(e);render()
+  try {
+    if(action==='preview'){
+      const blob=await api.previewPhoto(e.tour.id,slot)
+      if(state.editor===e && state.user){e.photoUrl=URL.createObjectURL(blob);e.previewSlot=slot}
+    }else{
+      const next=await (action==='upload'?api.uploadPhoto(e.tour.id,slot,e.tour.content_version,file):api.removePhoto(e.tour.id,slot,e.tour.content_version))
+      if(state.editor!==e||!state.user)return
+      e.tour=next;state.selected=next;state.rows=state.rows.map(row=>row.id===next.id?{...row,...next}:row)
+      e.message=action==='upload'?'Photo saved.':'Photo removed.'
+      e.uncertain=next.draft_editable!==true
+    }
+  }catch(error){
+    if(state.editor!==e)return
+    e.error=error.message
+    if(action!=='preview'&&(!error.status||error.status===409||error.status>=500)){e.uncertain=true;e.error+=' Close and reopen the walk before retrying.'}
+  }finally{if(state.editor===e){e.busy=false;render();root.querySelector('#photo-heading')?.focus()}}
+}
+function renderPhotoEditor(e) {
+  const blocked=e.busy||e.uncertain||!e.tour.draft_editable
+  const gallery=e.tour.gallery_images||[]
+  const panel=el('section',{class:'panel editor-panel','aria-labelledby':'photo-heading'},
+    el('div',{class:'panel-title'},el('h2',{id:'photo-heading',tabindex:'-1'},'Manage walk photos'),el('span',{class:'status draft'},'Draft · v'+e.tour.content_version)),
+    el('p',{class:'muted'},e.tour.name+' · Cover and up to three gallery photos. JPEG, PNG or WebP, max 8 MB and 16 megapixels. Coming-soon listings display saved photos publicly immediately.'),
+    notice(e.error,true),notice(e.message))
+  const cards=el('div',{class:'photo-editor-grid'})
+  for(const [slot,label,value,enabled] of [['cover','Cover photo',e.tour.cover_image,true],...Array.from({length:3},(_,i)=>['gallery-'+(i+1),'Gallery photo '+(i+1),gallery[i],i<=gallery.length])]){
+    const input=el('input',{type:'file',accept:'.jpg,.jpeg,.png,.webp',id:'file-'+slot,disabled:blocked||!enabled,'aria-label':'Choose '+label})
+    const upload=button(value?'Replace photo':'Upload photo',()=>{const file=input.files?.[0];if(file)photoOperation(e,slot,'upload',file)},{class:'primary',disabled:true})
+    input.addEventListener('change',()=>{upload.disabled=blocked||!enabled||!input.files?.length})
+    cards.append(el('article',{class:'photo-editor-card'},el('h3',{},label),el('p',{class:'fine'},value?'Photo attached':enabled?'No photo yet':'Fill earlier gallery slots first'),
+      e.photoUrl&&e.previewSlot===slot?el('img',{src:e.photoUrl,alt:label+' preview',class:'admin-photo-preview'}):null,
+      input,el('div',{class:'editor-actions'},upload,
+      value?button('Preview photo',()=>photoOperation(e,slot,'preview'),{class:'secondary',disabled:blocked||!/^tours\//.test(value)}):null,
+      value?button('Remove photo',()=>photoOperation(e,slot,'remove'),{class:'secondary danger',disabled:blocked}):null)))
+  }
+  panel.append(cards,button('Close photo editor',()=>{const id=e.tour.id;if(leaveEditor())openTour(id)},{class:'secondary',disabled:e.busy}))
+  return panel
+}
 function renderDetail() {
   const d = state.selected
   if (!d) return null
@@ -435,7 +484,7 @@ function renderDetail() {
   panel.append(el('div',{class:'editor-actions catalogue-actions'},button(d.archived_at?'Restore walk':'Remove walk (archive)',()=>catalogueAction(d,d.archived_at?'restore':'archive'),{class:d.archived_at?'secondary':'secondary danger',disabled:state.actionBusy}),!d.draft_editable?button('Create editable draft',()=>catalogueAction(d,'copy'),{class:'secondary',disabled:state.actionBusy}):null))
   panel.append(d.problems.length ? el('ul', { class: 'blockers' }, d.problems.map(p => el('li', {}, p))) : notice('No publishing blockers reported by the server.'))
   panel.append(d.draft_editable === true && d.is_published === false ? button('Edit draft details', () => openEditor(d), { class: 'primary',disabled:state.actionBusy }) : el('p', { class: 'fine' }, 'Read-only: live, previously published or previously purchased walks are protected.'), el('h3', {}, 'Stops'))
-  if (d.draft_editable === true && d.is_published === false) panel.append(button('Manage draft stops', () => openStopEditor(d), {class:'secondary stop-entry'}), button('Edit draft route', () => openRouteEditor(d), {class:'secondary stop-entry'}))
+  if (d.draft_editable === true && d.is_published === false) panel.append(button('Manage draft stops', () => openStopEditor(d), {class:'secondary stop-entry'}), button('Edit draft route', () => openRouteEditor(d), {class:'secondary stop-entry'}), button('Manage walk photos', () => openPhotoEditor(d), {class:'secondary stop-entry'}))
   panel.append(d.stops.length ? table(['Order', 'Stop', 'Audio', 'State'], d.stops.map(s => el('tr', {}, cell(s.order_index), cell(s.name), cell(s.audio_filename ? 'Attached' : 'Missing'), cell(s.archived_at ? 'Archived' : 'Active')))) : el('p', { class: 'empty' }, 'No stops yet.'))
   panel.append(button('Preview and publication', () => openWalkerPreview(d), {class:'secondary stop-entry',disabled:state.actionBusy||Boolean(d.archived_at)}))
   panel.append(el('h3', {}, 'Saved route'), el('p', { class: 'muted' }, Array.isArray(d.route?.coordinates) ? `${d.route.coordinates.length} recorded points` : 'No stored route.'))
@@ -447,7 +496,7 @@ function renderDashboard() {
   const sidebar = el('aside', { class: 'sidebar' }, el('div', { class: 'brand' }, el('img',{src:'./assets/footnotes-wordmark.png',alt:'Footnotes of Bangalore'}), el('span', {}, 'Admin studio')), el('nav', { 'aria-label': 'Admin navigation' }, menu.map(([k, label]) => button(label, () => { if (!leaveEditor()) return; state.status = 'all'; state.query = ''; loadSection(k, 0) }, { class: 'nav-button', disabled: state.editor?.busy || state.actionBusy, 'aria-current': state.section === k ? 'page' : null }))), el('div', { class: 'account' }, el('p', {}, state.user.full_name || state.user.email || 'Administrator'), button('Sign out', signOut, { class: 'secondary', disabled: state.editor?.busy || state.actionBusy })))
   const main = el('div', { class: 'workspace' }, el('header', { class: 'topline' }, el('div', {}, el('p', { class: 'eyebrow' }, 'Content operations'), el('h1', {}, name)), null))
   if(state.notice)main.append(notice(state.notice));
-  if (state.editor) { main.append(state.editor.kind === 'stops' ? renderStopEditor(state.editor) : state.editor.kind === 'route' ? renderRouteEditor(state.editor) : state.editor.kind === 'preview' ? renderWalkerPreview(state.editor) : renderEditor(state.editor)); return el('div', { class: 'dashboard' }, sidebar, main) }
+  if (state.editor) { main.append(state.editor.kind === 'stops' ? renderStopEditor(state.editor) : state.editor.kind === 'route' ? renderRouteEditor(state.editor) : state.editor.kind === 'preview' ? renderWalkerPreview(state.editor) : state.editor.kind === 'photos' ? renderPhotoEditor(state.editor) : renderEditor(state.editor)); return el('div', { class: 'dashboard' }, sidebar, main) }
   const results = el('div', { id: 'results' })
   const showWalkResults = () => { results.replaceChildren(walkTable()); root.querySelector('#result-count').textContent = `${filteredRows().length} of ${state.rows.length} on this page` }
   if (state.section === 'walks' && !state.loading && !state.error) {

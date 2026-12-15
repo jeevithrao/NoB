@@ -87,6 +87,8 @@ class AdminTourFull(AdminTourSummary):
     theme: str | None = None
     difficulty: Difficulty | None = None
     start_point: str | None = None
+    cover_image: str | None = None
+    gallery_images: list[str] = []
     draft_editable: bool = False
     recommended_windows: list[str] = []
     timing_note: str | None = None

@@ -16,14 +16,20 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
   const device = deviceId || `admin-${globalThis.crypto.randomUUID()}`
   let token = null, generation = 0, signingIn = false, signingOut = false
   const clear = () => { token = null; generation++ }
-  async function request(path, { method = 'GET', body, bearer = null, multipart = false, audio = false, deadline = timeoutMs } = {}) {
-    const headers = { Accept: audio ? 'audio/mpeg' : 'application/json' }
+  async function request(path, { method = 'GET', body, bearer = null, multipart = false, audio = false, image = false, photo = false, deadline = timeoutMs } = {}) {
+    const headers = { Accept: image ? 'image/jpeg' : audio ? 'audio/mpeg' : 'application/json' }
     if (bearer) headers.Authorization = `Bearer ${bearer}`
     if (body !== undefined && !multipart) headers['Content-Type'] = 'application/json'
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), deadline)
     try {
       const res = await fetcher(root + path, { method, headers, body: body === undefined ? undefined : multipart ? body : JSON.stringify(body), cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal })
+      if (image && res.ok) {
+        if (!/^image\/jpeg(?:;|$)/i.test(res.headers.get('Content-Type') || '')) throw new AdminError('Invalid photo response.')
+        const blob = await res.blob()
+        if (!blob.size || blob.size > 8*1024*1024) throw new AdminError('Invalid photo size.')
+        return blob
+      }
       if (audio && res.ok) {
         if (!/^audio\/mpeg(?:;|$)/i.test(res.headers.get('Content-Type') || '')) throw new AdminError('Invalid audio response.')
         const blob = await res.blob()
@@ -34,7 +40,7 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
       let data
       try { data = await res.json() } catch { throw new AdminError(res.ok ? 'Invalid API response.' : 'Server request failed.', res.status) }
       if (!res.ok) {
-        const conflict = res.status === 413 ? 'Audio exceeds the upload limit.' : res.status === 415 ? 'The selected file is not a valid MP3.' : res.status === 409 ? 'Draft changed, is live, or has existing purchases. Reload the walk before editing.' : null
+        const conflict = res.status === 413 ? (photo || image ? 'Photo exceeds 8 MB.' : 'Audio exceeds the upload limit.') : res.status === 415 ? (photo ? 'Choose a valid still JPEG, PNG or WebP (up to 16 megapixels).' : 'The selected file is not a valid MP3.') : res.status === 409 ? 'Draft changed, is live, or has existing purchases. Reload the walk before editing.' : null
         const message = conflict || (res.status === 401 ? 'Sign-in failed or your session expired.' : res.status === 403 ? 'Administrator access is required.' : res.status === 429 ? 'Too many requests. Try again shortly.' : res.status === 422 ? 'Check the draft fields and try again.' : 'Server request failed. Please try again.')
         throw new AdminError(message, res.status)
       }
@@ -149,6 +155,21 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
     return protectedGet(guard(`${stopPath(tid,sid)}/audio`,version), {method:'POST',body:data,multipart:true,deadline:120000}).then(x=>checkStop(x,sid))
   }
   const previewAudio = (tid,sid) => protectedGet(`${stopPath(tid,sid)}/audio`,{audio:true,deadline:60000})
+  const photoPath = (tid,slot) => {
+    if (!['cover','gallery-1','gallery-2','gallery-3'].includes(slot)) throw new AdminError('Invalid photo slot.')
+    return `/admin/tours/${checkedId(tid)}/photos/${slot}`
+  }
+  const photoResult = (data,tid,version) => {
+    if (!data || data.id!==tid || data.is_published!==false || data.content_version!==version+1 || !Array.isArray(data.gallery_images)) throw new AdminError('Photo change could not be confirmed. Reload before retrying.')
+    return data
+  }
+  const uploadPhoto = (tid,slot,version,file) => {
+    if (!(file instanceof Blob) || !file.size || file.size>8*1024*1024 || !/\.(jpe?g|png|webp)$/i.test(file.name||'')) throw new AdminError('Choose a JPEG, PNG or WebP up to 8 MB.', 422)
+    const body=new FormData();body.append('file',file,file.name)
+    return protectedGet(guard(photoPath(tid,slot),version),{method:'PUT',body,multipart:true,photo:true,deadline:120000}).then(data=>photoResult(data,tid,version))
+  }
+  const removePhoto = (tid,slot,version) => protectedGet(guard(photoPath(tid,slot),version),{method:'DELETE',photo:true}).then(data=>photoResult(data,tid,version))
+  const previewPhoto = (tid,slot) => protectedGet(photoPath(tid,slot),{image:true,deadline:60000})
   const updateRoute = (tid, version, body) => {
     if (!body || body.type !== 'LineString' || !Array.isArray(body.coordinates) || body.coordinates.length < 2 || body.coordinates.length > 5000 || body.coordinates.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)||Math.abs(p[0])>180||Math.abs(p[1])>90)) throw new AdminError('Invalid route coordinates.')
     return protectedGet(guard(`/admin/tours/${checkedId(tid)}/route`,version),{method:'PUT',body:{type:'LineString',coordinates:body.coordinates}}).then(data=>{
@@ -169,5 +190,5 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
     return data
   })
   const copyDraft = (id,version) => protectedGet(guard(`/admin/tours/${checkedId(id)}/copy-draft`,version),{method:'POST'}).then(data=>draftResult(data))
-  return Object.freeze({ login, logout, changeArchive, copyDraft, setPublication, updateRoute, createDraft, updateDraft, neighbourhoods, createStop, updateStop, reorderStops, setArchived, uploadAudio, previewAudio, isSignedIn: () => Boolean(token), tours: (limit = 25, offset = 0, includeArchived = false) => page('/admin/tours', limit, offset, includeArchived?'&include_archived=true':''), tour, purchases: (limit = 25, offset = 0) => page('/admin/purchases', limit, offset), audit: (limit = 25, offset = 0) => page('/admin/audit', limit, offset) })
+  return Object.freeze({ login, logout, uploadPhoto, removePhoto, previewPhoto, changeArchive, copyDraft, setPublication, updateRoute, createDraft, updateDraft, neighbourhoods, createStop, updateStop, reorderStops, setArchived, uploadAudio, previewAudio, isSignedIn: () => Boolean(token), tours: (limit = 25, offset = 0, includeArchived = false) => page('/admin/tours', limit, offset, includeArchived?'&include_archived=true':''), tour, purchases: (limit = 25, offset = 0) => page('/admin/purchases', limit, offset), audit: (limit = 25, offset = 0) => page('/admin/audit', limit, offset) })
 }

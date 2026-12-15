@@ -70,7 +70,7 @@ function useDialog(ref, active, onClose) {
 }
 
 // Shows the place photo (own file → pasted URL → Wikipedia); falls back to `fallback` (the emoji tile)
-function Photo({ slug, n = 0, fallback = null, shade = false, alt }) {
+function Photo({ slug, n = 0, fallback = null, shade = false, alt, managed, managedOnly = false }) {
   const { retry } = useOnline()
   const [srcs, setSrcs] = useState([])
   const [i, setI] = useState(0)
@@ -80,12 +80,13 @@ function Photo({ slug, n = 0, fallback = null, shade = false, alt }) {
     let live = true
     const key = n ? `${slug}-${n}` : slug
     setI(0); setLoaded(false); setDone(false)
+    if (managed) { setSrcs([managed, ...(managedOnly ? [] : [localPhoto(slug, n)])]); setDone(true); return () => { live = false } }
     setSrcs([localPhoto(slug, n), ...(REMOTE[key] ? [REMOTE[key]] : [])])
     const title = n === 0 && LOCAL_PHOTO_CREDITS[slug] ? null : (WIKI[slug] || [])[n]
     if (title) wikiImage(title).then(u => { if (!live) return; if (u) setSrcs(s => [...s, u.big, u.small]); setDone(true) })
     else setDone(true)
     return () => { live = false }
-  }, [slug, n, retry])
+  }, [slug, n, retry, managed, managedOnly])
   const exhausted = i >= srcs.length
   if (exhausted && done) return fallback
   return (
@@ -98,12 +99,12 @@ function Photo({ slug, n = 0, fallback = null, shade = false, alt }) {
 }
 
 // A shared photographic header that fades into the screen/sheet surface.
-function PhotoHero({ variant, slug, bg, fallback, scroll = 0, onBack, close = false }) {
+function PhotoHero({ variant, slug, bg, fallback, scroll = 0, onBack, close = false, managed, photoAlt }) {
   const reduced = useReducedMotion()
   return (
     <div className={cx('editorial-hero', variant + '-hero-wrap')} style={{ backgroundColor: bg }}>
       <div className="editorial-hero-image" style={{ transform: reduced ? 'none' : `translateY(${Math.min(24, scroll * .16)}px)` }}>
-        <Photo slug={slug} fallback={<span className="editorial-hero-fallback" aria-hidden="true">{fallback}</span>} />
+        <Photo slug={slug} managed={managed} alt={photoAlt} fallback={<span className="editorial-hero-fallback" aria-hidden="true">{fallback}</span>} />
       </div>
       <div className="editorial-hero-fade" aria-hidden="true" />
       <button type="button" className={cx('editorial-hero-back', close ? 'sheetclose' : variant + '-back')} aria-label={close ? 'Close' : 'Back'} onClick={onBack}>
@@ -715,7 +716,7 @@ function Sheet({ walk, onClose, onStart }) {
         {panel === 'detail' && (
           <div className={cls}>
             <div className="sheet-scroll">
-              <PhotoHero variant="sheet" slug={walk.neighbourhood} bg={walk.bg} fallback={walk.icon} onBack={() => close()} close />
+              <PhotoHero variant="sheet" slug={walk.neighbourhood} managed={walk.coverImage} photoAlt={walk.coverImage ? walk.t+' walk photograph' : undefined} bg={walk.bg} fallback={walk.icon} onBack={() => close()} close />
               <div className="sheet-intro"><h1 className="sheet-title">{walk.t}</h1><p className="sheet-sub">{walk.theme || 'Self-guided audio walk'}</p></div>
               <div className="sheet-facts">
                 <div className="sfact"><Ic i={Languages} size={18} /><div><div className="sk">Language</div><div className="sv">{walk.language}</div></div></div>
@@ -866,7 +867,7 @@ function Home({ go, openNb, openWalk }) {
                 onTouchStart={e => { moved.current = false; const p = e.touches[0]; if (p) startPoint.current = { x: p.clientX, y: p.clientY } }}
                 onClick={() => { if (moved.current) { moved.current = false; return } openFeatured(w) }}>
                 <div className="card-img" style={{ background: w.bg }}>
-                  <Photo slug={w.neighbourhood} fallback={<div className="card-icon">{w.icon}</div>} />
+                  <Photo slug={w.neighbourhood} managed={w.coverImage} alt={w.coverImage ? w.t+' walk photograph' : undefined} fallback={<div className="card-icon">{w.icon}</div>} />
                   <div className="card-tag">{w.previewOnly ? 'Coming soon' : w.theme || 'Audio walk'}</div>
                   {!w.previewOnly && <div className="card-price">{w.price}</div>}
                 </div>
@@ -980,7 +981,7 @@ function Explore({ go, openWalk }) {
                 <div key={w.id} className="explore-card stagger-item" role="button" tabIndex={0} style={{ animationDelay: Math.min(i, 5) * 35 + 'ms' }}
                   onClick={() => openWalk(w)} onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), openWalk(w))}>
                   <div className="explore-card-img" style={{ background: w.bg }}>
-                    <Photo slug={w.neighbourhood} fallback={<div className="explore-card-emoji">{w.icon}</div>} />
+                    <Photo slug={w.neighbourhood} managed={w.coverImage} alt={w.coverImage ? w.t+' walk photograph' : undefined} fallback={<div className="explore-card-emoji">{w.icon}</div>} />
                     <div className="explore-card-tag">{w.previewOnly ? "Coming soon" : w.theme || "Audio walk"}</div>
                   </div>
                   <div className="explore-card-body">
@@ -1044,7 +1045,7 @@ function WalkDetail({ walk: w, onBack, onStart }) {
   return (
     <Phone caption="Walk detail — parallax hero · audio sample" overlay={booking && <Sheet walk={w} onClose={() => setBooking(false)} onStart={onStart} />}>
       <div className={cx('screen detail-screen', !w.previewOnly && 'has-purchase')} onScroll={e => setScroll(e.currentTarget.scrollTop)}>
-        <PhotoHero variant="detail" slug={w.neighbourhood} bg={w.bg} fallback={w.icon} scroll={scroll} onBack={onBack} />
+        <PhotoHero variant="detail" slug={w.neighbourhood} managed={w.coverImage} photoAlt={w.coverImage ? w.t+' walk photograph' : undefined} bg={w.bg} fallback={w.icon} scroll={scroll} onBack={onBack} />
         <div className="detail-hero-content">
           <h1 className="detail-title">{w.t}</h1>
           <div className="detail-subtitle">{w.previewOnly ? 'Coming soon' : w.theme || 'Self-guided audio walk'}</div>
@@ -1055,6 +1056,14 @@ function WalkDetail({ walk: w, onBack, onStart }) {
         </div>
         <section className="detail-section walk-overview"><h2>About this walk</h2><p>{w.overview || w.desc}</p></section>
         <RecommendedTimes walk={w} />
+        {!!w.galleryImages?.length && <section className="detail-section">
+          <h2>Photos</h2>
+          <div className="gallery-strip">{w.galleryImages.map((url,i) => (
+            <div className="gallery-thumb" key={url} style={{background:w.bg}}>
+              <Photo slug={w.neighbourhood} managed={url} managedOnly alt={w.t+' photograph '+(i+1)} fallback={<span>Photo unavailable</span>} />
+            </div>
+          ))}</div>
+        </section>}
         {w.previewOnly ? <div className="preview-notice" role="status">This walk is in preparation. Booking and navigation will become available when its route and audio are ready.</div> : <>
         {(!LIVE || realSample) && <div className="detail-section">
           <div className="detail-sect-label">Listen to a sample</div>
@@ -1071,7 +1080,7 @@ function WalkDetail({ walk: w, onBack, onStart }) {
           </div>
         </div>}
 
-        <div className="detail-section">
+        {!LIVE && <div className="detail-section">
           <div className="detail-sect-label">Photos</div>
           <div className="gallery-strip">
             {[w.bg, '#B8A898', '#A28D6E', '#2E2520'].map((bg, i) => (
@@ -1080,7 +1089,7 @@ function WalkDetail({ walk: w, onBack, onStart }) {
               </div>
             ))}
           </div>
-        </div>
+        </div>}
 
         <div className="detail-section">
           <div className="detail-sect-label">What's included</div>
@@ -1218,7 +1227,7 @@ function Bookings({ go, startWalk }) {
               <div key={b.id} className={cx('ticket-card', tab === 'past' && 'past', open[b.id] && 'expanded', collapsing === b.id && 'collapsing')}>
                 <div className="ticket-top" {...press(() => setOpen(o => ({ ...o, [b.id]: !o[b.id] })))} aria-expanded={!!open[b.id]}>
                   <div className="ticket-thumb" style={{ background: b.bg }}>
-                    <Photo slug={b.neighbourhood.toLowerCase().replace(/\s+/g, '-')} fallback={b.icon} />
+                    <Photo managed={walks.find(w=>w.id===b.tourId)?.coverImage || b.walk?.coverImage} slug={b.neighbourhood.toLowerCase().replace(/\s+/g, '-')} fallback={b.icon} />
                   </div>
                   <div className="ticket-info">
                     <div className="ticket-walk-name">{b.walkName}</div>
@@ -1320,7 +1329,7 @@ function Neighbourhood({ nb, go, openWalk }) {
             : list.map((w, i) => (
               <div key={w.id} className="nb-walk-row stagger-item" style={{ animationDelay: i * 60 + 'ms' }} {...press(() => openWalk(w), `${w.t}, ${w.previewOnly ? "coming soon" : w.meta + ", " + w.price}`)}>
                 <div className="nb-walk-thumb" style={{ background: w.bg }}>
-                  <Photo slug={w.neighbourhood} fallback={w.icon} />
+                  <Photo slug={w.neighbourhood} managed={w.coverImage} alt={w.coverImage ? w.t+' walk photograph' : undefined} fallback={w.icon} />
                 </div>
                 <div><div className="nb-walk-name">{w.t}</div><div className="nb-walk-meta">{w.previewOnly ? "Coming soon" : w.meta}</div></div>
                 {!w.previewOnly && <div className="nb-walk-price">{w.price}</div>}

@@ -11,6 +11,7 @@ from app.dependencies import get_current_user, get_current_user_optional
 from app.models import Neighbourhood, Purchase, Stop, Tour, TourLike, TourRating, TourSession, User
 from app.schemas.tour import StopPreview, StopWithAudio, TourDetail, TourListItem, TourPackage
 from app.services.catalog import rating_stats, to_list_items
+from app.services.images import catalog_photo_url
 from app.services.content_versions import capture_current, get_manifest
 
 router = APIRouter(prefix="/tours", tags=["tours"])
@@ -176,12 +177,16 @@ async def get_tour(
         if tour.archived_at is not None or not tour.coming_soon:
             raise _api_error(404, "TOUR_NOT_FOUND", "Tour not found.")
         # An advertised draft exposes only catalogue metadata.
-        return TourDetail.model_validate(tour).model_copy(update={"status": "not_purchased", "start_point": None, "preview_audio_title": None})
+        return TourDetail.model_validate(tour).model_copy(update={"status": "not_purchased", "start_point": None, "preview_audio_title": None,
+            "cover_image": catalog_photo_url(tour.cover_image),
+            "gallery_images": [catalog_photo_url(photo) for photo in tour.gallery_images]})
     status_ = await _user_status_for_tour(db, current_user, tour)
     like_count = await _like_count(db, tour.id)
     stops = (await db.execute(select(Stop).where(Stop.tour_id == tour.id, Stop.archived_at.is_(None)).order_by(Stop.order_index))).scalars().all()
 
     detail = TourDetail.model_validate(tour)
+    detail.cover_image = catalog_photo_url(tour.cover_image)
+    detail.gallery_images = [catalog_photo_url(photo) for photo in tour.gallery_images]
     detail.status = status_
     detail.like_count = like_count
     detail.stop_count = len(stops)

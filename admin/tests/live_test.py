@@ -2,6 +2,8 @@
 Run via scripts/ci-browser.sh live. Never use real admin credentials.
 """
 import os
+import io
+from PIL import Image
 from playwright.sync_api import sync_playwright, expect
 from stop_audio_fixture import MP3
 
@@ -143,6 +145,34 @@ with sync_playwright() as p:
     expect(pg.get_by_text('Version 13 · Draft',exact=False)).to_be_visible()
     expect(btn('Edit draft details')).to_have_count(0)
     print('PASS: authenticated rehearsal, controlled first publication and history-safe withdrawal')
+    # A distinct private draft for photo CRUD; do not alter the earlier fixture.
+    btn('Close details').click()
+    btn('New draft').click()
+    field('Walk name').fill('CI private photo draft')
+    field('Description').fill('Disposable photo upload regression.')
+    field('Free walk').check()
+    btn('Save draft').click()
+    expect(pg.get_by_role('heading',name='CI private photo draft',exact=True)).to_be_visible(timeout=20000)
+    btn('Manage walk photos').click()
+    for label, color in [('Cover photo','green'),('Gallery photo 1','blue')]:
+        card=pg.locator('.photo-editor-card').filter(has=pg.get_by_role('heading',name=label,exact=True))
+        image=io.BytesIO()
+        Image.new('RGB',(64,48),color).save(image,format='PNG')
+        card.get_by_label('Choose '+label).set_input_files({'name':'ci-photo.png','mimeType':'image/png','buffer':image.getvalue()})
+        pg.once('dialog',lambda d:d.accept())
+        card.get_by_role('button',name='Upload photo',exact=True).click()
+        saved('Photo saved.')
+        card.get_by_role('button',name='Preview photo',exact=True).click()
+        expect(card.locator('img.admin-photo-preview')).to_be_visible(timeout=20000)
+        pg.wait_for_function("document.querySelector('.admin-photo-preview')?.naturalWidth > 0")
+    cover=pg.locator('.photo-editor-card').filter(has=pg.get_by_role('heading',name='Cover photo',exact=True))
+    pg.once('dialog',lambda d:d.accept())
+    cover.get_by_role('button',name='Remove photo',exact=True).click()
+    saved('Photo removed.')
+    expect(cover.get_by_text('No photo yet',exact=True)).to_be_visible()
+    btn('Close photo editor').click()
+    expect(pg.get_by_role('heading',name='CI private photo draft',exact=True)).to_be_visible()
+    print('PASS: private walk cover and gallery upload, authenticated JPEG preview, and removal')
     assert pg.evaluate('localStorage.length===0 && sessionStorage.length===0')
     pg.get_by_role('button',name='Sign out').click()
     expect(pg.get_by_role('button',name='Sign in',exact=True)).to_be_enabled()
