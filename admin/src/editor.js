@@ -132,3 +132,67 @@ export function routeBounds(points){
   const left=Math.max(-180,Math.min(180-x,center[0]-x/2)),bottom=Math.max(-90,Math.min(90-y,center[1]-y/2))
   return {left,bottom,x,y}
 }
+
+// Match narrations explicitly, not from filename ordering. Limit a batch to the
+// default server upload allowance (the server may enforce a stricter quota).
+export const MAX_NARRATION_BATCH = 20
+export function narrationFiles(files, activeCount) {
+  const selected = Array.from(files || [])
+  if (!selected.length || selected.length > Math.min(MAX_NARRATION_BATCH, activeCount)) throw Error('Choose between one and ' + Math.min(MAX_NARRATION_BATCH, activeCount) + ' MP3 files.')
+  const names = new Set()
+  for (const file of selected) {
+    if (!(file instanceof Blob) || !file.size || file.size > 25 * 1024 * 1024 || !/\.mp3$/i.test(file.name || '')) throw Error('Each file must be a nonempty MP3 no larger than 25 MB.')
+    const name = file.name.toLowerCase()
+    if (names.has(name)) throw Error('Duplicate filenames are not allowed. Rename the files so each recording can be identified.')
+    names.add(name)
+  }
+  return selected.map(file => ({ file, stopId: '' }))
+}
+
+export function narrationPlan(tour, rows) {
+  if (tour?.is_published !== false || tour.draft_editable !== true || tour.archived_at || !UUID.test(tour.id || '') || !Number.isSafeInteger(tour.content_version) || tour.content_version < 1) throw Error('Only an editable, unpublished draft can receive narrations.')
+  const active = new Map(tour.stops.filter(s => !s.archived_at).map(s => [s.id, s]))
+  narrationFiles(rows.map(r => r.file), active.size)
+  const assigned = new Set()
+  return rows.map(({file, stopId}) => {
+    const stop = active.get(stopId)
+    if (!stop || !UUID.test(stopId)) throw Error('Assign every file to an active stop.')
+    if (assigned.has(stopId)) throw Error('Assign only one file to each stop.')
+    assigned.add(stopId)
+    return {file, stopId, stopName: stop.name, replace: Boolean(stop.audio_filename)}
+  })
+}
+
+// Every upload is its own guarded mutation. Verify exact version increment
+// AND attachment before continuing. Partial success is intentionally retained,
+// never rolled back or silently retried on an uncertain response.
+export const uploadNarrationBatch = async (tour, rows, { upload, refresh, isCurrent = () => true, onUpdate = () => {} }) => {
+  const plan = narrationPlan(tour, rows)
+  let latest = tour, confirmed = 0
+  const ensure = () => { if (!isCurrent()) throw Error('Admin session or editor changed. Reopen the walk to inspect the server state.') }
+  try {
+    for (const [index, item] of plan.entries()) {
+      ensure()
+      const version = latest.content_version
+      const currentStop = latest.stops.find(s => s.id === item.stopId && !s.archived_at)
+      if (!currentStop || latest.draft_editable !== true || latest.is_published !== false || latest.archived_at) throw Error('The draft or stop changed. Reopen the walk.')
+      onUpdate({index, status:'uploading', confirmed, tour:latest})
+      const result = await upload(latest.id, item.stopId, version, item.file)
+      ensure()
+      if (!result || result.id !== item.stopId || result.archived_at || typeof result.audio_filename !== 'string' || !result.audio_filename || result.audio_filename === currentStop.audio_filename) throw Error('The new audio attachment could not be confirmed.')
+      const next = await refresh(latest.id)
+      ensure()
+      const saved = next?.stops?.find(s => s.id === item.stopId && !s.archived_at)
+      if (next?.id !== latest.id || next.content_version !== version + 1 || next.draft_editable !== true || next.is_published !== false || next.archived_at || saved?.audio_filename !== result.audio_filename) throw Error('The draft changed or the new attachment could not be confirmed.')
+      latest = next
+      confirmed++
+      onUpdate({index, status:'saved', confirmed, tour:latest})
+    }
+    return {tour:latest, confirmed}
+  } catch (error) {
+    // Keep already-confirmed rows visible, and flag the attempted row as
+    // unconfirmed even when the server may in fact have committed it.
+    if (isCurrent()) onUpdate({index:confirmed, status:'unconfirmed', confirmed, tour:latest})
+    throw Object.assign(new Error(error?.message || 'Upload could not be confirmed.'), {confirmed})
+  }
+}
