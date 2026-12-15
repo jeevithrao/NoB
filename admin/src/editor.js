@@ -166,7 +166,7 @@ export function narrationPlan(tour, rows) {
 // Every upload is its own guarded mutation. Verify exact version increment
 // AND attachment before continuing. Partial success is intentionally retained,
 // never rolled back or silently retried on an uncertain response.
-export async function uploadNarrationBatch(tour, rows, { upload, refresh, isCurrent = () => true, onUpdate = () => {} }) {
+export const uploadNarrationBatch = async (tour, rows, { upload, refresh, isCurrent = () => true, onUpdate = () => {} }) => {
   const plan = narrationPlan(tour, rows)
   let latest = tour, confirmed = 0
   const ensure = () => { if (!isCurrent()) throw Error('Admin session or editor changed. Reopen the walk to inspect the server state.') }
