@@ -15,6 +15,7 @@ from copy import deepcopy
 import re
 import secrets
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse
@@ -40,6 +41,7 @@ from app.schemas.neighbourhood import NeighbourhoodCreate, NeighbourhoodOut, Nei
 from app.schemas.purchase import PurchaseOut
 from app.schemas.tour import StopCreate, StopOut, TourCreate, TourDetail, TourUpdate
 from app.services import audit, notifications
+from app.services.images import managed_photo, save_photo
 from app.services.uploads import UploadRejected, save_mp3
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(get_current_admin)])
@@ -294,6 +296,8 @@ async def get_tour_full(tour_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     return AdminTourFull(
         **summary.model_dump(exclude={"stop_count"}),
         description=tour.description,
+        cover_image=tour.cover_image,
+        gallery_images=tour.gallery_images,
         neighbourhood_id=tour.neighbourhood_id,
         duration_min=tour.duration_min,
         distance_km=tour.distance_km,
@@ -705,6 +709,81 @@ async def preview_stop_audio(
     if os.path.getsize(path) > settings.MAX_AUDIO_UPLOAD_BYTES:
         raise _api_error(413, "FILE_TOO_LARGE", "Narration exceeds the preview size limit.")
     return FileResponse(path, media_type="audio/mpeg", headers={"Cache-Control": "private, no-store"})
+
+
+# Photos use sequential gallery slots; deletion compacts the gallery.
+PhotoSlot = Literal["cover", "gallery-1", "gallery-2", "gallery-3"]
+
+
+def _photo_at(tour: Tour, slot: PhotoSlot) -> str | None:
+    if slot == "cover":
+        return tour.cover_image
+    index = int(slot[-1]) - 1
+    return tour.gallery_images[index] if index < len(tour.gallery_images) else None
+
+
+def _set_photo(tour: Tour, slot: PhotoSlot, value: str | None) -> None:
+    if slot == "cover":
+        tour.cover_image = value
+        return
+    index = int(slot[-1]) - 1
+    gallery = list(tour.gallery_images)
+    if index > len(gallery) or (index == len(gallery) and value is None):
+        raise _api_error(422, "INVALID_PHOTO_SLOT", "Fill gallery slots in order.")
+    if value is None:
+        gallery.pop(index)
+    elif index == len(gallery):
+        gallery.append(value)
+    else:
+        gallery[index] = value
+    tour.gallery_images = gallery
+
+
+@router.put("/tours/{tour_id}/photos/{slot}", response_model=AdminTourFull)
+async def upload_walk_photo(tour_id: uuid.UUID, slot: PhotoSlot, request: Request,
+                            draft_version: int = Query(ge=1), file: UploadFile = File(...),
+                            db: AsyncSession = Depends(get_db), admin: User = Depends(get_current_admin)):
+    await throttle(f"admin-upload:{admin.id}", settings.ADMIN_UPLOAD_LIMIT_PER_MINUTE)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
+    if slot != "cover" and int(slot[-1]) - 1 > len(tour.gallery_images):
+        raise _api_error(422, "INVALID_PHOTO_SLOT", "Fill gallery slots in order.")
+    previous = _photo_at(tour, slot)
+    try:
+        stored, size = await save_photo(file, tour_id)
+    except UploadRejected as exc:
+        raise _api_error(exc.status_code, exc.code, exc.message) from exc
+    _set_photo(tour, slot, stored)
+    _bump(tour)
+    audit.record(db, admin, request, "tour.photo.upload", "tour", tour.id, slot=slot, size_bytes=size, replaced=previous)
+    await db.commit()
+    return await get_tour_full(tour_id, db)
+
+
+@router.delete("/tours/{tour_id}/photos/{slot}", response_model=AdminTourFull)
+async def remove_walk_photo(tour_id: uuid.UUID, slot: PhotoSlot, request: Request,
+                            draft_version: int = Query(ge=1), db: AsyncSession = Depends(get_db),
+                            admin: User = Depends(get_current_admin)):
+    await _write_limit(admin)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
+    previous = _photo_at(tour, slot)
+    if not previous:
+        raise _api_error(404, "PHOTO_NOT_FOUND", "No photo is attached.")
+    _set_photo(tour, slot, None)
+    _bump(tour)
+    audit.record(db, admin, request, "tour.photo.remove", "tour", tour.id, slot=slot, removed=previous)
+    await db.commit()  # immutable files can be shared by copies; retain them
+    return await get_tour_full(tour_id, db)
+
+
+@router.get("/tours/{tour_id}/photos/{slot}", response_class=FileResponse,
+            responses={200: {"content": {"image/jpeg": {}}}})
+async def preview_walk_photo(tour_id: uuid.UUID, slot: PhotoSlot, db: AsyncSession = Depends(get_db)):
+    tour = await _get_tour(db, tour_id)
+    value = _photo_at(tour, slot)
+    path = resolve_media_file(f"images/{value}") if managed_photo(value) else None
+    if path is None:
+        raise _api_error(404, "PHOTO_NOT_FOUND", "No managed photo is attached.")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
 
 
 # ---------------------------------------------------------------- legacy upload (kept for the seed/CLI flow)

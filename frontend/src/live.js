@@ -2,6 +2,7 @@
 // With it, `hydrate*` fetch from the API and swap the contents of the SAME arrays the screens already import,
 // so the screen code stays almost untouched. Screens re-render because App bumps a version after each hydrate.
 import { createApi, formatPrice } from './api'
+import { managedPhoto, managedGallery } from './managed-photos.js'
 import { scopedAudioKey, commitDownload } from './download-store.js'
 import { readOutbox, appendOutbox, drainOutbox, checkSession } from './walk-outbox.js'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
@@ -41,6 +42,8 @@ export function toWalk(t, d = {}, i = 0) {
   const x = { ...t, ...d }
   const hood = x.neighbourhood || {}
   return {
+    coverImage: managedPhoto(x.cover_image, import.meta.env.VITE_API_URL),
+    galleryImages: managedGallery(x.gallery_images, import.meta.env.VITE_API_URL),
     id: x.id, icon: hood.emoji, t: x.name, tag: hood.name, neighbourhood: hood.slug,
     meta: [x.distance_km!=null?x.distance_km+" km":null,x.duration_min!=null?x.duration_min+" min":null].filter(Boolean).join(" · "), bg: BGS[i % BGS.length],
     price: formatPrice(x.price_paise), pricePaise: x.price_paise, free: x.is_free,

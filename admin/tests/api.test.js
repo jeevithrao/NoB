@@ -23,3 +23,18 @@ test('no invalid IDs or pagination passed to API',async()=>{const {api,calls}=fi
 test('invalid list and detail response rejected',async()=>{const {api}=fixture({'/admin/audit':()=>res({}),[`/admin/tours/${ID}`]:()=>res({id:ID})});await signIn(api);await assert.rejects(api.audit(),/Invalid list/);await assert.rejects(api.tour(ID),/Invalid tour/)})
 test('HTTPS required for nonlocal API and no URL credentials allowed',()=>{for(const base of ['http://example.test','https://user:pass@example.test','https://example.test?x=y'])assert.throws(()=>createAdminApi({base,deviceId:'test'}));assert.doesNotThrow(()=>createAdminApi({base:'https://example.test/api',deviceId:'test'}))})
 test('new client has no remembered login',async()=>{const {api}=fixture();await signIn(api);assert.equal(fixture().api.isSignedIn(),false)})
+
+test('photo mutations are version-guarded, authenticated, and preview uses JPEG bytes',async()=>{
+  const path=`/admin/tours/${ID}/photos/cover`
+  const {api,calls}=fixture({[path]: opt=> opt.method==='GET'?new Response(new Uint8Array([255,216,255,217]),{headers:{'Content-Type':'image/jpeg'}}):res({id:ID,is_published:false,content_version:3,cover_image:opt.method==='DELETE'?null:'tours/test.jpg',gallery_images:[]})})
+  await signIn(api)
+  const file=new File(['photo'],'example.png',{type:'image/png'})
+  const data=await api.uploadPhoto(ID,'cover',2,file)
+  assert.equal(data.content_version,3);assert.equal(calls.at(-1).opt.method,'PUT');assert.equal(calls.at(-1).opt.headers.Authorization,`Bearer ${token}`);assert.ok(calls.at(-1).opt.body instanceof FormData)
+  assert.equal(calls.at(-1).opt.headers['Content-Type'],undefined)
+  const blob=await api.previewPhoto(ID,'cover');assert.equal(blob.type,'image/jpeg')
+  assert.equal((await api.removePhoto(ID,'cover',2)).cover_image,null)
+  assert.throws(()=>api.uploadPhoto(ID,'../cover',2,file),/Invalid photo slot/)
+  assert.throws(()=>api.uploadPhoto(ID,'cover',2,new File(['bad'],'file.svg')),/Choose a JPEG/)
+  await assert.rejects(api.uploadPhoto(ID,'cover',3,file),/could not be confirmed/)
+})
