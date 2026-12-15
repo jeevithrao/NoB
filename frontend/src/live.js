@@ -2,6 +2,7 @@
 // With it, `hydrate*` fetch from the API and swap the contents of the SAME arrays the screens already import,
 // so the screen code stays almost untouched. Screens re-render because App bumps a version after each hydrate.
 import { createApi, formatPrice } from './api'
+import { forgetResume, loginBinding, sameBinding } from './offline-recovery.js'
 import { scopedAudioKey, commitDownload } from './download-store.js'
 import { readOutbox, appendOutbox, drainOutbox, checkSession } from './walk-outbox.js'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
@@ -73,7 +74,7 @@ export async function hydrateCatalog() {
   })).filter(r => r.text))
 }
 
-export const profile = { user: null, stats: null }
+export const profile = { user: null, stats: null, offlineRecovery: null }
 
 // Per-user data: bookings, passport, notifications, profile + stats. Requires a signed-in user.
 export async function hydrateUser() {
@@ -109,7 +110,8 @@ export async function hydrateUser() {
 
 export function clearUserData() {
   swap(bookingsData.upcoming, []); swap(bookingsData.past, []); swap(passportSlots, []); swap(notificationsData, [])
-  profile.user = null; profile.stats = null
+  profile.user = null; profile.stats = null; profile.offlineRecovery = null
+  if (LIVE) forgetResume(localStorage)
 }
 
 export function downloadJson(data, name) {
@@ -132,7 +134,7 @@ export const lastWalk = { summary: null }
 // freshly signed URL still hits it) and hand back playable blob URLs. This fixes two things at once:
 // signed URLs expire after an hour but a walk can run longer, and the walk works with no signal.
 export const releaseAudio = audio => Object.values(audio || {}).forEach(url => URL.revokeObjectURL(url))
-export async function prepareAudio(stops, onProgress = () => {}, { owner, tourId, contentVersion } = {}) {
+export async function prepareAudio(stops, onProgress = () => {}, { owner, tourId, contentVersion, cacheOnly = false } = {}) {
   const store = typeof caches !== 'undefined' ? await caches.open('nob-audio-v1').catch(() => null) : null
   if (!store && contentVersion != null) throw Object.assign(new Error('Offline audio storage is unavailable. Free some space or use a supported browser.'), { nob: true })
   const out = {}
@@ -143,6 +145,7 @@ export async function prepareAudio(stops, onProgress = () => {}, { owner, tourId
       const key = scopedAudioKey(url, owner, tourId, contentVersion)
       let res = store ? await store.match(key) : null
       if (!res) {
+        if (cacheOnly) throw Object.assign(new Error('The saved audio is missing. Reconnect to download this walk again.'), { nob: true })
         let net
         try { net = await fetch(url) } catch (e) { throw Object.assign(new Error(`Can't download the audio for "${s.n}". Check your connection and try again.`), { nob: true, network: true }) }
         if (!net.ok) throw Object.assign(new Error(net.status === 404
@@ -226,6 +229,7 @@ export const loadPackage = tourId => lsGet(pkgKey(tourId))
 export const dropPackage = async tourId => {
   const owner = profile.user?.id, pkg = loadPackage(tourId)
   lsSet(pkgKey(tourId), null)
+  if (owner) forgetResume(localStorage, owner, tourId)
   // Versioned keys belong to a specific walker, tour and content version.
   // Legacy URL-only cache entries may be shared: do not delete them here.
   if (owner && pkg?.contentVersion != null) {
@@ -236,7 +240,7 @@ export const isNetworkError = e => !!e && !e.status && (e instanceof TypeError |
 
 export const getPending = () => readOutbox(localStorage, profile.user?.id)
 export function addPending(tourId, sessionId, events, completed = false, contentVersion = null, owner = profile.user?.id) {
-  if (!owner || profile.user?.id !== owner) throw Object.assign(new Error('Account changed; progress is retained for the original walker.'), {nob:true})
+  if (!owner || profile.user?.id !== owner || (profile.offlineRecovery && !sameBinding(profile.offlineRecovery, loginBinding(localStorage)))) throw Object.assign(new Error('Account changed; progress is retained for the original walker.'), {nob:true})
   return appendOutbox(localStorage, owner, {tourId,sessionId,contentVersion}, events, completed)
 }
 
@@ -246,21 +250,45 @@ export function syncPending() {
   const owner = profile.user?.id
   if (!LIVE || !owner || !api.isSignedIn()) return Promise.resolve(null)
   if (syncing.has(owner)) return syncing.get(owner)
-  const run = () => drainOutbox({
-    storage:localStorage,owner,isCurrent:()=>profile.user?.id===owner&&api.isSignedIn(),
-    start:(id,version)=>api.sessions.start(id,version),
-    send:(sid,events)=>api.sessions.sendEvents(sid,events.map(e=>({...e,at:new Date(e.at)}))),
-    complete:sid=>api.sessions.complete(sid),summary:sid=>api.sessions.summary(sid),
-    onProgress:(p,session)=>{
-      const pkg=loadPackage(p.tourId)
-      if(pkg && pkg.sessionId===p.sessionId)savePackage(p.tourId,{...pkg,sessionVersion:session.content_version??null},session,owner)
-    },
-    onComplete:async(p,result)=>{
-      const pkg=loadPackage(p.tourId)
-      if(pkg?.sessionId===p.sessionId)await dropPackage(p.tourId)
-      if(profile.user?.id===owner)lastWalk.summary=result
-    },
-  })
+  const recovery = profile.offlineRecovery
+  const isCurrent = () => profile.user?.id===owner && api.isSignedIn()
+    && (!recovery || sameBinding(recovery, loginBinding(localStorage)))
+  const run = async () => {
+    if (!navigator.onLine) throw Object.assign(new Error('Offline; progress is saved.'), { network: true, nob: true })
+    if (recovery) {
+      // Never trust decoded JWT claims or local state as server authorization.
+      if (!isCurrent()) throw Object.assign(new Error('Sign in again to sync your saved progress.'), { nob: true })
+      const me = await api.me.profile()
+      if (!isCurrent() || me.id !== owner || me.consent_required) throw Object.assign(new Error('Reconnect and sign in or accept the current terms before syncing.'), { nob: true })
+      const pending = readOutbox(localStorage, owner)
+      if (!pending) return null
+      if (pending.tourId !== recovery.walk.id || pending.sessionId !== recovery.sessionId || pending.contentVersion !== recovery.contentVersion) throw Object.assign(new Error('Saved progress no longer matches the authorized walk. Contact support.'), { nob: true })
+      const summary = await api.sessions.summary(pending.sessionId)
+      if (summary.session_id !== pending.sessionId || summary.tour_id !== pending.tourId || (summary.completed && (!pending.completed || pending.events.length))) throw Object.assign(new Error('The authorized walk has changed. Progress remains saved.'), { nob: true })
+      if (!summary.completed) {
+        // Revalidate ownership and the server-pinned manifest without starting
+        // a new session or downloading any signed media.
+        const authorized = await api.tours.package(pending.tourId)
+        if (authorized.tour_id !== pending.tourId || authorized.content_version !== pending.contentVersion) throw Object.assign(new Error('The authorized walk version has changed. Progress remains saved.'), { nob: true })
+      }
+      if (!isCurrent()) throw Object.assign(new Error('Account changed; saved progress was retained.'), { nob: true })
+    }
+    return drainOutbox({
+      storage:localStorage,owner,isCurrent,
+      start:(id,version)=>api.sessions.start(id,version),
+      send:(sid,events)=>api.sessions.sendEvents(sid,events.map(e=>({...e,at:new Date(e.at)}))),
+      complete:sid=>api.sessions.complete(sid),summary:sid=>api.sessions.summary(sid),
+      onProgress:(p,session)=>{
+        const pkg=loadPackage(p.tourId)
+        if(pkg && pkg.sessionId===p.sessionId)savePackage(p.tourId,{...pkg,sessionVersion:session.content_version??null},session,owner)
+      },
+      onComplete:async(p,result)=>{
+        const pkg=loadPackage(p.tourId)
+        if(pkg?.sessionId===p.sessionId)await dropPackage(p.tourId)
+        if(profile.user?.id===owner)lastWalk.summary=result
+      },
+    })
+  }
   // Web Locks serializes drains across tabs where supported. Appends are synchronous
   // localStorage updates; simultaneous writers in different tabs remain unsupported.
   const task=(globalThis.navigator?.locks ? navigator.locks.request('nob-sync-'+owner,run) : run()).finally(()=>syncing.delete(owner))
