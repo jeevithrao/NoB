@@ -1,5 +1,5 @@
 """Go-to-start gate, street routing and the welcome screen.
-Needs API :8000 (mock payments, audio generated) and the frontend (npm run dev) on :5173 with VITE_API_URL=http://localhost:8000.
+Needs API :8000 (mock payments, audio generated) and the frontend (npm run dev) on :5173 with VITE_API_URL=http://localhost:8000 and a test VITE_ROUTER_URL=https://routing.openstreetmap.de/routed-foot/route/v1/foot (intercepted below).
 The routing service is faked, so this proves our wiring, not the real OSM router.   python3 frontend/e2e/start_gate.py
 """
 import json, os, random, subprocess, time
@@ -16,7 +16,7 @@ def fake_router(route):
     mid = [(line[0][0] + line[-1][0]) / 2 + 0.002, (line[0][1] + line[-1][1]) / 2]   # a bend, so it is visibly not straight
     line = [line[0], mid] + line[1:]
     route.fulfill(status=200, content_type='application/json', headers={'access-control-allow-origin': '*'},
-                  body=json.dumps({'routes': [{'distance': 1500, 'geometry': {'coordinates': line}}]}))
+                  body=json.dumps({'code': 'Ok', 'routes': [{'distance': 3000, 'geometry': {'type': 'LineString', 'coordinates': line}}]}))
 def sessions():
     # Supply test database credentials explicitly via E2E_PGPASSWORD,
     # PGPASSWORD, or the local PostgreSQL password file; no embedded password.
@@ -66,7 +66,7 @@ with sync_playwright() as p:
     ok('tapping Start begins the walk player', True)
     ok('session created on the server only now', sessions() == 1)
     pg.wait_for_timeout(2500)
-    ok('whole-tour route requested for the walk map', len(hits) >= 2)
+    ok('active walk uses only its saved guide (no new routing request)', len(hits) == 1)
     pg.screenshot(path='/tmp/gate_walk.png')
     # returning visitor: logged out device lands on Welcome, not on the intro
     ctx2 = br.new_context(**p.devices['Pixel 7']); pg2 = ctx2.new_page()

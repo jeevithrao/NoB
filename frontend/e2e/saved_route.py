@@ -75,6 +75,14 @@ with sync_playwright() as p:
         expect(ticket).to_have_count(1,timeout=20000)
         ticket.locator('.ticket-top').click()
         ticket.get_by_role('button',name='Start walk',exact=True).click()
+        # Exercise weak GPS at the true start before allowing confirmed arrival.
+        ctx.set_geolocation({'latitude':start_lat,'longitude':start_lng,'accuracy':120})
+        expect(pg.get_by_text('GPS accuracy is low. Confirm only if you are at the starting point.',exact=True)).to_be_visible(timeout=15000)
+        expect(pg.get_by_role('button',name='Start walk',exact=True)).to_have_count(0)
+        expect(pg.get_by_role('button',name="I'm at the start",exact=True)).to_be_visible()
+        ctx.set_geolocation({'latitude':start_lat+0.000001,'longitude':start_lng,'accuracy':3})
+        expect(pg.get_by_role('button',name='Start walk',exact=True)).to_be_visible(timeout=15000)
+        tile_hits.clear()
         pg.get_by_role('button',name='Start walk',exact=True).click(timeout=30000)
         active=pg.get_by_role('region',name='Walk map',exact=True)
         expect(active).to_be_visible(timeout=30000)
@@ -84,7 +92,10 @@ with sync_playwright() as p:
             expect(active.get_by_text('Offline map · labels unavailable',exact=True)).to_be_visible(timeout=60000)
             expect(active.locator('.maplibregl-canvas')).to_have_count(1)
             expect(active.locator('.nob-vector-stop')).to_have_count(2)
+            # A slow vector startup can outlive the previous GPS fix. Refresh it.
+            ctx.set_geolocation({'latitude':start_lat+0.000002,'longitude':start_lng,'accuracy':3})
             expect(active.locator('.nob-vector-user')).to_have_count(1)
+            assert not tile_hits,tile_hits
             expect(active.get_by_text('© OpenStreetMap contributors',exact=True)).to_be_visible()
             expect(pg.locator('audio')).to_have_attribute('src',__import__('re').compile(r'^blob:'))
             pg.wait_for_function("document.querySelector('audio').readyState>=2",timeout=30000)
@@ -114,7 +125,14 @@ with sync_playwright() as p:
         active.get_by_role('button',name='Fit whole route').click()
         if vector:
             expect(active).to_have_attribute('data-map-mode','offline-vector')
+            ctx.set_geolocation({'latitude':start_lat+0.000003,'longitude':start_lng,'accuracy':3})
             active.get_by_role('button',name='Centre on my location').click()
+            # Being near the next stop with poor accuracy must not skip the story.
+            ctx.set_geolocation({'latitude':route['coordinates'][-1][1],'longitude':route['coordinates'][-1][0],'accuracy':120})
+            expect(pg.get_by_text('GPS accuracy is low · Use Next stop when you arrive',exact=True)).to_be_visible(timeout=15000)
+            expect(active.locator('.nob-vector-stop.now')).to_have_text('1')
+            expect(active.get_by_role('button',name='Centre on my location')).to_be_disabled()
+            expect(active.locator('.nob-vector-user')).to_have_count(0)
             ctx.set_geolocation({'latitude':route['coordinates'][-1][1],'longitude':route['coordinates'][-1][0],'accuracy':3})
             expect(active.locator('.nob-vector-stop.now')).to_have_text('2',timeout=30000)
             pg.wait_for_function("document.querySelector('audio').readyState>=2",timeout=30000)
