@@ -41,3 +41,14 @@ th,td{padding:.9rem .8rem}th{background:#F0F4ED;font-weight:600}.text-button{col
 .notice,.blockers{border-radius:12px}.notice.error,.blockers{background:#F7E9E1;color:#804034}.stop-row,.route-canvas,.walker-rehearsal{border-radius:16px;border-color:var(--border);background:var(--paper)}
 .catalogue-actions{margin:1rem 0}.danger{color:#804034;border-color:#D6A79C}
 @media(max-width:700px){.dashboard{grid-template-columns:minmax(0,1fr)}.sidebar{padding:1rem;border-right:0;border-bottom:1px solid var(--border)}.brand{display:flex;align-items:center;gap:1rem}.brand img{max-width:130px}.panel{padding:.8rem}.summary>div{padding:.8rem}th,td{padding:.65rem .5rem}}
+
+/* Narration assignment: use the same calm palette and spacious draft controls. */
+.narration-batch{display:grid;gap:1rem;min-width:0}
+.narration-batch-list{list-style:none;padding:0;margin:0;display:grid;gap:.65rem}
+.narration-batch-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) minmax(92px,auto);gap:.8rem;align-items:center;padding:1rem;border:1px solid var(--border);border-radius:16px;background:var(--paper)}
+.batch-file{min-width:0;overflow-wrap:anywhere}.batch-file button{margin-top:.5rem;min-height:44px}
+.batch-state{font-size:.8rem;font-weight:650;color:var(--stone);overflow-wrap:anywhere}
+.batch-state.saved{color:var(--ink)}.batch-state.unconfirmed{color:var(--rust)}
+.batch-progress{display:grid;gap:.45rem;padding:.8rem 0}.batch-progress progress{width:100%;height:.7rem;accent-color:var(--rust)}
+.batch-preview{padding:.8rem;border:1px solid var(--border);border-radius:16px}
+@media(max-width:700px){.narration-batch-row{grid-template-columns:minmax(0,1fr)}}

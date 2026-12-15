@@ -1,6 +1,6 @@
 import { API_BASE } from './config.js'
 import { createAdminApi } from './api.js'
-import { draftFields, validateDraft, stopFields, validateStop, activeOrder, moveStop, routePoint, validateRoute, routeLength, parseGpx, routeBounds } from './editor.js'
+import { draftFields, validateDraft, stopFields, validateStop, activeOrder, moveStop, routePoint, validateRoute, routeLength, parseGpx, routeBounds, narrationFiles, narrationPlan, uploadNarrationBatch, MAX_NARRATION_BATCH } from './editor.js'
 
 const root = document.querySelector('#app')
 const state = { includeArchived:false, actionBusy:false, user: null, section: 'walks', status: 'all', query: '', offset: 0, rows: [], selected: null, editor: null, loading: false, error: '', notice: '' }
@@ -167,6 +167,7 @@ function openStopEditor(tour) {
 function stopMode(e, mode, stop = null) {
   if (e.busy || e.uncertain || (e.dirty && !window.confirm('Discard unsaved stop changes?'))) return
   disposeStopEditor(e)
+  e.bulkRows=[]; e.bulkStatus=[]; e.bulkConfirmed=0; e.bulkFinished=false; e.bulkPreview=null
   e.mode=mode; e.stop=stop; e.form=mode==='form'?stopFields(stop || {}):null; e.file=null; e.error=''; e.message=''; e.dirty=false; e.order=activeOrder(e.tour.stops);render();root.querySelector('#stop-heading')?.focus()
 }
 function closeStops(e) {
@@ -213,9 +214,81 @@ async function loadStopAudio(e) {
   }catch(error){if(state.editor===e)e.error=error.message}
   finally{if(state.editor===e){e.busy=false;render()}}
 }
+function chooseNarrationFiles(e, files) {
+  if(e.busy||e.uncertain)return
+  if(e.dirty && !window.confirm('Replace the current file selections? Unsaved assignments will be cleared.')) {render();return}
+  disposeStopEditor(e);e.bulkPreview=null
+  e.bulkRows=[];e.bulkStatus=[];e.bulkConfirmed=0;e.bulkFinished=false;e.error='';e.message='';e.dirty=false
+  try{
+    e.bulkRows=narrationFiles(files,activeOrder(e.tour.stops).length)
+    e.bulkStatus=e.bulkRows.map(()=> 'pending')
+    e.dirty=true
+  }catch(error){e.error=error.message}
+  render();root.querySelector('#bulk-files')?.focus()
+}
+function previewNarrationFile(e,i) {
+  if(e.busy||e.uncertain)return
+  disposeStopEditor(e)
+  e.bulkPreview=i;e.audioUrl=URL.createObjectURL(e.bulkRows[i].file);render()
+  root.querySelector('#bulk-local-audio')?.focus()
+}
+async function saveNarrationBatch(e) {
+  if(state.editor!==e||e.busy||e.uncertain||e.bulkFinished)return
+  let plan
+  try{plan=narrationPlan(e.tour,e.bulkRows)}catch(error){e.error=error.message;render();return}
+  const replacements=plan.filter(row=>row.replace).length
+  if(!window.confirm('Upload '+plan.length+' narration'+(plan.length===1?'':'s')+' to the selected stops? '+(replacements?'This replaces '+replacements+' existing attachment'+(replacements===1?'':'s')+'. Previous files are retained by the server. ':'')+'The walk will remain unpublished.'))return
+  disposeStopEditor(e);e.bulkPreview=null;e.busy=true;e.error='';e.message='';render()
+  const current=()=>state.editor===e&&Boolean(state.user)&&api.isSignedIn()
+  try {
+    const result=await uploadNarrationBatch(e.tour,e.bulkRows,{upload:api.uploadAudio,refresh:api.tour,isCurrent:current,onUpdate:({index,status,confirmed,tour})=>{
+      if(!current())return
+      e.bulkStatus[index]=status;e.bulkConfirmed=confirmed;e.tour=tour;e.order=activeOrder(tour.stops)
+      state.selected=tour;state.rows=state.rows.map(row=>row.id===tour.id?{...row,...tour}:row)
+      render()
+    }})
+    if(!current())return
+    e.bulkFinished=true;e.dirty=false;e.message=result.confirmed+' of '+plan.length+' narrations attached. Review the audio before publishing.'
+  }catch(error){
+    if(!current())return
+    e.uncertain=true
+    e.error=(error.confirmed??e.bulkConfirmed)+' of '+plan.length+' narrations confirmed. '+error.message+' Close and reopen the walk to check which files were saved before retrying. Do not upload the entire batch again.'
+  }finally{
+    if(current()){e.busy=false;render();(root.querySelector('#stop-error')||root.querySelector('#stop-heading'))?.focus()}
+  }
+}
+function renderNarrationBatch(e,blocked) {
+  const rows=e.bulkRows||[], stops=e.tour.stops.filter(s=>!s.archived_at).sort((a,b)=>a.order_index-b.order_index)
+  let valid=false, hint=''
+  if(rows.length&&!e.bulkFinished&&!e.uncertain){
+    try{narrationPlan(e.tour,rows);valid=true}catch(error){hint=error.message}
+  }
+  const formBlocked=blocked||e.bulkFinished
+  const list=el('ol',{class:'narration-batch-list','aria-label':'Narration file assignments'})
+  for(const [i,row] of rows.entries()){
+    const status=e.bulkStatus[i]||'pending'
+    const stop=stops.find(s=>s.id===row.stopId)
+    const selected=el('select',{id:'bulk-stop-'+i,disabled:formBlocked,on:{change:ev=>{
+      row.stopId=ev.target.value;e.dirty=true;e.error='';render();root.querySelector('#bulk-stop-'+i)?.focus()
+    }}},el('option',{value:'',selected:!row.stopId},'Choose a stop'),stops.map((s,j)=>el('option',{value:s.id,selected:row.stopId===s.id},(j+1)+'. '+s.name+(s.audio_filename?' · audio attached':''))))
+    const labels={pending:'Not uploaded',uploading:'Uploading…',saved:'Attached',unconfirmed:'Check server state'}
+    list.append(el('li',{class:'narration-batch-row'},el('div',{class:'batch-file'},el('strong',{},row.file.name),el('p',{class:'fine'},(row.file.size/(1024*1024)).toFixed(2)+' MB'),button('Preview file',()=>previewNarrationFile(e,i),{class:'secondary','aria-label':'Preview file '+row.file.name,disabled:blocked||e.bulkFinished})),
+      el('div',{class:'edit-field'},el('label',{for:'bulk-stop-'+i},'Stop for '+row.file.name),selected,
+        status==='pending'&&stop?.audio_filename?el('p',{class:'fine'},'Existing narration will be replaced.'):null),
+      el('span',{class:'batch-state '+status},labels[status])))
+  }
+  const count=rows.length
+  return el('div',{class:'narration-batch'},
+    el('p',{class:'muted'},'Choose up to '+Math.min(MAX_NARRATION_BATCH,stops.length)+' MP3 files (25 MB each). Match every recording to its actual stop. Filenames and file order are not used to infer assignments.'),
+    el('div',{class:'edit-field'},el('label',{for:'bulk-files'},'Select MP3 narrations'),el('input',{id:'bulk-files',type:'file',multiple:true,accept:'.mp3,audio/mpeg',disabled:formBlocked,on:{change:ev=>chooseNarrationFiles(e,ev.target.files)}})),
+    count?list:null,
+    e.audioUrl&&e.bulkPreview!==null?el('div',{class:'batch-preview'},el('p',{class:'fine'},'Local preview: '+rows[e.bulkPreview]?.file.name),el('audio',{id:'bulk-local-audio',tabindex:'0',controls:true,preload:'metadata',src:e.audioUrl,'aria-label':'Selected narration preview',class:'stop-audio'})):null,
+    count?el('div',{class:'batch-progress'},el('label',{for:'bulk-progress'},e.bulkConfirmed+' of '+count+' confirmed'),el('progress',{id:'bulk-progress',value:e.bulkConfirmed,max:count}),el('p',{class:'fine'},hint||'Uploads are saved individually. A failure pauses the batch; previously confirmed attachments remain saved.')):null,
+    el('div',{class:'editor-actions'},button(e.busy?'Uploading narrations…':'Upload matched narrations',()=>saveNarrationBatch(e),{class:'primary',disabled:formBlocked||!valid}),button('Back to stops',()=>stopMode(e,'list'),{class:'secondary',disabled:blocked})))
+}
 function renderStopEditor(e) {
   const blocked=e.busy||e.uncertain||e.tour.draft_editable!==true
-  const panel=el('section',{class:'panel editor-panel','aria-labelledby':'stop-heading'},el('div',{class:'panel-title'},el('h2',{id:'stop-heading',tabindex:'-1'},e.mode==='form'?(e.stop?'Edit stop':'Add stop'):e.mode==='audio'?'Stop audio':'Manage draft stops'),el('span',{class:'status draft'},`Draft · v${e.tour.content_version}`)),el('p',{class:'muted'},e.tour.name+' · Changes stay unpublished. Archive instead of deleting.'))
+  const panel=el('section',{class:'panel editor-panel','aria-labelledby':'stop-heading'},el('div',{class:'panel-title'},el('h2',{id:'stop-heading',tabindex:'-1'},e.mode==='form'?(e.stop?'Edit stop':'Add stop'):e.mode==='audio'?'Stop audio':e.mode==='bulk'?'Upload narrations':'Manage draft stops'),el('span',{class:'status draft'},`Draft · v${e.tour.content_version}`)),el('p',{class:'muted'},e.tour.name+' · Changes stay unpublished. Archive instead of deleting.'))
   if(e.error)panel.append(el('p',{id:'stop-error',tabindex:'-1',role:'alert',class:'notice error'},e.error))
   if(e.message)panel.append(notice(e.message))
   if(e.uncertain)panel.append(notice('Editing paused until you reload this walk.'))
@@ -234,6 +307,8 @@ function renderStopEditor(e) {
         if(e.stop.audio_filename&&!window.confirm('Replace the attached narration? The previous file is retained by the server.'))return
         const file=e.file;const sid=e.stop.id;saveStopMutation(e,(tid,v)=>api.uploadAudio(tid,sid,v,file),'Narration uploaded.')
       },{class:'primary',disabled:blocked||!e.file}),button('Back to stops',()=>stopMode(e,'list'),{class:'secondary',disabled:blocked})))
+  }else if(e.mode==='bulk'){
+    panel.append(renderNarrationBatch(e,blocked))
   }else{
     const byId=new Map(e.tour.stops.map(s=>[s.id,s]))
     const list=el('ol',{class:'stop-list','aria-label':'Active stop order'})
@@ -243,7 +318,7 @@ function renderStopEditor(e) {
       const handle=el('span',{class:'drag-handle',draggable:!blocked?'true':'false',title:'Drag to reorder',on:{dragstart:ev=>{if(blocked){ev.preventDefault();return}e.dragId=id;ev.dataTransfer.effectAllowed='move';ev.dataTransfer.setData('text/plain',id)},dragend:()=>{e.dragId=null}}},'⋮⋮')
       list.append(el('li',{class:'stop-row',on:{dragover:ev=>{if(!blocked&&e.dragId){ev.preventDefault();ev.dataTransfer.dropEffect='move'}},drop:ev=>{ev.preventDefault();const from=e.order.indexOf(e.dragId);e.dragId=null;if(!blocked&&from>=0)changeOrder(e,from,i)}}},el('div',{class:'stop-name'},handle,el('span',{},String(i+1).padStart(2,'0')),el('div',{},el('strong',{},s.name),el('p',{class:'fine'},s.audio_filename?'Audio attached':'Audio missing'))),controls))
     }
-    panel.append(el('h3',{},'Active stops'),e.order.length?list:el('p',{class:'empty'},'No active stops.'),el('p',{class:'fine'},'Drag handles or use the up/down buttons, then save the order.'),el('div',{class:'editor-actions'},button('Add stop',()=>stopMode(e,'form'),{class:'primary',disabled:blocked||e.dirty||e.order.length>=200}),button('Save order',()=>saveStopMutation(e,(tid,v)=>api.reorderStops(tid,v,e.order),'Stop order saved.'),{class:'secondary',disabled:blocked||!e.dirty}),button('Reset order',()=>{e.order=activeOrder(e.tour.stops);e.dirty=false;render()},{class:'secondary',disabled:blocked||!e.dirty})),el('h3',{},'Archived stops'))
+    panel.append(el('h3',{},'Active stops'),el('p',{class:'fine'},e.tour.stops.filter(s=>!s.archived_at&&s.audio_filename).length+' of '+e.order.length+' active stops have audio.'),e.order.length?list:el('p',{class:'empty'},'No active stops.'),el('p',{class:'fine'},'Drag handles or use the up/down buttons, then save the order.'),el('div',{class:'editor-actions'},button('Add stop',()=>stopMode(e,'form'),{class:'primary',disabled:blocked||e.dirty||e.order.length>=200}),button('Upload multiple MP3s',()=>stopMode(e,'bulk'),{class:'secondary',disabled:blocked||e.dirty||!e.order.length}),button('Save order',()=>saveStopMutation(e,(tid,v)=>api.reorderStops(tid,v,e.order),'Stop order saved.'),{class:'secondary',disabled:blocked||!e.dirty}),button('Reset order',()=>{e.order=activeOrder(e.tour.stops);e.dirty=false;render()},{class:'secondary',disabled:blocked||!e.dirty})),el('h3',{},'Archived stops'))
     const archived=e.tour.stops.filter(s=>s.archived_at)
     panel.append(archived.length?el('ul',{class:'stop-list'},archived.map(s=>el('li',{class:'stop-row'},el('strong',{},s.name),button('Restore',()=>{if(window.confirm(`Restore ${s.name} at the end of the walk?`))saveStopMutation(e,(tid,v)=>api.setArchived(tid,s.id,v,false),'Stop restored.')},{class:'secondary','aria-label':`Restore ${s.name}`,disabled:blocked||e.dirty||e.order.length>=200})))):el('p',{class:'empty'},'No archived stops.'))
   }
