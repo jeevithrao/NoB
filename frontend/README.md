@@ -38,3 +38,11 @@ Set `VITE_API_URL` (copy `.env.example` to `.env`) and the app loads real data f
 
 ## Offline walks
 The first online start of a walk saves its package (stops, coordinates, audio links) on the phone and the audio in the Cache API. After that the walk can be started and finished with no signal: events and completion are kept in `localStorage` (`nob.pending`) and sent when the connection returns (`online` event or next app start). Limits: the catalogue itself still needs a connection to load after a full page reload, and rating/liking needs a connection. Test: `python3 frontend/e2e/offline_walk.py`.
+
+## Navigation reliability (beta)
+
+The active walk uses the immutable, downloaded route. During a saved-map lookup or renderer load, no online raster layer is created. When lookup fails or the map does not cover the route, a labelled route-only map remains available; configure `VITE_ONLINE_TILE_URL` only for a reviewed, authorized provider with compatible attribution. Online raster tiles are not saved by the service worker; offline maps use the separately downloaded verified PMTiles archive.
+
+The start gate uses a fresh location and the configured stop radius. For automated arrival, the reported uncertainty must fit inside the radius (accuracy at most 25 m, fix age under 20 s). Weak, lost or revoked location offers manual confirmation at the start and manual Next stop during the walk. Overlapping stops require manual advancement. A warning when confidently more than 60 m from recorded geometry is advisory only. Thresholds need real device field testing.
+
+`VITE_ROUTER_URL` is optional and should be set only after reviewing a pedestrian routing provider's terms, attribution and GPS privacy implications. Without it, no GPS coordinates are sent to a routing service automatically: the start gate shows labelled straight-line distance and an explicit Google Maps directions link. A configured provider supplies only transient, cancellable estimates for the starting point. It cannot replace recorded walk geometry. The live start gate also uses the configured raster URL rather than automatically adding public OSM tiles.

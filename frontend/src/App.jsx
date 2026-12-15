@@ -1,8 +1,10 @@
-import { useState, useEffect, useRef, useLayoutEffect, useId, Fragment } from 'react'
+import { useState, useEffect, useRef, useLayoutEffect, useId, useMemo, Fragment } from 'react'
 import L from 'leaflet'
 import { normalizeDownload, pickDownload, stageDownload, mapGeometry } from './download-store.js'
 import { checkSession } from './walk-outbox.js'
 import { getOfflineMap } from './offline-map-store.js'
+import { arrivedAt, canAdvance, metres, stopRadius, offRoute, watchWalkLocation } from './gps-navigation.js'
+import { mapView, resolveSavedMap } from './map-selection.js'
 import OfflineMapSettings from './OfflineMapSettings.jsx'
 import 'leaflet/dist/leaflet.css'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
@@ -1392,11 +1394,12 @@ function Notifications({ go }) {
 
 /* ───────── ACTIVE WALK ───────── */
 const fmtTime = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
-const rad = d => (d * Math.PI) / 180
-const metres = ([a, b], [c, d]) => {
-  const h = Math.sin(rad(c - a) / 2) ** 2 + Math.cos(rad(a)) * Math.cos(rad(c)) * Math.sin(rad(d - b) / 2) ** 2
-  return 2 * 6371000 * Math.asin(Math.sqrt(h))
+function useWalkLocation() {
+  const [location, setLocation] = useState({ status: 'pending', fix: null })
+  useEffect(() => watchWalkLocation({ geolocation: navigator.geolocation, permissions: navigator.permissions, onChange: setLocation }), [])
+  return location
 }
+const onlineTileUrl = LIVE ? import.meta.env.VITE_ONLINE_TILE_URL : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
 const fmtDist = m => (m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(1)} km`)
 const SPEEDS = [1, 1.25, 1.5, 0.75]
 const STORY_SECS = 220   // PLACEHOLDER: every stop's audio is 3:40 until real audio files exist
@@ -1413,27 +1416,19 @@ function WalkMapActions({ fit, locate, canLocate, expanded, onToggleExpand }) {
 }
 
 // Route-only Leaflet fallback stays usable without WebGL or downloaded tiles.
-function RouteOnlyWalkMap({ stops, route, cur, user, locOff, mapStatus, expanded, onToggleExpand }) {
+function RouteOnlyWalkMap({ stops, route, cur, user, locOff, mapStatus, allowOnlineTiles, expanded, onToggleExpand }) {
   const reduced = useReducedMotion()
   const el = useRef(null)
   const map = useRef(null)
   const marks = useRef([])
   const me = useRef(null)
   const [tilesOk, setTilesOk] = useState(false)
-  const tileUrl = LIVE ? import.meta.env.VITE_ONLINE_TILE_URL : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
-  const geometry = mapGeometry(stops, route)
+  const geometry = useMemo(() => mapGeometry(stops, route), [stops, route])
   const fitPoints = geometry.bounds
   const fallback = geometry.source === 'straight'
   useEffect(() => {
     const m = L.map(el.current, { zoomControl: false, scrollWheelZoom: false, attributionControl: true, zoomSnap: 0.1, zoomDelta: 0.5, zoomAnimation: !reduced, fadeAnimation: !reduced, markerZoomAnimation: !reduced })
     map.current = m
-    // Online fallback is opt-in; offline archives remain preferred.
-    if (tileUrl) {
-      const tiles = L.tileLayer(tileUrl, { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(m)
-      let errs = 0
-      tiles.on('tileerror', () => { if (++errs >= 3) setTilesOk(false) })
-      tiles.on('tileload', () => { errs = 0; setTilesOk(true) })
-    }
     // The package is the authority for this walk. Never recalculate its route.
     if (geometry.line.length > 1) {
       const dash = fallback ? '5 8' : null
@@ -1447,23 +1442,36 @@ function RouteOnlyWalkMap({ stops, route, cur, user, locOff, mapStatus, expanded
     const ro = new ResizeObserver(() => { m.invalidateSize(); fitRoute() })
     ro.observe(el.current)
     return () => { ro.disconnect(); m.remove(); map.current = null; me.current = null }
-  }, [])
-  useEffect(() => { marks.current.forEach((mk, i) => { mk.setIcon(pinIcon(i, i < cur ? 'done' : i === cur ? 'now' : 'todo')); mk.setZIndexOffset(i === cur ? 500 : 0) }) }, [cur])
+  }, [geometry, stops, reduced])
+  // No online tiles while the saved archive is being checked, or while offline.
+  // Keep the route and marker instances intact when connectivity changes.
+  useEffect(() => {
+    setTilesOk(false)
+    const m = map.current
+    if (!m || !allowOnlineTiles || !onlineTileUrl) return
+    const tiles = L.tileLayer(onlineTileUrl, { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' })
+    let errs = 0
+    tiles.on('tileerror', () => { if (++errs >= 3) setTilesOk(false) })
+    tiles.on('tileload', () => { errs = 0; setTilesOk(true) })
+    tiles.addTo(m)
+    return () => { tiles.off(); tiles.remove() }
+  }, [allowOnlineTiles, geometry, stops, reduced])
+  useEffect(() => { marks.current.forEach((mk, i) => { mk.setIcon(pinIcon(i, i < cur ? 'done' : i === cur ? 'now' : 'todo')); mk.setZIndexOffset(i === cur ? 500 : 0) }) }, [cur, geometry, stops, reduced])
   useEffect(() => {
     const m = map.current
     if (!m) return
     if (!user || locOff) { me.current?.remove(); me.current = null; return }
     if (!me.current) me.current = L.marker(user, { icon: L.divIcon({ className: 'wuser', html: '<i></i>', iconSize: [22, 22], iconAnchor: [11, 11] }), keyboard: false, interactive: false, zIndexOffset: 1000 }).addTo(m)
     else me.current.setLatLng(user)
-  }, [user, locOff])
+  }, [user, locOff, geometry, stops, reduced])
   const fit = () => map.current && fitPoints.length && map.current.fitBounds(L.latLngBounds(fitPoints), { padding: [30, 30], maxZoom: 18, animate: !reduced })
   const locate = () => map.current && user && map.current.setView(user, 17)
   return (
-    <div className="walk-map-live" role="region" aria-label="Walk map" data-map-mode={LIVE ? (tilesOk ? 'online-raster' : 'route-only') : 'prototype'} data-route-source={geometry.source}>
+    <div className="walk-map-live" role="region" aria-label="Walk map" data-map-mode={LIVE ? (allowOnlineTiles && tilesOk ? 'online-raster' : 'route-only') : 'prototype'} data-route-source={geometry.source}>
       <div ref={el} className="walk-map-canvas" />
       {LIVE && fallback && <div className="nob-route-fallback" role="status">Straight-line stop guide · not walking directions</div>}
       <div className="walk-map-status">
-        {LIVE && <div className="map-chip" role="status">{tilesOk ? <MapPin size={14} aria-hidden="true" /> : <WifiOff size={14} aria-hidden="true" />} <span>{tilesOk ? 'Online street map' : (mapStatus || 'Basemap unavailable · route only')}</span></div>}
+        {LIVE && <div className="map-chip" role="status">{allowOnlineTiles && tilesOk ? <MapPin size={14} aria-hidden="true" /> : <WifiOff size={14} aria-hidden="true" />} <span>{allowOnlineTiles && tilesOk ? 'Online street map' : (mapStatus || 'Basemap unavailable · route only')}</span></div>}
         {locOff && <div className="map-chip location-off" role="status"><MapPin size={14} aria-hidden="true" /><span>GPS off · Route only</span></div>}
         {!LIVE && !tilesOk && <div className="map-chip" role="status"><WifiOff size={14} aria-hidden="true" /><span>No map tiles (offline)</span></div>}
       </div>
@@ -1504,26 +1512,20 @@ function OfflineWalkMap({stops, route, cur, user, locOff, selected, onFailure, e
 function WalkMap(props){
   const {stops,route}=props
   const enabled=LIVE&&import.meta.env.VITE_OFFLINE_MAPS!=='false'
-  const [selected,setSelected]=useState(null)
-  const [status,setStatus]=useState(enabled?'Checking saved map…':'Basemap unavailable · route only')
+  const {online}=useOnline()
+  // The request identity changes immediately with the walk geometry. Old
+  // selections cannot cause a one-frame flash of the previous map/place.
+  const request=useMemo(()=>({stops,route,enabled}),[stops,route,enabled])
+  const [selection,setSelection]=useState(null)
+  const view=mapView(selection,request,enabled,online)
   useEffect(()=>{
     if(!enabled)return
     const ctl=new AbortController()
-    setSelected(null)
-    setStatus('Checking saved map…')
-    ;(async()=>{
-      try{
-        const release=await getOfflineMap({points:mapGeometry(stops,route).bounds,signal:ctl.signal})
-        if(ctl.signal.aborted)return
-        if(!release){setStatus('No covering offline map · route only');return}
-        const {createOfflineRenderer}=await import('./offline-map-renderer.js')
-        if(!ctl.signal.aborted)setSelected({release,create:createOfflineRenderer})
-      }catch(e){if(!ctl.signal.aborted)setStatus('Saved map unavailable · route only')}
-    })()
+    void resolveSavedMap({points:mapGeometry(stops,route).bounds,signal:ctl.signal,lookup:getOfflineMap,loadRenderer:()=>import('./offline-map-renderer.js'),onResult:result=>setSelection({...result,request})})
     return ()=>ctl.abort()
-  },[enabled,stops,route])
-  if(selected)return <OfflineWalkMap {...props} selected={selected} onFailure={()=>{setSelected(null);setStatus('Map graphics unavailable · route only')}} />
-  return <RouteOnlyWalkMap {...props} mapStatus={status}/>
+  },[request])
+  if(view.selected)return <OfflineWalkMap {...props} selected={view.selected} onFailure={()=>setSelection(current=>current?.request===request&&current.phase==='offline'?{request,phase:'fallback',status:'Map graphics unavailable · route only'}:current)} />
+  return <RouteOnlyWalkMap {...props} mapStatus={view.status} allowOnlineTiles={view.allowOnlineTiles}/>
 }
 
 function WalkPlayer({ walk: w, go, live }) {
@@ -1556,8 +1558,11 @@ function WalkPlayer({ walk: w, go, live }) {
     if(profile.user?.id!==live.owner)return
     return syncPending()
   }
-  const [user, setUser] = useState(null)
-  const [loc, setLoc] = useState('pending')   // pending | ok | denied | unavailable
+  const { status: loc, fix } = useWalkLocation()
+  const user = loc === 'ok' ? fix?.point : null
+  const lastAdvanceFix = useRef(0)
+  const geometry = useMemo(() => mapGeometry(stops, live?.route), [stops, live?.route])
+  const awayFromRoute = useMemo(() => live && loc === 'ok' && offRoute(fix, geometry), [live, loc, fix, geometry])
   const [t, setT] = useState(0)
   const [playing, setPlaying] = useState(true)
   const [speed, setSpeed] = useState(1)
@@ -1593,22 +1598,14 @@ function WalkPlayer({ walk: w, go, live }) {
     document.addEventListener('visibilitychange', vis)
     return () => { document.removeEventListener('visibilitychange', vis); if (lock) lock.release().catch(() => {}) }
   }, [])
-  const onPosition = c => {   // entering the next stop's trigger radius moves the walk on, in order
-    if (!live || sealed.current) return
-    const nxt = stops[curRef.current + 1]
-    if (!nxt) return
-    if (metres([c.latitude, c.longitude], nxt.coords) <= Math.max(nxt.radius || 30, 20) + Math.min(c.accuracy || 0, 25)) setCur(curRef.current + 1)
-  }
-
-  // walker's position (only if the browser/user allows it)
+  // Evaluate a fresh location once, never advance repeatedly from one fix.
+  // The manual Next stop button stays available if GPS is weak/unavailable.
   useEffect(() => {
-    if (!navigator.geolocation) { setLoc('unavailable'); return }
-    const id = navigator.geolocation.watchPosition(
-      p => { setUser([p.coords.latitude, p.coords.longitude]); setLoc('ok'); setGps(false); onPosition(p.coords) },
-      e => { if (e.code === 1) setLoc('denied'); else setGps(true) },   // 1 = permission denied: stay quiet, the map just has no "you" dot
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 })
-    return () => navigator.geolocation.clearWatch(id)
-  }, [])
+    if (!live || sealed.current || loc !== 'ok' || !fix || fix.timestamp <= lastAdvanceFix.current) return
+    lastAdvanceFix.current = fix.timestamp
+    const i = curRef.current
+    if (canAdvance(fix, stops[i], stops[i + 1])) setCur(current => current === i ? i + 1 : current)
+  }, [fix, loc, live, stops])
   // simulated audio clock (real audio files would replace this)
   useEffect(() => {
     if (live || !playing || ended) return
@@ -1671,8 +1668,9 @@ function WalkPlayer({ walk: w, go, live }) {
           onPause={() => setPlaying(false)}
           onEnded={() => { setAudioDone(true); setPlaying(false); queue('audio_finished', stop.id) }} />}
         <div className="walk-hdr"><h1 className="wname">{w.t}</h1><span className="wpill">Stop {cur + 1} of {stops.length}</span></div>
-        {gps && <div className="gps-banner show" role="status"><Ic i={WifiOff} size={15} /> GPS signal lost · Location updates paused</div>}
-        <WalkMap stops={stops} route={live?.route} cur={cur} user={user} locOff={loc === 'denied' || loc === 'unavailable'} expanded={mapExpanded} onToggleExpand={() => setMapExpanded(e => !e)} />
+        {(gps || (live && (loc === 'weak' || loc === 'unavailable'))) && <div className="gps-banner show" role="status"><Ic i={WifiOff} size={15} /> {loc === 'weak' && !gps ? 'GPS accuracy is low · Use Next stop when you arrive' : 'GPS signal lost · Location updates paused'}</div>}
+        {awayFromRoute && <div className="gps-banner show" role="status"><Ic i={MapPin} size={15} /> You appear to be away from the saved route. Check the map before continuing.</div>}
+        <WalkMap stops={stops} route={live?.route} cur={cur} user={user} locOff={loc === 'denied' || loc === 'unavailable' || loc === 'weak'} expanded={mapExpanded} onToggleExpand={() => setMapExpanded(e => !e)} />
         <div className="walk-line-wrap">
           <div className="walk-line-track" role="list" aria-label="Walk progress">
             {stops.map((_, i) => (
@@ -1735,21 +1733,22 @@ function StartGate({ walk: w, stop, onStart, go }) {
   const map = useRef(null)
   const me = useRef(null)
   const road = useRef(null)
-  const lastKey = useRef('')
-  const [user, setUser] = useState(null)
-  const [acc, setAcc] = useState(0)
-  const [loc, setLoc] = useState('pending')   // pending | ok | denied | unavailable
+  const { status: loc, fix } = useWalkLocation()
+  const user = loc === 'ok' ? fix?.point : null
+  const { online } = useOnline()
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  const [roadM, setRoadM] = useState(null)
-  const need = Math.max(stop.radius || 30, 20)
+  const [roadResult, setRoadResult] = useState(null)
+  const need = stopRadius(stop)
   const dist = user ? metres(user, stop.coords) : null
-  const arrived = dist != null && dist <= need + Math.min(acc || 0, 25)
+  const arrived = loc === 'ok' && arrivedAt(fix, stop)
+  const routeKey = online && user && !arrived ? user.map(x => x.toFixed(3)).join(',') : null
+  const requestPoint = useMemo(() => routeKey ? user : null, [routeKey])
+  const routed = routeKey && roadResult?.key === routeKey ? roadResult.route : null
 
   useEffect(() => {
     const m = L.map(el.current, { zoomControl: false, scrollWheelZoom: false, attributionControl: true, zoomAnimation: !reduced, fadeAnimation: !reduced, markerZoomAnimation: !reduced }).setView(stop.coords, 16)
     map.current = m
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(m)
     L.circle(stop.coords, { radius: need, color: '#E8845F', weight: 1, fillOpacity: .15 }).addTo(m)
     L.marker(stop.coords, { icon: pinIcon(0, 'now'), keyboard: false, interactive: false }).addTo(m)
     const ro = new ResizeObserver(() => m.invalidateSize())
@@ -1758,42 +1757,45 @@ function StartGate({ walk: w, stop, onStart, go }) {
   }, [])
 
   useEffect(() => {
-    if (!navigator.geolocation) { setLoc('unavailable'); return }
-    const id = navigator.geolocation.watchPosition(
-      p => { setUser([p.coords.latitude, p.coords.longitude]); setAcc(p.coords.accuracy || 0); setLoc('ok') },
-      e => setLoc(e.code === 1 ? 'denied' : 'unavailable'),
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 })
-    return () => navigator.geolocation.clearWatch(id)
-  }, [])
+    if (!map.current || !online || !onlineTileUrl) return
+    const tiles = L.tileLayer(onlineTileUrl, { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map.current)
+    return () => tiles.remove()
+  }, [online])
 
-  // show the walker, and the way to the start along the streets (re-asked only after moving ~100 m)
+  // Reset and cancel routing on arrival, loss of GPS, an offline transition or
+  // movement into a different approximate location cell. No stale line or ETA.
+  useEffect(() => {
+    setRoadResult(null)
+    if (!routeKey) return
+    const ctl = new AbortController()
+    walkRoute([requestPoint, stop.coords], { signal: ctl.signal }).then(route => {
+      if (!ctl.signal.aborted) setRoadResult({ key: routeKey, route })
+    })
+    return () => ctl.abort()
+  }, [routeKey, requestPoint, stop])
+
   useEffect(() => {
     const m = map.current
-    if (!m || !user) return
+    if (!m) return
+    if (!user) { me.current?.remove(); me.current = null; road.current?.remove(); road.current = null; return }
     if (!me.current) {
       me.current = L.marker(user, { icon: L.divIcon({ className: 'wuser', html: '<i></i>', iconSize: [22, 22], iconAnchor: [11, 11] }), keyboard: false, interactive: false, zIndexOffset: 1000 }).addTo(m)
       m.fitBounds(L.latLngBounds([user, stop.coords]), { padding: [40, 40] })
     } else me.current.setLatLng(user)
-    if (!road.current) road.current = L.polyline([user, stop.coords], { color: '#E8845F', weight: 4, dashArray: '2 8', lineCap: 'round' }).addTo(m)
-    if (arrived) { road.current.setLatLngs([]); return }   // you are there: no line needed
-    const key = user[0].toFixed(3) + ',' + user[1].toFixed(3)
-    if (key === lastKey.current) return
-    lastKey.current = key
-    let stale = false
-    walkRoute([user, stop.coords]).then(r => {
-      if (stale || !road.current) return
-      if (r) { road.current.setLatLngs(r.line); road.current.setStyle({ dashArray: null }); setRoadM(r.distance) }
-      else { road.current.setLatLngs([user, stop.coords]); setRoadM(null) }
-    })
-    return () => { stale = true }
-  }, [user])
+    if (!road.current) road.current = L.polyline([], { color: '#E8845F', weight: 4, dashArray: '2 8', lineCap: 'round' }).addTo(m)
+    road.current.setLatLngs(arrived ? [] : routed?.line || [user, stop.coords])
+    road.current.setStyle({ dashArray: routed ? null : '2 8' })
+  }, [user, arrived, routed, stop])
 
-  const begin = async () => { setBusy(true); setErr(''); try { await onStart() } catch (e) { setErr(friendlyError(e)); setBusy(false) } }
-  const away = roadM != null ? roadM : dist
-  const mins = away != null ? Math.max(1, Math.round(away / 80)) : null
+  const begin = async mode => {
+    if (mode === 'gps' && !arrivedAt(fix, stop)) { setErr('Location is no longer accurate. Wait for an updated position or confirm manually if you are at the start.'); return }
+    setBusy(true); setErr(''); try { await onStart() } catch (e) { setErr(friendlyError(e)); setBusy(false) }
+  }
+  const away = routed?.distance ?? dist
+  const mins = routed ? Math.max(1, Math.round(routed.distance / 80)) : null
   const fit = () => map.current && (user ? map.current.fitBounds(L.latLngBounds([user, stop.coords]), { padding: [40, 40] }) : map.current.setView(stop.coords, 16))
   const dir = `https://www.google.com/maps/dir/?api=1&destination=${stop.coords[0]},${stop.coords[1]}&travelmode=walking`
-  const manual = loc === 'denied' || loc === 'unavailable'
+  const manual = loc === 'denied' || loc === 'unavailable' || loc === 'weak'
   return (
     <Phone caption="Head to the start">
       <div className="screen walk-hc">
@@ -1808,16 +1810,16 @@ function StartGate({ walk: w, stop, onStart, go }) {
           <div className="nsh-dist" role="status">
             {arrived ? 'You are at the start. Put your headphones in and begin when you are ready.'
               : loc === 'pending' ? 'Finding your location…'
-              : manual ? (loc === 'denied' ? 'Location is off, so we cannot see where you are.' : 'We cannot get your location right now.')
-              : `${fmtDist(away)} away · about ${mins} min on foot${roadM == null ? ' (straight line)' : ''}`}
+              : manual ? (loc === 'denied' ? 'Location is off, so we cannot see where you are.' : loc === 'weak' ? 'GPS accuracy is low. Confirm only if you are at the starting point.' : 'We cannot get your location right now.')
+              : routed ? `${fmtDist(away)} away · about ${mins} min on foot (estimate)` : `${fmtDist(away)} away · straight-line distance, not walking directions`}
           </div>
           {err && <div className="pay-error" role="alert" style={{ margin: '8px 0 0' }}><span>{err}</span></div>}
           {arrived
-            ? <button type="button" className="next-btn" onClick={begin} disabled={busy}>{busy ? 'Starting…' : 'Start walk'} <Ic i={ChevronRight} size={18} /></button>
+            ? <button type="button" className="next-btn" onClick={() => begin('gps')} disabled={busy}>{busy ? 'Starting…' : 'Start walk'} <Ic i={ChevronRight} size={18} /></button>
             : <>
                 <a className="btn-ghost" href={dir} target="_blank" rel="noreferrer" style={{ display: 'block', textAlign: 'center', marginTop: 8, padding: '10px', textDecoration: 'none' }}>Open walking directions in Google Maps</a>
-                {manual && <button type="button" className="next-btn" onClick={begin} disabled={busy}>{busy ? 'Starting…' : "I'm at the start"} <Ic i={ChevronRight} size={18} /></button>}
-                {ALLOW_SKIP && !manual && <button type="button" className="end-walk-btn" style={{ margin: '8px 0 0', width: '100%' }} onClick={begin} disabled={busy}>Testing only: start without being here</button>}
+                {manual && <button type="button" className="next-btn" onClick={() => begin('manual')} disabled={busy}>{busy ? 'Starting…' : "I'm at the start"} <Ic i={ChevronRight} size={18} /></button>}
+                {ALLOW_SKIP && !manual && <button type="button" className="end-walk-btn" style={{ margin: '8px 0 0', width: '100%' }} onClick={() => begin('test')} disabled={busy}>Testing only: start without being here</button>}
               </>}
         </div>
         <button type="button" className="end-walk-btn" onClick={() => go('bookings')}>Not now</button>
