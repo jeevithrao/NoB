@@ -124,6 +124,27 @@ with sync_playwright() as p:
             expect(active.get_by_text('Map graphics unavailable · route only',exact=True)).to_be_visible()
             expect(active.locator('path.nob-active-route')).to_have_count(1)
             expect(pg.locator('audio')).to_have_attribute('src',__import__('re').compile(r'^blob:'))
+            # Cold restart in airplane mode: the PWA shell, saved session,
+            # cached audio and durable stop progress must work without an API.
+            pg.reload(wait_until='domcontentloaded', timeout=30000)
+            expect(pg.get_by_role('heading',name='Your saved walk')).to_be_visible(timeout=30000)
+            expect(pg.locator('.tabbar')).to_have_count(0)
+            expect(pg.get_by_role('button',name='Resume saved walk')).to_be_enabled()
+            # Simulate one evicted audio file; recovery must fail clearly rather
+            # than attempting to fetch a signed URL while offline.
+            pg.evaluate('''async tid=>{const c=await caches.open('nob-audio-v1');const k=(await c.keys()).find(r=>new URL(r.url).searchParams.get('nob-tour')===tid);if(!k)throw Error('audio fixture absent');window.ciCachedAudio={k,res:await c.match(k)};await c.delete(k)}''',tid)
+            pg.get_by_role('button',name='Resume saved walk').click()
+            expect(pg.get_by_text('The saved audio is missing. Reconnect to download this walk again.',exact=True)).to_be_visible(timeout=30000)
+            pg.evaluate("async()=>{const c=await caches.open('nob-audio-v1');await c.put(window.ciCachedAudio.k,window.ciCachedAudio.res);delete window.ciCachedAudio}")
+            pg.get_by_role('button',name='Try again',exact=True).click()
+            active=pg.get_by_role('region',name='Walk map',exact=True)
+            expect(active).to_have_attribute('data-map-mode','offline-vector',timeout=60000)
+            expect(active.locator('.nob-vector-stop.now')).to_have_text('2')
+            expect(pg.locator('audio')).to_have_attribute('src',__import__('re').compile(r'^blob:'))
+            pg.wait_for_function("document.querySelector('audio').readyState>=2",timeout=30000)
+            restored=pg.evaluate('(tid)=>JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k=>k.startsWith("nob.pkg.")&&k.endsWith("."+tid))))',tid)
+            assert restored['sessionId']==saved['sessionId'] and restored['sessionVersion']==saved['sessionVersion']
+            print('PASS: PWA cold reload offline, resumed original authorized session and stop with cached audio')
         else:
             expect(line).to_have_count(1)
         expect(active).to_have_attribute('data-route-source','recorded' if recorded else 'straight')
@@ -136,6 +157,11 @@ with sync_playwright() as p:
         pending=pg.evaluate('(uid)=>JSON.parse(localStorage.getItem("nob.pending."+uid))',tokens['user']['id'])
         assert pending['completed'] and pending['sessionId']==saved['sessionId']
         assert pending['contentVersion']==saved['sessionVersion']
+        if vector:
+            # A completed, unsynced walk must never become playable again on reload.
+            pg.reload(wait_until='domcontentloaded',timeout=30000)
+            expect(pg.get_by_text('Saved on this device · sync pending',exact=True)).to_be_visible(timeout=30000)
+            expect(pg.get_by_role('button',name='Resume saved walk')).to_have_count(0)
         ctx.set_offline(False)
         pg.evaluate("window.dispatchEvent(new Event('online'))")
         pg.wait_for_function('(uid)=>localStorage.getItem("nob.pending."+uid)===null',arg=tokens['user']['id'],timeout=30000)

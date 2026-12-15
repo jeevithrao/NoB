@@ -103,7 +103,10 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
         try {
           await refresh()
           return request(method, path, { query, body, auth, headers, retry: false })
-        } catch (_) {
+        } catch (refreshError) {
+          // A transport failure is not evidence of a revoked login. Keep
+          // the tokens so an already authorized walk can recover offline.
+          if (refreshError instanceof TypeError) throw refreshError
           /* fall through to sign-out */
         }
       }

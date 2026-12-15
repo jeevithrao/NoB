@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useLayoutEffect, useId, Fragment } from 'r
 import L from 'leaflet'
 import { normalizeDownload, pickDownload, stageDownload, mapGeometry } from './download-store.js'
 import { checkSession } from './walk-outbox.js'
+import { readResume, rememberResume, loginBinding, sameBinding } from './offline-recovery.js'
 import { getOfflineMap } from './offline-map-store.js'
 import OfflineMapSettings from './OfflineMapSettings.jsx'
 import 'leaflet/dist/leaflet.css'
@@ -1841,6 +1842,7 @@ function Walk({ walk: w, go }) {
     const known=Object.hasOwn(candidate,'sessionVersion')
     const requested=known?candidate.sessionVersion:(candidate.contentVersion??null)
     try{
+      if (profile.offlineRecovery) throw Object.assign(new Error('Offline recovery'), {network:true})
       session=await api.sessions.start(w.id,requested)
       if(profile.user?.id!==owner)return
       const version=session.content_version??null
@@ -1849,6 +1851,7 @@ function Walk({ walk: w, go }) {
       if(known&&version!==candidate.sessionVersion)throw Object.assign(new Error('Session version changed. Contact support.'),{nob:true})
       checkSession(session,{tourId:w.id,sessionId:candidate.sessionId,contentVersion:version})
       candidate=savePackage(w.id,{...candidate,sessionVersion:version},session,owner)
+      rememberResume(localStorage, owner, w, candidate)
     }catch(e){
       if(!isNetworkError(e))throw e
       if(!candidate.sessionId||!known)throw Object.assign(new Error('Connect to the internet once to authorize this walk before starting.'),{nob:true})
@@ -1875,16 +1878,18 @@ function Walk({ walk: w, go }) {
         if (!owner) throw Object.assign(new Error('Sign in before downloading a walk.'), { nob: true })
         const saved = loadPackage(w.id), pending = getPending()
         if(pending && (pending.tourId!==w.id || pending.completed))throw Object.assign(new Error('A walk has unsynchronized progress or completion. Reconnect before continuing.'),{nob:true})
+        const recovery = profile.offlineRecovery
+        if (recovery && (recovery.walk.id !== w.id || !sameBinding(recovery, loginBinding(localStorage)) || !readResume(localStorage))) throw Object.assign(new Error('Reconnect to verify your saved walk.'), {nob:true})
         let fresh = null
         try {
-          fresh = normalizeDownload(w.id, await api.tours.package(w.id))
+          if (!recovery) fresh = normalizeDownload(w.id, await api.tours.package(w.id))
         } catch (e) {
           if (!(isNetworkError(e) && saved)) throw e
         }
         if (dead || profile.user?.id !== owner) return
         const candidate = pickDownload(fresh, saved, pending, w.id)
         const {saved: next,audio} = await stageDownload(candidate, {
-          prepare: c => prepareAudio(c.stops, (i,n) => { if (!dead) setSt({ s: 'loading', msg: `Downloading audio… ${i} of ${n}` }) }, {owner,tourId:w.id,contentVersion:c.contentVersion}),
+          prepare: c => prepareAudio(c.stops, (i,n) => { if (!dead) setSt({ s: 'loading', msg: `Downloading audio… ${i} of ${n}` }) }, {owner,tourId:w.id,contentVersion:c.contentVersion,cacheOnly:Boolean(recovery)}),
           commit: c => savePackage(w.id,c,null,owner),
           isCurrent: () => !dead && profile.user?.id === owner,
           release: releaseAudio,
@@ -2096,6 +2101,25 @@ const NAV = [
   ['walk', 'Active Walk'], ['complete', 'Complete'], ['profile', 'Profile'], ['settings', 'Settings'],
 ]
 
+function OfflineRecovery({ saved, synced, onResume, reconnect }) {
+  return (
+    <Phone caption="Offline recovery">
+      <div className="screen" style={{ display: 'grid', placeItems: 'center', textAlign: 'center', padding: 24 }}>
+        <div className="empty-state">
+          <div className="empty-icon"><Ic i={WifiOff} size={34} /></div>
+          <h1 className="empty-title">Your saved walk</h1>
+          <div className="empty-body">You're in offline mode. Only a walk already started on this device can be resumed. Connect to browse or make purchases.</div>
+          {saved && <><h2 className="display" style={{fontSize: 23, marginTop: 18}}>{saved.walk.t}</h2>
+            {saved.completed ? <p role="status">Saved on this device · sync pending</p> :
+              <button type="button" className="btn-primary" onClick={onResume}>Resume saved walk</button>}</>}
+          {!saved && <p role="status">{synced ? "Walk completion synchronized." : "No resumable walk is available. Connect to check your bookings or synchronize completed progress."}</p>}
+          <button type="button" className="btn-ghost empty-cta" style={{marginTop: 12}} onClick={reconnect}>Reconnect</button>
+        </div>
+      </div>
+    </Phone>
+  )
+}
+
 const USER_PAGES = ['bookings', 'passport', 'notifications', 'profile', 'settings', 'walk', 'complete']
 
 export default function App() {
@@ -2107,23 +2131,58 @@ export default function App() {
   const [boot, setBoot] = useState(LIVE ? 'loading' : 'ready')   // loading | ready | error
   const [notice, setNotice] = useState('')
   const [consentNext, setConsentNext] = useState('home')
+  const [recovering, setRecovering] = useState(false)
+  const [recoverySynced, setRecoverySynced] = useState(false)
+  const enterRecovery = () => {
+    const saved = readResume(localStorage)
+    if (!saved) return false
+    profile.user = {id:saved.owner}; profile.stats = null; profile.offlineRecovery = saved
+    setWalk(saved.walk); setRecoverySynced(false); setRecovering(true); setPage('offline-recovery'); setBoot('ready')
+    return true
+  }
   const loadAll = async () => {
     setBoot('loading')
+    if (!navigator.onLine && enterRecovery()) return
     try {
       await hydrateCatalog()
       setWalk(betaWalks(walks, LIVE)[0]); setNb(betaNeighbourhoods(neighbourhoods, walks, LIVE)[0])
-      if (api.isSignedIn()) { await hydrateUser().catch(() => {}); setConsentNext('home'); setPage(profile.user && profile.user.consent_required ? 'consent' : 'home'); syncPending().catch(() => {}) }
-      setBoot('ready')
-    } catch (e) { setBoot('error') }
+      if (api.isSignedIn()) {
+        await hydrateUser()
+        if (!profile.user?.consent_required) syncPending().catch(() => {})
+        profile.offlineRecovery = null
+        setConsentNext('home'); setPage(profile.user?.consent_required ? 'consent' : 'home')
+      } else {
+        profile.offlineRecovery = null
+        setPage(localStorage.getItem('nob.seenIntro') ? 'welcome' : 'splash')
+      }
+      setRecovering(false); setBoot('ready')
+    } catch (e) {
+      if (isNetworkError(e) && enterRecovery()) return
+      if (e.status === 401 && !api.isSignedIn()) { setRecovering(false); setPage('login'); setBoot('ready'); return }
+      setBoot('error')
+    }
   }
   useEffect(() => { if (LIVE) loadAll() }, [])
-  // walks finished or played with no signal are sent as soon as the phone is back online
-  useEffect(() => { if (!LIVE) return; const f = () => { if (api.isSignedIn()) syncPending().then(s => s && hydrateUser().catch(() => {})).catch(() => {}) }; window.addEventListener('online', f); return () => window.removeEventListener('online', f) }, [])
+  // Active recovery retains its restricted screen. syncPending validates the
+  // real account before uploading; reconnect explicitly restores the catalogue.
+  useEffect(() => { if (!LIVE) return; const f = () => { if (api.isSignedIn()) syncPending().then(s => { if (s && profile.offlineRecovery) setRecoverySynced(true); else if (s) hydrateUser().catch(() => {}) }).catch(() => {}) }; window.addEventListener('online', f); return () => window.removeEventListener('online', f) }, [])
   useEffect(() => onSessionEnded(reason => {
     clearUserData()
+    setRecovering(false); setBoot('ready')
     setNotice(reason === 'other_device' ? 'You were signed out because this account was signed in on another device.' : 'Your session has ended. Please sign in again.')
     setPage('login')
   }), [])
+  useEffect(() => {
+    if (!LIVE) return
+    const check = () => {
+      if (profile.offlineRecovery && !sameBinding(profile.offlineRecovery, loginBinding(localStorage))) {
+        profile.offlineRecovery = null; profile.user = null
+        setRecovering(false); setBoot('error'); setPage('login')
+      }
+    }
+    window.addEventListener('storage',check)
+    return () => window.removeEventListener('storage',check)
+  }, [])
   const onAuthed = async () => { setNotice(''); await hydrateUser().catch(() => {}); syncPending().catch(() => {}) }
   // on every screen change: set the page title and move focus to the new screen (for keyboard / screen-reader users)
   useEffect(() => {
@@ -2133,6 +2192,7 @@ export default function App() {
     if (el) { el.setAttribute('tabindex', '-1'); el.setAttribute('role', 'main'); el.setAttribute('aria-label', label); el.focus({ preventScroll: true }) }
   }, [page])
   const go = async p => {
+    if (recovering) { if (p === 'complete' && lastWalk.summary?.completed) setRecoverySynced(true); setPage('offline-recovery'); return }
     if ((p === 'walk' || p === 'complete') && walk?.previewOnly) { setPage('walk-detail'); return }
     if (LIVE) {
       const signedIn = api.isSignedIn()
@@ -2167,6 +2227,10 @@ export default function App() {
     neighbourhood: <Neighbourhood key={nb?.slug} nb={nb} go={go} openWalk={openWalk} />,
     notifications: <Notifications go={go} />,
     walk: <Walk key={walk?.id} walk={walk} go={go} />,
+    'offline-recovery': <OfflineRecovery synced={recoverySynced} saved={recovering ? readResume(localStorage) : null} onResume={() => {
+      const saved = readResume(localStorage)
+      if (saved && !saved.completed && sameBinding(saved, profile.offlineRecovery)) { setWalk(saved.walk); setPage('walk') }
+    }} reconnect={loadAll} />,
     complete: <Complete walk={walk} go={go} toPassport={toPassport} />,
     profile: <Profile go={go} toPassport={toPassport} />,
     settings: <Settings go={go} />,
