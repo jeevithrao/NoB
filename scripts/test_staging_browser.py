@@ -136,12 +136,22 @@ with sync_playwright() as p:
     # The simulated context was created before the map download. Supply a new
     # GPS reading after the start gate mounts, rather than asking the app to
     # accept an old cached mock timestamp. A weak reading must not auto-confirm.
-    pg.get_by_role("region",name="Map to the starting point",exact=True).wait_for(timeout=30000)
+    # Exercise weak GPS on initialization as well as refreshing it after mount.
     ctx.set_geolocation({"latitude":12.9774,"longitude":77.5951,"accuracy":120})
+    try:
+        pg.get_by_role("region",name="Map to the starting point",exact=True).wait_for(timeout=30000)
+    except Exception:
+        # This environment only contains synthetic CI accounts and walks. Do not log
+        # headers, signed URLs, local storage, or request bodies.
+        print("Start gate screen:", pg.locator("body").inner_text()[:1500], flush=True)
+        print("Page errors:", errors, flush=True)
+        print("CSP directives:", pg.evaluate("window.nobCspViolations"), flush=True)
+        raise
+    ctx.set_geolocation({"latitude":12.977401,"longitude":77.5951,"accuracy":120})
     expect(pg.get_by_text("GPS accuracy is low. Confirm only if you are at the starting point.",exact=True)).to_be_visible(timeout=15000)
     expect(pg.get_by_role("button",name="Start walk",exact=True)).to_have_count(0)
     expect(pg.get_by_role("button",name="I'm at the start",exact=True)).to_be_visible()
-    ctx.set_geolocation({"latitude":12.977401,"longitude":77.5951,"accuracy":3})
+    ctx.set_geolocation({"latitude":12.977402,"longitude":77.5951,"accuracy":3})
     try:
         expect(pg.get_by_role("button",name="Start walk",exact=True)).to_be_visible(timeout=15000)
     except Exception:
