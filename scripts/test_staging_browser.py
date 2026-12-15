@@ -133,6 +133,20 @@ with sync_playwright() as p:
     expect(ticket).to_have_count(1,timeout=30000)
     ticket.locator(".ticket-top").click()
     ticket.get_by_role("button",name="Start walk",exact=True).click()
+    # The simulated context was created before the map download. Supply a new
+    # GPS reading after the start gate mounts, rather than asking the app to
+    # accept an old cached mock timestamp. A weak reading must not auto-confirm.
+    pg.get_by_role("region",name="Map to the starting point",exact=True).wait_for(timeout=30000)
+    ctx.set_geolocation({"latitude":12.9774,"longitude":77.5951,"accuracy":120})
+    expect(pg.get_by_text("GPS accuracy is low. Confirm only if you are at the starting point.",exact=True)).to_be_visible(timeout=15000)
+    expect(pg.get_by_role("button",name="Start walk",exact=True)).to_have_count(0)
+    expect(pg.get_by_role("button",name="I'm at the start",exact=True)).to_be_visible()
+    ctx.set_geolocation({"latitude":12.977401,"longitude":77.5951,"accuracy":3})
+    try:
+        expect(pg.get_by_role("button",name="Start walk",exact=True)).to_be_visible(timeout=15000)
+    except Exception:
+        print("Start gate status:",pg.locator(".nsh-dist").inner_text(),flush=True)
+        raise
     pg.get_by_role("button",name="Start walk",exact=True).click(timeout=30000)
     active=pg.get_by_role("region",name="Walk map",exact=True)
     expect(active).to_have_attribute("data-map-mode","offline-vector",timeout=60000)
