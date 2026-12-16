@@ -10,7 +10,7 @@ fixture=r'''
 Object.defineProperty(crypto,'randomUUID',{configurable:true,value:()=> 'preview-fixture'});
 const tid='00000000-0000-0000-0000-000000000001',sid='00000000-0000-0000-0000-000000000002';
 const row={id:tid,name:'Draft walk',city:'Bangalore',is_published:false,draft_editable:true,content_version:1,price_paise:10000,description:'Test',stops:[{id:sid,name:'Market',order_index:1,lat:12.9,lng:77.6,trigger_radius_m:30,narrative_text:'Story',archived_at:null}],problems:['Missing narration'],stop_count:1,route:null};
-window.mutations=[];window.ready=()=>{row.problems=[]};window.conflict=false;
+window.mutations=[];window.ready=()=>{row.problems=[];row.route={type:'LineString',coordinates:[[77.6,12.9],[77.61,12.91]]}};window.conflict=false;
 window.fetch=async(url,opt)=>{
  const u=new URL(url),p=u.pathname.replace(/^\/api/,''),m=opt.method;
  const res=(v,status=200)=>new Response(JSON.stringify(v),{status});
@@ -36,12 +36,12 @@ with sync_playwright() as p:
     page.add_script_tag(content='(()=>{'+fixture+'\nconst API_BASE="https://nob-admin.test/api";\n'+api+'\n'+editor+'\n'+app+'\n})()')
     def btn(n):return page.get_by_role('button',name=n,exact=True)
     def field(n):return page.get_by_label(n,exact=True)
-    field('Admin email').fill('admin@example.test');field('Password').fill('test-only');btn('Sign in').click();btn('Draft walk').click();btn('Preview and publication').click()
+    field('Admin email').fill('admin@example.test');field('Password').fill('test-only');btn('Sign in').click();btn('Draft walk').click();btn('Preview').click()
     expect(btn('Publish walk')).to_have_count(0)
-    btn('Rehearse first stop').click();expect(page.get_by_text('Story',exact=True)).to_be_visible()
+    btn('Rehearse first stop').click();expect(page.get_by_role('heading',name='Market',exact=True)).to_be_visible();expect(page.get_by_text('Story',exact=True)).to_have_count(0)
     btn('Finish rehearsal').click();expect(page.get_by_role('heading',name='Rehearsal complete')).to_be_visible()
     assert page.evaluate('mutations.length')==0
-    btn('Close preview').click();page.evaluate('ready()');btn('Draft walk').click();btn('Preview and publication').click()
+    btn('Close preview').click();page.evaluate('ready()');btn('Draft walk').click();btn('Preview').click()
     expect(btn('Publish walk')).to_be_disabled()
     field('I reviewed this version and intend to publish it.').check()
     page.once('dialog',lambda d:d.dismiss());btn('Publish walk').click()
@@ -54,7 +54,7 @@ with sync_playwright() as p:
     page.once('dialog',lambda d:d.accept());btn('Withdraw walk').click();expect(page.get_by_role('alert')).to_contain_text('Publication is paused')
     expect(btn('Withdraw walk')).to_be_disabled()
     assert page.evaluate('mutations.length')==2
-    btn('Close preview').click();page.evaluate('conflict=false');btn('Preview and publication').click()
+    btn('Close preview').click();page.evaluate('conflict=false');btn('Preview').click()
     field('I intend to withdraw this walk.').check();page.once('dialog',lambda d:d.accept());btn('Withdraw walk').click()
     expect(page.get_by_text('Walk withdrawn.',exact=True)).to_be_visible()
     expect(btn('Publish walk')).to_have_count(0)

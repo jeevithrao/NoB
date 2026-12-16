@@ -5559,6 +5559,73 @@
       }
     },
     "/admin/tours/{tour_id}/stops/{stop_id}/audio": {
+      "delete": {
+        "description": "Detach a draft stop's narration without deleting the stored media.",
+        "operationId": "remove_stop_audio_admin_tours__tour_id__stops__stop_id__audio_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stop_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Stop Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "draft_version",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Draft Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminStopOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Stop Audio",
+        "tags": [
+          "admin"
+        ]
+      },
       "get": {
         "description": "Authenticated admin narration preview; no permanent public URL is issued.",
         "operationId": "preview_stop_audio_admin_tours__tour_id__stops__stop_id__audio_get",

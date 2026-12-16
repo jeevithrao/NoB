@@ -132,3 +132,63 @@ export function routeBounds(points){
   const left=Math.max(-180,Math.min(180-x,center[0]-x/2)),bottom=Math.max(-90,Math.min(90-y,center[1]-y/2))
   return {left,bottom,x,y}
 }
+
+// Unified route editor: each row retains its identity, including unsaved rows.
+// Existing hidden metadata is never written by this simpler editor.
+export function walkRouteRows(tour) {
+  return tour.stops.filter(s=>!s.archived_at).sort((a,b)=>a.order_index-b.order_index)
+    .map(s=>({key:s.id,id:s.id,form:stopFields(s),file:null,removeAudio:false}))
+}
+export function newWalkRow(key) {
+  return {key,id:null,form:stopFields(),file:null,removeAudio:false}
+}
+export function validateMp3(file) {
+  if (!file || !/\.mp3$/i.test(file.name||'') || !file.size || file.size>25*1024*1024)
+    throw Error('Choose a nonempty MP3 file no larger than 25 MB.')
+}
+export function walkRowBody(row) {
+  // Only the exposed fields are changed; retain all other metadata server-side.
+  const {name,lat,lng}=validateStop({...row.form,blurb:'',narrative_text:''})
+  return {name,lat,lng,...(!row.id?{trigger_radius_m:Number(row.form.trigger_radius_m)}:{})}
+}
+export function validateWalkRows(rows) {
+  if(rows.length>200)throw Error('At most 200 stops are supported.')
+  if(new Set(rows.map(r=>r.key)).size!==rows.length)throw Error('Duplicate stop row.')
+  return rows.map((row,i)=>{
+    try {
+      const body=walkRowBody(row)
+      if(row.file)validateMp3(row.file)
+      if(row.removeAudio&&row.file)throw Error('Choose either remove or replace audio.')
+      return body
+    }catch(ex){throw Error('Stop '+(i+1)+': '+ex.message)}
+  })
+}
+export function walkRowMatches(stop,body) {
+  return Boolean(stop&&!stop.archived_at&&stop.name===body.name&&Number(stop.lat)===body.lat&&Number(stop.lng)===body.lng)
+}
+export function routeMapPoints(rows) {
+  return rows.flatMap((row,index)=>{
+    try {
+      const lat=String(row.form.lat).trim(),lng=String(row.form.lng).trim()
+      if(!lat||!lng)return []
+      return [{index:index+1,name:row.form.name.trim()||'Stop '+(index+1),point:routePoint(lng,lat)}]
+    }catch{return []}
+  })
+}
+// Web Mercator fit, only one visible viewport; no offline prefetch or API requests.
+export function mapViewport(points,width=800,height=400) {
+  if(!points.length||points.some(p=>!p.every(Number.isFinite)||Math.abs(p[1])>85.05112878))return null
+  const world=([lng,lat])=>[(lng+180)/360,(1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2]
+  const xy=points.map(world), minX=Math.min(...xy.map(p=>p[0])),maxX=Math.max(...xy.map(p=>p[0])),minY=Math.min(...xy.map(p=>p[1])),maxY=Math.max(...xy.map(p=>p[1]))
+  let z=19
+  while(z>0&&((maxX-minX)*256*2**z>width-88||(maxY-minY)*256*2**z>height-88))z--
+  const scale=256*2**z, cx=(minX+maxX)/2*scale,cy=(minY+maxY)/2*scale
+  const left=cx-width/2,top=cy-height/2
+  const project=p=>{const [x,y]=world(p);return [x*scale-left,y*scale-top]}
+  const tiles=[]
+  const limit=2**z
+  for(let y=Math.floor(top/256);y<=Math.floor((top+height-1)/256);y++)for(let x=Math.floor(left/256);x<=Math.floor((left+width-1)/256);x++){
+    if(y>=0&&y<limit)tiles.push({z,x:((x%limit)+limit)%limit,y,left:x*256-left,top:y*256-top})
+  }
+  return {project,tiles,z,width,height}
+}
