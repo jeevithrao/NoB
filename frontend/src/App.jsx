@@ -10,6 +10,7 @@ import { BETA_WALKS, betaProfile, betaWalks, betaNeighbourhoods, betaReviews } f
 import { REMOTE, WIKI, LOCAL_PHOTO_CREDITS, localPhoto, wikiImage, altFor } from './images'
 import { LIVE, api, profile, hydrateCatalog, hydrateUser, clearUserData, onSessionEnded, friendlyError, downloadJson, uid, lastWalk, prepareAudio, releaseAudio, savePackage, loadPackage, walkRoute, addPending, syncPending, getPending, isNetworkError, GOOGLE_ID, loadGoogle, openCheckout } from './live'
 import { User, Search, Bell, Home as HomeIcon, Compass, Settings as SettingsIcon, ArrowLeft, Eye, EyeOff, MapPin, Smartphone, CreditCard, Star, X, Lock, Play, Pause, Ticket, BookOpen, Download, Heart, MessageCircle, Map as MapIcon, CheckCircle2, Pencil, Trash2, FileText, Wallet, Mail, Info, LogOut, BarChart3, ChevronRight, WifiOff, Footprints, Languages, Activity, RotateCcw, RotateCw, Crosshair, Maximize2, Minimize2 } from 'lucide-react'
+const PASSWORD_ONLY_AUTH = import.meta.env.VITE_PASSWORD_ONLY_AUTH === "true"
 const Ic = ({ i: I, size = 18 }) => <I size={size} strokeWidth={1.8} aria-hidden="true" />
 
 /* ───────── helpers ───────── */
@@ -318,8 +319,10 @@ function Signup({ go, onAuthed }) {
           <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 8, paddingBottom: 24 }}>
             <FormError msg={err} />
             <button className="btn-primary" onClick={submit} disabled={busy} aria-busy={busy}>{busy ? 'Creating account…' : 'Create account → Enable location'}</button>
-            <div className="or-row"><div className="or-line" /><span className="or-label">or</span><div className="or-line" /></div>
-            <GoogleBtn go={go} onAuthed={onAuthed} dest="location-prime" />
+            {!PASSWORD_ONLY_AUTH && <>
+              <div className="or-row"><div className="or-line" /><span className="or-label">or</span><div className="or-line" /></div>
+              <GoogleBtn go={go} onAuthed={onAuthed} dest="location-prime" />
+            </>}
           </div>
         </div>
       </div>
@@ -384,8 +387,10 @@ function Welcome({ go, onAuthed }) {
         <div style={{ padding: '24px 18px 0', flex: 1, overflowY: 'auto' }}>
           <button className="btn-primary" onClick={() => go('signup')} style={{ marginBottom: 10 }}>Create an account</button>
           <button className="btn-ghost" onClick={() => go('login')} style={{ width: '100%', marginBottom: 14, padding: 12 }}>I already have an account · Sign in</button>
-          <div className="or-row"><div className="or-line" /><span className="or-label">or</span><div className="or-line" /></div>
-          <GoogleBtn go={go} onAuthed={onAuthed} dest="home" />
+          {!PASSWORD_ONLY_AUTH && <>
+            <div className="or-row"><div className="or-line" /><span className="or-label">or</span><div className="or-line" /></div>
+            <GoogleBtn go={go} onAuthed={onAuthed} dest="home" />
+          </>}
         </div>
         <button className="explore-btn-big" onClick={() => go('home')}>Browse walks without signing in</button>
       </div>
@@ -419,12 +424,14 @@ function Login({ go, onAuthed, notice }) {
           {notice && <div className="pay-error" role="status" style={{ marginBottom: 10 }}><span>{notice}</span></div>}
           <Field label="Email address" type="email" placeholder="you@email.com" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} />
           <Field label="Password">{id => <PwField id={id} placeholder="••••••••" autoComplete="current-password" value={pw} onChange={e => setPw(e.target.value)} onKeyDown={e => e.key === 'Enter' && submit()} />}</Field>
-          <div style={{ textAlign: 'right', marginBottom: 16 }}><span {...press(() => go('forgot'))} style={{ fontSize: 12, color: 'var(--rust)', ...mono, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', minHeight: 44 }}>Forgot password?</span></div>
+          {!PASSWORD_ONLY_AUTH && <div style={{ textAlign: 'right', marginBottom: 16 }}><span {...press(() => go('forgot'))} style={{ fontSize: 12, color: 'var(--rust)', ...mono, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', minHeight: 44 }}>Forgot password?</span></div>}
           <FormError msg={err} />
           <button className="btn-primary" onClick={submit} disabled={busy} aria-busy={busy} style={{ marginBottom: 10 }}>{busy ? 'Signing in…' : 'Sign in → Explore'}</button>
-          <div className="or-row"><div className="or-line" /><span className="or-label">or</span><div className="or-line" /></div>
-          <GoogleBtn go={go} onAuthed={onAuthed} dest="home" />
-          <button className="social-btn" onClick={() => go('otp')}> Sign in with OTP</button>
+          {!PASSWORD_ONLY_AUTH && <>
+            <div className="or-row"><div className="or-line" /><span className="or-label">or</span><div className="or-line" /></div>
+            <GoogleBtn go={go} onAuthed={onAuthed} dest="home" />
+          </>}
+          {!PASSWORD_ONLY_AUTH && <button className="social-btn" onClick={() => go('otp')}> Sign in with OTP</button>}
           <div className="signup-link">New here? <a {...press(() => go('signup'))}>Create an account →</a></div>
         </div>
         <button className="explore-btn-big" onClick={() => go('home')}> {LIVE ? 'Browse walks without signing in' : 'Go to Explore'}</button>
@@ -2133,6 +2140,7 @@ export default function App() {
     if (el) { el.setAttribute('tabindex', '-1'); el.setAttribute('role', 'main'); el.setAttribute('aria-label', label); el.focus({ preventScroll: true }) }
   }, [page])
   const go = async p => {
+    if (PASSWORD_ONLY_AUTH && ['otp', 'forgot'].includes(p)) { setPage('login'); return }
     if ((p === 'walk' || p === 'complete') && walk?.previewOnly) { setPage('walk-detail'); return }
     if (LIVE) {
       const signedIn = api.isSignedIn()
@@ -2185,7 +2193,7 @@ export default function App() {
   return (
     <>
       {!LIVE && <nav className="nav-row" aria-label="Prototype screens">
-        {NAV.map((n, i) => n === '|'
+        {NAV.filter(n => !PASSWORD_ONLY_AUTH || n === '|' || !['otp', 'forgot'].includes(n[0])).map((n, i) => n === '|'
           ? <div className="nav-sep" key={i} />
           : <button key={n[0]} className={cx('navbtn', page === n[0] && 'active')} aria-current={page === n[0] ? 'page' : undefined} onClick={() => go(n[0])}>{n[1]}</button>)}
       </nav>}

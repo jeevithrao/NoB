@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     PAYMENT_CURRENCY: str = "INR"
     PAYMENT_MERCHANT_NAME: str = "Neighbourhoods of Bangalore"
     GOOGLE_CLIENT_ID: str | None = None
+    # Temporary development preview only; never enable in staging/production.
+    PASSWORD_ONLY_AUTH: bool = False
 
     # Signed URL expiry for tour audio package downloads (seconds)
     SIGNED_URL_EXPIRE_SECONDS: int = 3600
@@ -122,6 +124,8 @@ class Settings(BaseSettings):
             raise ValueError(
                 "MOCK_PAYMENTS=false requires RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET"
             )
+        if self.PASSWORD_ONLY_AUTH and (self.ENVIRONMENT != "development" or not self.MOCK_PAYMENTS or self.EXPOSE_DEV_OTP):
+            raise ValueError("PASSWORD_ONLY_AUTH is allowed only for mock-payment development with OTP echo disabled")
         if self.ENVIRONMENT == "development":
             return self
         problems: list[str] = []
