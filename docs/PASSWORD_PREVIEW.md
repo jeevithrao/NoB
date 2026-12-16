@@ -19,6 +19,7 @@ name rather than touching real or existing content containers.
 $env:NOB_PHONE_SECRET = (New-Guid).ToString() + (New-Guid).ToString()
 docker compose -p footnotes-password-test -f compose.foundation.yml -f compose.password-preview.yml up -d --build --wait
 docker compose -p footnotes-password-test -f compose.foundation.yml -f compose.password-preview.yml exec -T backend python -m app.seed_beta
+docker compose -p footnotes-password-test -f compose.foundation.yml -f compose.password-preview.yml exec -T backend python -m app.seed_password_preview
 Invoke-RestMethod http://127.0.0.1:18000/health/ready
 cd frontend
 $env:VITE_API_URL = "/api"
@@ -30,10 +31,16 @@ npm.cmd exec -- vite preview --config vite.password-preview.config.js
 
 Open http://localhost:5173 and test registration and password login. All content
 and accounts belong to a disposable development database, not an existing
-catalogue; the three approved walk placeholders are initialized as drafts/coming
-soon. Never upload the final recordings to this temporary database. To test a
-purchase/route, publish a controlled, explicitly disposable test walk through
-the locally served Admin Studio only. No actual payment is taken.
+catalogue; the explicitly guarded demo initializer fills the empty Malleshwaram (free)
+and Basavanagudi (mock-paid) placeholders with sample stops and audible WAV
+tones. RT Nagar remains coming soon. No actual payment is taken. Locations
+and audio are dummy content; never use them for real navigation or upload
+final recordings to this temporary database.
+
+If the backend is already running, pull the updated branch and use
+`docker cp backend/app/seed_password_preview.py footnotes-password-test-backend-1:/app/app/seed_password_preview.py`
+followed by `docker exec footnotes-password-test-backend-1 python -m app.seed_password_preview`.
+This does not restart the database or change the signing key.
 
 For a temporary phone check, first ensure the laptop page works, then run in
 a separate PowerShell window:
