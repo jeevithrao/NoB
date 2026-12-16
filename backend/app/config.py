@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     SMTP_USERNAME: str | None = None
     SMTP_PASSWORD: str | None = None
     SMTP_USE_TLS: bool = True
+    # Optional comma-separated recipient restriction for development phone tests.
+    SMTP_TEST_RECIPIENTS: str = ""
 
     # OTP policy
     OTP_TTL_SECONDS: int = 600

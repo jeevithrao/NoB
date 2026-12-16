@@ -2334,6 +2334,13 @@
             "title": "Marketing Opt In",
             "type": "boolean"
           },
+          "otp": {
+            "maxLength": 6,
+            "minLength": 6,
+            "pattern": "^[0-9]{6}$",
+            "title": "Otp",
+            "type": "string"
+          },
           "password": {
             "maxLength": 128,
             "minLength": 8,
@@ -2343,6 +2350,7 @@
         },
         "required": [
           "email",
+          "otp",
           "password",
           "device_identifier",
           "accepted_terms"
@@ -5880,6 +5888,46 @@
           }
         },
         "summary": "Request Otp",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/request-signup-otp": {
+      "post": {
+        "description": "Send a registration-specific code; do not disclose whether an account exists.",
+        "operationId": "request_signup_otp_auth_request_signup_otp_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OtpRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Signup Otp",
         "tags": [
           "auth"
         ]

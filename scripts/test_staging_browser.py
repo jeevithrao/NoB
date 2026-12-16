@@ -84,7 +84,23 @@ with sync_playwright() as p:
     data(api.put(A+f"/api/admin/tours/{tid}/route",headers=ah,data=ROUTE))
     published=data(api.post(A+f"/api/admin/tours/{tid}/publish",headers=ah))
     device="ci-staging-walker-"+uuid.uuid4().hex
-    tokens=data(api.post(W+"/api/auth/signup",data={"email":uuid.uuid4().hex+"@example.com","password":"ci-staging-walker-password-123","full_name":"CI Walker","device_identifier":device,"accepted_terms":True}),201)
+    email=uuid.uuid4().hex+"@example.com"
+    # The disposable staging profile deliberately points SMTP to a dead endpoint.
+    # Verify the gateway permits the request and does not expose a code. Seed a
+    # fresh code via the same service from inside CI (never enable dev echo).
+    unavailable=api.post(W+"/api/auth/request-signup-otp",data={"email":email})
+    assert unavailable.status==503 and "_dev_otp" not in unavailable.json()
+    issuer="""import asyncio, sys
+from app.database import AsyncSessionLocal, engine
+from app.services.otp import issue_code
+async def run():
+    async with AsyncSessionLocal() as db:
+        print(await issue_code(db, sys.argv[1], 'signup'))
+    await engine.dispose()
+asyncio.run(run())"""
+    otp=subprocess.check_output(COMPOSE+["exec","-T","backend","python","-c",issuer,email],text=True).strip()
+    assert re.fullmatch(r"[0-9]{6}",otp)
+    tokens=data(api.post(W+"/api/auth/signup",data={"email":email,"otp":otp,"password":"ci-staging-walker-password-123","full_name":"CI Walker","device_identifier":device,"accepted_terms":True}),201)
     wh={"Authorization":"Bearer "+tokens["access_token"],"X-Device-Id":device}
     data(api.post(W+"/api/purchases",headers=wh,data={"tour_id":tid}),201)
     package=data(api.get(W+f"/api/tours/{tid}/package",headers=wh))

@@ -39,7 +39,9 @@ with sync_playwright() as p:
         if recorded: body(api.put(f'/admin/tours/{tid}/route',headers=ah,data=route))
         published=body(api.post(f'/admin/tours/{tid}/publish',headers=ah))
         device='ci-route-walker-'+uuid.uuid4().hex
-        tokens=body(api.post('/auth/signup',data={'email':uuid.uuid4().hex+'@example.com','password':'ci-route-password-123','full_name':'CI Walker','device_identifier':device,'accepted_terms':True}),201)
+        email=uuid.uuid4().hex+'@example.com'
+        otp=body(api.post('/auth/request-signup-otp',data={'email':email}))['_dev_otp']
+        tokens=body(api.post('/auth/signup',data={'email':email,'otp':otp,'password':'ci-route-password-123','full_name':'CI Walker','device_identifier':device,'accepted_terms':True}),201)
         body(api.post('/purchases',headers={'Authorization':'Bearer '+tokens['access_token']},data={'tour_id':tid}),201)
         store={'nob.seenIntro':'1','nob.access':tokens['access_token'],'nob.refresh':tokens['refresh_token'],'nob.device':device}
         start_lng,start_lat=route['coordinates'][0]

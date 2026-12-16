@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.models import OtpRequest, Purchase, TourComment, TourRating, User
 from tests.factories import make_admin, make_tour
-from tests.helpers import auth, buy, complete_walk, last_otp_code, login, new_device, new_email, signup, start_walk
+from tests.helpers import signup_code, auth, buy, complete_walk, last_otp_code, login, new_device, new_email, signup, start_walk
 
 
 # ---------------------------------------------------------------- profile
@@ -159,7 +159,7 @@ async def test_email_can_be_reused_after_deletion(client):
     await client.request("DELETE", "/me", json={"confirm": "DELETE"}, headers=auth(user["access_token"]))
     again = await client.post(
         "/auth/signup",
-        json={"email": user["email"], "password": "correct-horse-2", "device_identifier": new_device(), "accepted_terms": True},
+        json={"email": user["email"], "password": "correct-horse-2", "otp": await signup_code(client, user["email"]), "device_identifier": new_device(), "accepted_terms": True},
     )
     assert again.status_code == 201 and again.json()["user"]["id"] != user["user"]["id"]
 

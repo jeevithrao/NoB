@@ -6,7 +6,7 @@ Each stage says what to run, what you should see, and what "done" means. Stages 
 ```
 # terminal 1: backend  (Postgres 16 running; DB created once: createdb nob_dev)
 cd backend && source ../venv/bin/activate
-cp .env.example .env            # set DATABASE_URL(_SYNC), SECRET_KEY, ADMIN_PASSWORD; keep MOCK_PAYMENTS=true, EXPOSE_DEV_OTP=true
+cp .env.example .env            # set DATABASE_URL(_SYNC), SECRET_KEY, ADMIN_PASSWORD; keep MOCK_PAYMENTS=true, EXPOSE_DEV_OTP=false (echo only for isolated CI)
 alembic upgrade head && python -m app.seed && python -m app.generate_audio
 uvicorn app.main:app --reload --port 8000
 
@@ -41,3 +41,6 @@ Follow `docs/DEPLOYMENT.md` (domain, HTTPS certificate in `./certs`, `.env` file
 
 ## 7. Launch
 Legal pages live (privacy, terms, refund, grievance email), Razorpay LIVE keys after their verification, backups (`pg_dump` + media), error monitoring, a tested restore, and a founder sign-off. See the founder checklist.
+
+
+For verified email registration and the isolated phone/SMTP test, see [Authentication testing](AUTHENTICATION_TESTING.md).

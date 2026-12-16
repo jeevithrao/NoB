@@ -134,8 +134,9 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
 
     // ---------- auth ----------
     auth: {
-      signup: ({ email, password, fullName, acceptedTerms, marketingOptIn = false }) =>
-        post('/auth/signup', { email, password, full_name: fullName, accepted_terms: acceptedTerms, marketing_opt_in: marketingOptIn, device_identifier: deviceId() }, { auth: false }).then(signedIn),
+      requestSignupOtp: email => post('/auth/request-signup-otp', { email }, { auth: false }),
+      signup: ({ email, otp, password, fullName, acceptedTerms, marketingOptIn = false }) =>
+        post('/auth/signup', { email, otp, password, full_name: fullName, accepted_terms: acceptedTerms, marketing_opt_in: marketingOptIn, device_identifier: deviceId() }, { auth: false }).then(signedIn),
       login: ({ email, password }) =>
         post('/auth/login', { email, password, device_identifier: deviceId() }, { auth: false }).then(signedIn),
       google: idToken => post('/auth/google', { id_token: idToken, device_identifier: deviceId() }, { auth: false }).then(signedIn),

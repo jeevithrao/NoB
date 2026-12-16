@@ -12,12 +12,18 @@ def new_device() -> str:
     return f"device-{uuid.uuid4().hex[:12]}"
 
 
+async def signup_code(client, email):
+    resp = await client.post("/auth/request-signup-otp", json={"email": email})
+    assert resp.status_code == 200, resp.text
+    return last_otp_code()
+
+
 async def signup(client, email: str | None = None, password: str = "correct-horse-1", device: str | None = None):
     email = email or new_email()
     device = device or new_device()
     resp = await client.post(
         "/auth/signup",
-        json={"email": email, "password": password, "full_name": "Test Walker", "device_identifier": device, "accepted_terms": True},
+        json={"email": email, "otp": await signup_code(client, email), "password": password, "full_name": "Test Walker", "device_identifier": device, "accepted_terms": True},
     )
     assert resp.status_code == 201, resp.text
     body = resp.json()
