@@ -59,6 +59,11 @@ def _api_error(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"error": {"code": code, "message": message}})
 
 
+def _extended_auth_enabled() -> None:
+    if settings.PASSWORD_ONLY_AUTH:
+        raise _api_error(404, "AUTH_METHOD_DISABLED", "This sign-in method is not available in the password-only preview.")
+
+
 async def _throttle(request: Request, scope: str, account: str | None = None) -> None:
     """Rate-limit by client IP and (when known) by account, so credential
     stuffing from one IP *and* a distributed attack on one account are both
@@ -159,7 +164,7 @@ async def admin_login(body: LoginRequest, request: Request, db: AsyncSession = D
 # Google Sign-In (Phase 2)
 # ---------------------------------------------------------------------------
 
-@router.post("/google", response_model=TokenResponse, status_code=status.HTTP_200_OK)
+@router.post("/google", dependencies=[Depends(_extended_auth_enabled)], response_model=TokenResponse, status_code=status.HTTP_200_OK)
 async def google_sign_in(body: GoogleSignInRequest, request: Request, db: AsyncSession = Depends(get_db)):
     """Verify a Google id_token, then get-or-create the user and issue tokens.
 
@@ -226,7 +231,7 @@ def _otp_http_error(exc: otp_service.OtpError) -> HTTPException:
     return _api_error(exc.status_code, exc.code, exc.message)
 
 
-@router.post("/request-otp", status_code=status.HTTP_200_OK)
+@router.post("/request-otp", dependencies=[Depends(_extended_auth_enabled)], status_code=status.HTTP_200_OK)
 async def request_otp(body: OtpRequestBody, request: Request, db: AsyncSession = Depends(get_db)):
     """Email a 6-digit one-time code to the address.
 
@@ -256,7 +261,7 @@ async def request_otp(body: OtpRequestBody, request: Request, db: AsyncSession =
     return response
 
 
-@router.post("/verify-otp", response_model=TokenResponse)
+@router.post("/verify-otp", dependencies=[Depends(_extended_auth_enabled)], response_model=TokenResponse)
 async def verify_otp(body: OtpVerifyRequest, request: Request, db: AsyncSession = Depends(get_db)):
     """Verify the emailed code and issue tokens.
 
@@ -291,7 +296,7 @@ async def verify_otp(body: OtpVerifyRequest, request: Request, db: AsyncSession 
 # Password reset
 # ---------------------------------------------------------------------------
 
-@router.post("/forgot-password", status_code=status.HTTP_200_OK)
+@router.post("/forgot-password", dependencies=[Depends(_extended_auth_enabled)], status_code=status.HTTP_200_OK)
 async def forgot_password(body: ForgotPasswordRequest, request: Request, db: AsyncSession = Depends(get_db)):
     """Email a reset code. The response (and the rate limiting) is identical
     whether or not the account exists; the email is only sent if it does."""
@@ -318,7 +323,7 @@ async def forgot_password(body: ForgotPasswordRequest, request: Request, db: Asy
     return response
 
 
-@router.post("/reset-password", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/reset-password", dependencies=[Depends(_extended_auth_enabled)], status_code=status.HTTP_204_NO_CONTENT)
 async def reset_password(body: ResetPasswordRequest, request: Request, db: AsyncSession = Depends(get_db)):
     """Set a new password with the emailed code. Signs the account out everywhere."""
     email = body.email.strip().lower()
