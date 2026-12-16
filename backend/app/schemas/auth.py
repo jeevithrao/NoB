@@ -7,6 +7,7 @@ from app.schemas.user import UserOut
 
 class SignupRequest(BaseModel):
     email: EmailStr
+    otp: str = Field(min_length=6, max_length=6, pattern=r"^[0-9]{6}$")
     password: str = Field(min_length=8, max_length=128)
     full_name: str | None = None
     device_identifier: str = Field(min_length=1, max_length=255)

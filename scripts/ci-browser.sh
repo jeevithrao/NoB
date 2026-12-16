@@ -55,4 +55,5 @@ if [[ $mode == live ]]; then
   export NOB_ADMIN_URL=http://localhost:4174
   python admin/tests/live_test.py | tee ci-logs/admin-live.log
   python frontend/e2e/saved_route.py | tee ci-logs/saved-route-live.log
+  python frontend/e2e/auth_signup.py | tee ci-logs/auth-signup-live.log
 fi

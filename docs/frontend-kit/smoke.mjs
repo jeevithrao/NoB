@@ -26,10 +26,12 @@ const expectError = async (name, code, fn) => {
 
 const email = `kit_${Math.random().toString(36).slice(2, 10)}@example.com`
 const handle = 'kit_' + Math.random().toString(36).slice(2, 8)
-const user = await api.auth.signup({ email, password: 'correct-horse-1', fullName: 'Kit Tester', acceptedTerms: true })
+const verification = await api.auth.requestSignupOtp(email)
+must(verification._dev_otp, 'Use a disposable local development API with EXPOSE_DEV_OTP=true')
+const user = await api.auth.signup({ email, otp: verification._dev_otp, password: 'correct-horse-1', fullName: 'Kit Tester', acceptedTerms: true })
 must(user.email === email, 'signup'); ok('signup')
 await expectError('signup without accepting terms', 'VALIDATION_ERROR', () =>
-  createApi({ baseUrl: base }).auth.signup({ email: 'x' + email, password: 'correct-horse-1', acceptedTerms: false }))
+  createApi({ baseUrl: base }).auth.signup({ email: 'x' + email, otp: '123456', password: 'correct-horse-1', acceptedTerms: false }))
 
 // Explore + filters
 const tours = await api.tours.list()

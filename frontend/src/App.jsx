@@ -285,42 +285,80 @@ const FormError = ({ msg }) => msg ? <div className="pay-error" role="alert" sty
 
 function Signup({ go, onAuthed }) {
   const [f, setF] = useState({ name: '', email: '', pw: '', pw2: '', tos: false, mkt: false })
+  const [step, setStep] = useState('details')
+  const [code, setCode] = useState('')
+  const [notice, setNotice] = useState('')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const set = k => e => setF(x => ({ ...x, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }))
-  const submit = async () => {
-    if (!LIVE) return go('location-prime')
+  const send = async () => {
+    if (busy) return
     if (!f.email.trim() || !f.pw) return setErr('Enter your email and a password.')
-    if (f.pw.length < 8) return setErr('Your password needs at least 8 characters.')
+    if (f.pw.length < 8 || f.pw.length > 128) return setErr('Your password needs 8–128 characters.')
     if (f.pw !== f.pw2) return setErr('The two passwords do not match.')
     if (!f.tos) return setErr('Please accept the Terms of Service and Privacy Policy to continue.')
+    setErr(''); setNotice(''); setCode(''); setBusy(true)
+    try {
+      if (LIVE) {
+        const r = await api.auth.requestSignupOtp(f.email.trim())
+        if (r?._dev_otp) setCode(r._dev_otp)
+      }
+      setNotice(LIVE ? 'Check your inbox and spam folder for your verification code.' : 'Preview only: no email is sent. Enter any six digits to continue the demo.')
+      setStep('verify')
+    } catch (e) { setErr(friendlyError(e)) } finally { setBusy(false) }
+  }
+  const back = () => {
+    if (busy) return
+    setStep('details'); setCode(''); setErr(''); setNotice('')
+  }
+  const verify = async () => {
+    if (busy) return
+    if (!/^[0-9]{6}$/.test(code)) return setErr('Enter the 6-digit code from your email.')
+    if (!LIVE) return go('location-prime')
     setErr(''); setBusy(true)
     try {
-      await api.auth.signup({ email: f.email.trim(), password: f.pw, fullName: f.name.trim() || undefined, acceptedTerms: f.tos, marketingOptIn: f.mkt })
+      await api.auth.signup({ email: f.email.trim(), otp: code, password: f.pw, fullName: f.name.trim() || undefined, acceptedTerms: f.tos, marketingOptIn: f.mkt })
       await onAuthed()
       go('location-prime')
     } catch (e) { setErr(friendlyError(e)) } finally { setBusy(false) }
   }
   return (
-    <Phone caption="Sign up">
+    <Phone caption={step === 'verify' ? 'Verify email' : 'Sign up'}>
       <div className="screen">
         <div className="signup-hero">
-          <div className="back" {...press(() => go('login'))}>← Already have an account? Sign in</div>
-          <h1>Create your<br />account.</h1>
+          <div className="back" {...press(step === 'verify' ? back : () => { if (!busy) go('login') })}>{step === 'verify' ? '← Back to account details' : '← Already have an account? Sign in'}</div>
+          <h1>{step === 'verify' ? <>Verify your<br />email.</> : <>Create your<br />account.</>}</h1>
         </div>
-        <div style={{ padding: '18px 18px 0', flex: 1, overflowY: 'auto' }}>
-          <Field label="Full name" placeholder="Priya Sharma" autoComplete="name" value={f.name} onChange={set('name')} />
-          <Field label="Email address" type="email" placeholder="priya@email.com" autoComplete="email" value={f.email} onChange={set('email')} />
-          <Field label="Password">{id => <PwField id={id} placeholder="Min. 8 characters" autoComplete="new-password" value={f.pw} onChange={set('pw')} />}</Field>
-          <Field label="Confirm password">{id => <PwField id={id} placeholder="Repeat password" autoComplete="new-password" value={f.pw2} onChange={set('pw2')} />}</Field>
-          <div className="consent-row"><input type="checkbox" id="consentTos" checked={f.tos} onChange={set('tos')} /><label htmlFor="consentTos">I agree to the <a>Terms of Service</a> and <a>Privacy Policy</a></label></div>
-          <div className="consent-row" style={{ borderTop: 'none', paddingTop: 4 }}><input type="checkbox" id="consentMarketing" checked={f.mkt} onChange={set('mkt')} /><label htmlFor="consentMarketing">Send me updates about new tours and neighbourhoods (optional)</label></div>
+        <div style={{ padding: '18px 18px 24px', flex: 1, minHeight: 0, overflowY: 'auto' }}>
+          {step === 'verify' ? (
+            <form onSubmit={e => { e.preventDefault(); verify() }}>
+              <p style={{ fontSize: 14, lineHeight: 1.6, color: 'var(--text-soft)', overflowWrap: 'anywhere', marginBottom: 12 }}>Email address: <strong>{f.email.trim()}</strong></p>
+              <p role="status" style={{ fontSize: 14, lineHeight: 1.6, color: 'var(--text-soft)', marginBottom: 20 }}>{notice}</p>
+              <Field label="6-digit verification code" placeholder="123456" autoComplete="one-time-code" inputMode="numeric" maxLength={6} value={code} onChange={e => setCode(e.target.value.replace(/[^0-9]/g, ''))} disabled={busy} />
+              <FormError msg={err} />
+              <button type="submit" className="btn-primary" disabled={busy} aria-busy={busy}>{busy ? 'Creating account…' : 'Verify email and create account'}</button>
+              <button type="button" className="social-btn" onClick={send} disabled={busy}>Resend code</button>
+              <button type="button" className="social-btn" onClick={back} disabled={busy}>Change email</button>
+            </form>
+          ) : <>
+          <form onSubmit={e => { e.preventDefault(); send() }}>
+          <Field label="Full name" placeholder="Priya Sharma" autoComplete="name" value={f.name} onChange={set('name')} disabled={busy} />
+          <Field label="Email address" type="email" placeholder="priya@email.com" autoComplete="email" value={f.email} onChange={set('email')} disabled={busy} />
+          <Field label="Password">{id => <PwField id={id} placeholder="Min. 8 characters" autoComplete="new-password" value={f.pw} onChange={set('pw')} disabled={busy} />}</Field>
+          <Field label="Confirm password">{id => <PwField id={id} placeholder="Repeat password" autoComplete="new-password" value={f.pw2} onChange={set('pw2')} disabled={busy} />}</Field>
+          <div className="consent-row"><input type="checkbox" id="consentTos" checked={f.tos} onChange={set('tos')} disabled={busy} /><label htmlFor="consentTos">I agree to the <a>Terms of Service</a> and <a>Privacy Policy</a></label></div>
+          <div className="consent-row" style={{ borderTop: 'none', paddingTop: 4 }}><input type="checkbox" id="consentMarketing" checked={f.mkt} onChange={set('mkt')} disabled={busy} /><label htmlFor="consentMarketing">Send me updates about new tours and neighbourhoods (optional)</label></div>
           <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 8, paddingBottom: 24 }}>
             <FormError msg={err} />
-            <button className="btn-primary" onClick={submit} disabled={busy} aria-busy={busy}>{busy ? 'Creating account…' : 'Create account → Enable location'}</button>
+            <button type="submit" className="btn-primary" disabled={busy} aria-busy={busy}>{busy ? 'Sending…' : 'Send verification code'}</button>
+          </div>
+          </form>
+          {!busy && <>
             <div className="or-row"><div className="or-line" /><span className="or-label">or</span><div className="or-line" /></div>
             <GoogleBtn go={go} onAuthed={onAuthed} dest="location-prime" />
-          </div>
+            <button className="social-btn" onClick={() => go('otp')}>Sign in with OTP</button>
+          </>}
+          </>}
         </div>
       </div>
     </Phone>

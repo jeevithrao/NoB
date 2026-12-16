@@ -29,8 +29,10 @@ def main() -> None:
     device = f"smoke-{uuid.uuid4().hex[:10]}"
     email = f"smoke_{uuid.uuid4().hex[:8]}@example.com"
 
+    requested = step("request signup code", http.post("/auth/request-signup-otp", json={"email": email}))
+    assert requested.get("_dev_otp"), "Run only against a disposable local development API with EXPOSE_DEV_OTP=true"
     auth = step("signup", http.post("/auth/signup", json={
-        "email": email, "password": "correct-horse-1", "full_name": "Smoke Tester",
+        "email": email, "otp": requested["_dev_otp"], "password": "correct-horse-1", "full_name": "Smoke Tester",
         "device_identifier": device, "accepted_terms": True, "marketing_opt_in": False}), 201)
     headers = {"Authorization": f"Bearer {auth['access_token']}"}
     step("me", http.get("/auth/me", headers=headers))

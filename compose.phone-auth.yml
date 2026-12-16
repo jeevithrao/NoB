@@ -1,0 +1,18 @@
+# Disposable phone test only. Requires compose.foundation.yml and real SMTP
+# credentials from the invoking environment. Do not use this for production.
+services:
+  backend:
+    environment:
+      SECRET_KEY: ${NOB_PHONE_SECRET:?Generate a unique test secret}
+      BASE_URL: ""
+      RATE_LIMIT_BACKEND: postgres
+      EMAIL_BACKEND: smtp
+      EXPOSE_DEV_OTP: "false"
+      SMTP_HOST: smtp.gmail.com
+      SMTP_PORT: "587"
+      SMTP_USE_TLS: "true"
+      SMTP_USERNAME: ${NOB_SMTP_USER:?Set sender email}
+      SMTP_PASSWORD: ${NOB_SMTP_PASSWORD:?Set sender app password}
+      EMAIL_FROM: ${NOB_SMTP_USER:?Set sender email}
+      SMTP_TEST_RECIPIENTS: ${NOB_TEST_EMAIL:?Set allowed test mailbox}
+      GOOGLE_CLIENT_ID: ${NOB_GOOGLE_CLIENT_ID:-}

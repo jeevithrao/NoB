@@ -8,7 +8,7 @@ from sqlalchemy import select, text
 
 from app.models import AdminAuditLog, Stop, Tour
 from tests.factories import make_admin, make_tour
-from tests.helpers import FAKE_MP3, arrive, auth, buy, put_audio, signup, start_walk
+from tests.helpers import signup_code, new_email, FAKE_MP3, arrive, auth, buy, put_audio, signup, start_walk
 
 
 def _h(admin):
@@ -82,15 +82,15 @@ async def test_every_admin_route_rejects_anonymous_and_normal_users(client, meth
 
 
 async def test_signup_cannot_choose_a_role(client):
+    email = new_email("sneaky")
     resp = await client.post(
         "/auth/signup",
-        json={"email": "sneaky@example.com", "password": "correct-horse-1", "device_id": "d1", "role": "admin",
-              "terms_accepted": True, "privacy_accepted": True},
+        json={"email": email, "otp": await signup_code(client, email), "password": "correct-horse-1",
+              "device_identifier": "d1", "role": "admin", "accepted_terms": True},
     )
-    if resp.status_code in (200, 201):
-        token = resp.json().get("access_token")
-        if token:
-            assert (await client.get("/admin/purchases", headers=auth(token))).status_code == 403
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["user"]["role"] == "user"
+    assert (await client.get("/admin/purchases", headers=auth(resp.json()["access_token"]))).status_code == 403
 
 
 # ------------------------------------------------------------------ drafts stay private

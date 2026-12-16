@@ -2,7 +2,7 @@ import jwt
 import pytest
 
 from app.config import settings
-from tests.helpers import auth, login, new_device, new_email, signup
+from tests.helpers import signup_code, auth, login, new_device, new_email, signup
 
 
 async def test_signup_returns_tokens_and_user(client):
@@ -16,7 +16,7 @@ async def test_duplicate_signup_is_conflict(client):
     user = await signup(client)
     resp = await client.post(
         "/auth/signup",
-        json={"email": user["email"], "password": "another-pass-1", "device_identifier": "x", "accepted_terms": True},
+        json={"email": user["email"], "otp": await signup_code(client, user["email"]), "password": "another-pass-1", "device_identifier": "x", "accepted_terms": True},
     )
     assert resp.status_code == 409 and resp.json()["error"]["code"] == "EMAIL_TAKEN"
 
@@ -24,7 +24,7 @@ async def test_duplicate_signup_is_conflict(client):
 @pytest.mark.parametrize("password", ["short", ""])
 async def test_weak_password_rejected(client, password):
     resp = await client.post(
-        "/auth/signup", json={"email": new_email(), "password": password, "device_identifier": "x", "accepted_terms": True}
+        "/auth/signup", json={"email": new_email(), "otp": "123456", "password": password, "device_identifier": "x", "accepted_terms": True}
     )
     assert resp.status_code == 422
 

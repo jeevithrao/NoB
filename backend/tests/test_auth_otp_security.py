@@ -9,7 +9,7 @@ from app.config import Settings, settings
 from app.models import OtpRequest, User
 from app.services import otp as otp_service
 from app.core.security import hash_password
-from tests.helpers import auth, last_otp_code, login, new_device, new_email, signup
+from tests.helpers import signup_code, auth, last_otp_code, login, new_device, new_email, signup
 
 
 async def _request(client, email):
@@ -260,7 +260,7 @@ async def test_email_matching_is_case_insensitive(client):
     assert resp.status_code == 200
     dup = await client.post(
         "/auth/signup",
-        json={"email": "MIXEDCASE@nobtests.com", "password": "correct-horse-1", "device_identifier": "d", "accepted_terms": True},
+        json={"email": "MIXEDCASE@nobtests.com", "otp": await signup_code(client, "MIXEDCASE@nobtests.com"), "password": "correct-horse-1", "device_identifier": "d", "accepted_terms": True},
     )
     assert dup.status_code == 409
 

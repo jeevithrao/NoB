@@ -52,6 +52,10 @@ class SmtpBackend:
     async def send(self, message: OutgoingEmail) -> None:
         if not settings.SMTP_HOST:
             raise EmailDeliveryError("Email delivery unavailable")
+        if settings.ENVIRONMENT == "development" and settings.SMTP_TEST_RECIPIENTS.strip():
+            allowed = {a.strip().lower() for a in settings.SMTP_TEST_RECIPIENTS.split(",") if a.strip()}
+            if message.to.strip().lower() not in allowed:
+                raise EmailDeliveryError("Email delivery unavailable")
         try:
             await asyncio.to_thread(self._send_sync, message)
         except (OSError, smtplib.SMTPException, ValueError):
@@ -118,6 +122,19 @@ async def send_password_reset_email(to: str, code: str, ttl_minutes: int) -> Non
             body=(
                 f"Your Neighbourhoods of Bangalore password reset code is {code}.\n"
                 f"It expires in {ttl_minutes} minutes. If you didn't ask for it, you can ignore this email: your password has not changed."
+            ),
+        )
+    )
+
+
+async def send_signup_otp_email(to: str, code: str, ttl_minutes: int) -> None:
+    await get_email_backend().send(
+        OutgoingEmail(
+            to=to,
+            subject="Verify your Footnotes of Bangalore email",
+            body=(
+                f"Your Footnotes of Bangalore registration code is {code}.\n"
+                f"It expires in {ttl_minutes} minutes. If you didn't ask for it, ignore this email."
             ),
         )
     )

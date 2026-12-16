@@ -1,7 +1,8 @@
 """Authentication router.
 
 Endpoints:
-  POST /auth/signup          — email/password registration
+  POST /auth/request-signup-otp — email verification for registration
+  POST /auth/signup          — verified email/password registration
   POST /auth/login           — email/password login
   POST /auth/admin/login     — admin-only email/password login
   POST /auth/google          — Google Sign-In (Phase 2)
@@ -21,6 +22,7 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
 from app.core.security import (
@@ -48,7 +50,7 @@ from app.schemas.auth import (
 )
 from app.schemas.user import UserOut
 from app.services import otp as otp_service
-from app.services.email import EmailDeliveryError, send_otp_email, send_password_reset_email
+from app.services.email import EmailDeliveryError, send_otp_email, send_password_reset_email, send_signup_otp_email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -106,12 +108,36 @@ async def _issue_tokens(db: AsyncSession, user: User, device_identifier: str) ->
 # Email / password
 # ---------------------------------------------------------------------------
 
+@router.post("/request-signup-otp", status_code=status.HTTP_200_OK)
+async def request_signup_otp(body: OtpRequestBody, request: Request, db: AsyncSession = Depends(get_db)):
+    """Send a registration-specific code; do not disclose whether an account exists."""
+    email = body.email.strip().lower()
+    await _throttle(request, "signup-otp-request", email)
+    try:
+        raw_otp = await otp_service.issue_code(db, email, "signup")
+    except otp_service.OtpError as exc:
+        raise _otp_http_error(exc)
+    try:
+        await send_signup_otp_email(email, raw_otp, settings.OTP_TTL_SECONDS // 60)
+    except EmailDeliveryError:
+        raise _api_error(503, "EMAIL_UNAVAILABLE", "We couldn't send a verification code. Please try again later.")
+    response = {"message": "If that email can receive codes, a verification code is on its way."}
+    if settings.ENVIRONMENT == "development" and settings.EXPOSE_DEV_OTP:
+        response["_dev_otp"] = raw_otp
+    return response
+
+
 @router.post("/signup", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 async def signup(body: SignupRequest, request: Request, db: AsyncSession = Depends(get_db)):
     email = body.email.strip().lower()
     await _throttle(request, "signup", email)
+    try:
+        await otp_service.consume_code(db, email, body.otp, "signup")
+    except otp_service.OtpError as exc:
+        raise _otp_http_error(exc)
     existing = await db.execute(select(User).where(func.lower(User.email) == email))
     if existing.scalar_one_or_none() is not None:
+        await db.commit()  # consume a valid code even when the account already exists
         raise _api_error(status.HTTP_409_CONFLICT, "EMAIL_TAKEN", "An account with this email already exists.")
 
     user = User(
@@ -122,7 +148,15 @@ async def signup(body: SignupRequest, request: Request, db: AsyncSession = Depen
         marketing_opt_in=body.marketing_opt_in,
     )
     db.add(user)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError:
+        # A simultaneous email-code or Google sign-up could win the unique-email race.
+        await db.rollback()
+        existing = await db.execute(select(User).where(func.lower(User.email) == email))
+        if existing.scalar_one_or_none() is not None:
+            raise _api_error(status.HTTP_409_CONFLICT, "EMAIL_TAKEN", "An account with this email already exists.")
+        raise
     await record_current_consent(db, user, "signup")
     return await _issue_tokens(db, user, body.device_identifier)
 
@@ -201,10 +235,14 @@ async def google_sign_in(body: GoogleSignInRequest, request: Request, db: AsyncS
             "Google account email is not verified.",
         )
 
-    # Get or create user
+    # Google is authoritative for verified Google-hosted mailboxes only.
     email = email.strip().lower()
+    if not email.endswith("@gmail.com") and not id_info.get("hd"):
+        raise _api_error(401, "GOOGLE_EMAIL_CHALLENGE_REQUIRED", "Please sign in with an email code to verify this address.")
     result = await db.execute(select(User).where(func.lower(User.email) == email))
     user = result.scalar_one_or_none()
+    if user is not None and user.role == "admin":
+        raise _api_error(403, "ADMIN_LOGIN_REQUIRED", "Please sign in through Admin Studio.")
     if user is None:
         user = User(
             email=email,
@@ -274,6 +312,9 @@ async def verify_otp(body: OtpVerifyRequest, request: Request, db: AsyncSession 
 
     user_result = await db.execute(select(User).where(func.lower(User.email) == email))
     user = user_result.scalar_one_or_none()
+    if user is not None and user.role == "admin":
+        await db.commit()
+        raise _api_error(403, "ADMIN_LOGIN_REQUIRED", "Please sign in through Admin Studio.")
     if user is None:
         user = User(
             email=email,

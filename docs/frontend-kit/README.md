@@ -17,7 +17,7 @@ Set `VITE_API_URL=http://localhost:8000` in `.env`. The API must allow the dev o
 
 | Screen | Calls |
 |---|---|
-| Sign up / log in | `auth.signup` (needs `acceptedTerms: true`), `auth.login`, `auth.google` |
+| Sign up / log in | `auth.requestSignupOtp(email)`, then `auth.signup` (needs `otp` and `acceptedTerms: true`), `auth.login`, `auth.google` |
 | OTP / forgot password | `auth.requestOtp` + `auth.verifyOtp`; `auth.forgotPassword` + `auth.resetPassword` |
 | Explore + filters | `tours.list({ theme, neighbourhood, free, maxDuration, sort, q })`, `tours.featured` |
 | Neighbourhoods | `neighbourhoods.list`, `neighbourhoods.detail(slug)` |

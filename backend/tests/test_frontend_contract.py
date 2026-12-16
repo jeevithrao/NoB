@@ -5,7 +5,7 @@ from sqlalchemy import select, update
 
 from app.models import Stop, User
 from tests.factories import make_admin, make_neighbourhood, make_tour
-from tests.helpers import arrive, auth, buy, complete_walk, new_device, new_email, signup, start_walk
+from tests.helpers import signup_code, arrive, auth, buy, complete_walk, new_device, new_email, signup, start_walk
 
 BOOKING_REF = re.compile(r"^NOB-[0-9A-Z]{8}$")
 
@@ -128,7 +128,7 @@ async def test_invalid_difficulty_uses_the_error_envelope(client):
 
 
 async def test_validation_error_lists_every_bad_field(client):
-    resp = await client.post("/auth/signup", json={"email": "not-an-email", "password": "x", "device_identifier": "d", "accepted_terms": True})
+    resp = await client.post("/auth/signup", json={"email": "not-an-email", "otp": "123456", "password": "x", "device_identifier": "d", "accepted_terms": True})
     assert resp.status_code == 422
     fields = resp.json()["error"]["fields"]
     assert "email" in fields and "password" in fields
@@ -137,7 +137,7 @@ async def test_validation_error_lists_every_bad_field(client):
 # ---------------------------------------------------------------- signup consent
 
 async def test_signup_requires_terms_acceptance(client):
-    body = {"email": new_email(), "password": "correct-horse-1", "device_identifier": new_device()}
+    body = {"email": new_email(), "otp": "123456", "password": "correct-horse-1", "device_identifier": new_device()}
     missing = await client.post("/auth/signup", json=body)
     assert missing.status_code == 422 and "accepted_terms" in missing.json()["error"]["fields"]
     refused = await client.post("/auth/signup", json={**body, "accepted_terms": False})
@@ -148,7 +148,7 @@ async def test_signup_records_consent_evidence(client):
     email = new_email()
     resp = await client.post(
         "/auth/signup",
-        json={"email": email, "password": "correct-horse-1", "device_identifier": new_device(), "accepted_terms": True, "marketing_opt_in": True},
+        json={"email": email, "password": "correct-horse-1", "otp": await signup_code(client, email), "device_identifier": new_device(), "accepted_terms": True, "marketing_opt_in": True},
     )
     assert resp.status_code == 201
     async with client.session_factory() as db:
