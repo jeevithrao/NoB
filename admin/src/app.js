@@ -1,6 +1,6 @@
 import { API_BASE, ADMIN_PEDESTRIAN_ROUTER_URL } from './config.js'
 import { createAdminApi } from './api.js'
-import { draftFields, validateDraft, stopFields, validateStop, activeOrder, moveStop, routePoint, validateRoute, routeLength, parseGpx, routeBounds, walkRouteRows, newWalkRow, validateMp3, validateWalkRows, walkRowMatches, routeMapPoints, mapViewport } from './editor.js'
+import { draftFields, validateDraft, stopFields, validateStop, activeOrder, moveStop, routePoint, validateRoute, routeLength, parseGpx, routeBounds, walkRouteRows, newWalkRow, validateMp3, validateWalkRows, walkRowMatches, routeMapPoints, mapViewport, parseGoogleMapsLocation } from './editor.js'
 
 const root = document.querySelector('#app')
 const state = { includeArchived:false, actionBusy:false, user: null, section: 'walks', status: 'all', query: '', offset: 0, rows: [], selected: null, editor: null, loading: false, error: '', notice: '' }
@@ -278,7 +278,7 @@ function drawWalkMap(e){
   const pins=routeMapPoints(e.rows),stopPoints=pins.map(p=>p.point)
   const path=e.points.length?e.points:stopPoints
   const region=el('div',{class:'walk-map-region'})
-  if(!pins.length&&!path.length){region.append(el('p',{class:'empty'},'Enter stop coordinates to see the route and numbered stop markers.'));return region}
+  if(!pins.length&&!path.length){region.append(el('p',{class:'empty'},'Add stop locations to see the route and numbered stop markers.'));return region}
   const fit=mapViewport([...stopPoints,...path])
   if(!fit){region.append(el('p',{class:'notice error'},'Locations outside the street map latitude range. Check your coordinates.'));return region}
   const wrap=el('div',{class:'walk-map',role:'group','aria-label':'Map of route and stops'})
@@ -371,6 +371,48 @@ async function saveWalkRoute(e) {
     e.uncertain=true;e.error=ex.message+' '+confirmed+' changes confirmed. Close and reopen the walk to inspect saved changes before retrying.'
   }finally{if(alive()){e.busy=false;render();root.querySelector(e.error?'#walk-route-error':'#walk-route-heading')?.focus()}}
 }
+// A pasted URL is staged until the administrator explicitly applies its pin.
+function walkLocationField(e,row,i,blocked){
+  const number=i+1
+  const input=el('input',{type:'text',value:row.locationInput||'',placeholder:'Paste Google Maps link',maxlength:4096,autocomplete:'off',spellcheck:'false',disabled:blocked,'aria-label':'Google Maps location '+number})
+  const feedback=el('p',{class:'fine location-feedback','aria-live':'polite'})
+  const open=el('a',{class:'location-link',target:'_blank',rel:'noopener noreferrer',hidden:true},'Open Maps link')
+  let candidate=null
+  const use=button('Use pin',()=>{
+    if(routeBlocked(e)||candidate?.kind!=='point')return
+    row.form.lat=String(candidate.lat);row.form.lng=String(candidate.lng)
+    row.locationInput='';row.locationPending=false
+    routeTouched(e);render();root.querySelector('[aria-label="Google Maps location '+number+'"]')?.focus()
+  },{class:'secondary','aria-label':'Use location '+number,disabled:true})
+  function sync(){
+    candidate=null;open.hidden=true;open.removeAttribute('href');use.disabled=true
+    if(!input.value.trim()){
+      feedback.textContent=row.form.lat!==''&&row.form.lng!==''?'Pin: '+row.form.lat+', '+row.form.lng+' · check the map below.':'Paste a location link or a coordinate pair.'
+      return
+    }
+    try{
+      candidate=parseGoogleMapsLocation(input.value)
+      if(candidate.url){open.href=candidate.url;open.hidden=false}
+      if(candidate.kind==='point'){
+        feedback.textContent='Found pin: '+candidate.lat+', '+candidate.lng+'. Select Use pin to apply.'
+        use.disabled=blocked
+      }else if(candidate.kind==='short'){
+        feedback.textContent='Short share link: open it and paste the full address-bar URL, or copy the pin’s coordinates.'
+      }else{
+        feedback.textContent='No single pin found. Open Maps, select the exact stop and copy its coordinates.'
+      }
+    }catch(ex){feedback.textContent=ex.message}
+  }
+  input.addEventListener('input',()=>{row.locationInput=input.value;row.locationPending=Boolean(input.value.trim());routeTouched(e);sync()})
+  const manual=(key,label)=>el('label',{class:'fine'},label,el('input',{value:row.form[key],disabled:blocked,'aria-label':label+' '+number,inputmode:'decimal',maxlength:15,on:{input:ev=>{
+    row.form[key]=ev.target.value;row.locationInput='';row.locationPending=false;input.value=''
+    routeTouched(e);sync();refreshWalkMap(e)
+  }}}))
+  const details=el('details',{class:'manual-location',open:Boolean(row.manualOpen)},el('summary',{},'Manual coordinates'),el('div',{class:'manual-location-fields'},manual('lat','Latitude'),manual('lng','Longitude')))
+  details.addEventListener('toggle',()=>{row.manualOpen=details.open})
+  sync()
+  return el('div',{class:'row-location'},input,el('div',{class:'row-actions'},use,open),feedback,details)
+}
 function renderWalkRoute(e){
   const blocked=routeBlocked(e),readOnly=!routeEditable(e)
   const panel=el('section',{class:'panel editor-panel walk-route-panel','aria-labelledby':'walk-route-heading'},
@@ -398,10 +440,10 @@ function renderWalkRoute(e){
     const handle=el('span',{class:'drag-handle',draggable:!blocked?'true':'false',title:'Drag to reorder',on:{dragstart:ev=>{if(blocked){ev.preventDefault();return}e.dragKey=row.key;ev.dataTransfer.setData('text/plain',row.key)},dragend:()=>{e.dragKey=null}}},'⋮⋮')
     rows.append(el('tr',{class:'route-stop-row','data-row-key':row.key,on:{dragover:ev=>{if(!blocked&&e.dragKey)ev.preventDefault()},drop:ev=>{ev.preventDefault();const from=e.rows.findIndex(r=>r.key===e.dragKey);e.dragKey=null;moveRouteRow(e,from,i)}}},
       el('td',{},el('div',{class:'row-order'},handle,el('strong',{},i+1),el('div',{class:'row-actions'},button('↑',()=>moveRouteRow(e,i,i-1),{class:'secondary','aria-label':'Move '+name+' up',disabled:blocked||i===0}),button('↓',()=>moveRouteRow(e,i,i+1),{class:'secondary','aria-label':'Move '+name+' down',disabled:blocked||i===e.rows.length-1})))),
-      el('td',{},field('name','Stop name')),el('td',{},field('lat','Latitude')),el('td',{},field('lng','Longitude')),el('td',{},audio),
+      el('td',{},field('name','Stop name')),el('td',{},walkLocationField(e,row,i,blocked)),el('td',{},audio),
       el('td',{},button('Remove',()=>removeRouteRow(e,row),{class:'secondary danger','aria-label':'Remove stop '+(i+1),disabled:blocked}))))
   }
-  panel.append(el('div',{class:'table-wrap route-table-wrap',tabindex:'0',role:'region','aria-label':'Walk stops table'},el('table',{class:'route-stop-table'},el('thead',{},el('tr',{},['No.','Stop name','Latitude','Longitude','Audio',''].map(h=>el('th',{scope:'col'},h)))),rows)))
+  panel.append(el('div',{class:'table-wrap route-table-wrap',tabindex:'0',role:'region','aria-label':'Walk stops table'},el('table',{class:'route-stop-table'},el('thead',{},el('tr',{},['No.','Stop name','Google Maps location','Audio',''].map(h=>el('th',{scope:'col'},h)))),rows)))
   if(!e.rows.length)panel.append(el('p',{class:'empty'},'Choose a stop count or add your first stop.'))
   if(!readOnly){
     panel.append(el('div',{class:'route-batch'},el('label',{for:'bulk-audio'},'Upload multiple MP3s'),el('input',{id:'bulk-audio',type:'file',accept:'.mp3,audio/mpeg',multiple:true,disabled:blocked||!e.rows.length,on:{change:ev=>chooseBatch(e,Array.from(ev.target.files))}}),

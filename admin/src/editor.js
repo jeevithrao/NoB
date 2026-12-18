@@ -95,6 +95,59 @@ export function routePoint(lng,lat) {
   return [parse(lng,180),parse(lat,90)]
 }
 
+// Maps URLs are treated as local input, never fetched or followed automatically.
+// A map viewport (@lat,lng) is not necessarily its selected place.
+const mapsNumber = '[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)'
+const mapsPair = new RegExp('^\\s*('+mapsNumber+')\\s*,\\s*('+mapsNumber+')\\s*$')
+function locationPair(value) {
+  const m=mapsPair.exec(value)
+  if(!m)return null
+  const [lng,lat]=routePoint(m[2],m[1])
+  return {kind:'point',lat,lng}
+}
+export function parseGoogleMapsLocation(input) {
+  const value=String(input??'').trim()
+  if(!value||value.length>4096)throw Error('Paste one Google Maps link or a latitude, longitude pair (up to 4096 characters).')
+  const pair=locationPair(value)
+  if(pair)return pair
+  let url
+  try{url=new URL(value)}catch{throw Error('Paste a Google Maps link or a latitude, longitude pair.')}
+  if(url.protocol!=='https:'||url.username||url.password||url.port)throw Error('Use an HTTPS Google Maps link.')
+  const host=url.hostname
+  const isShort=(host==='maps.app.goo.gl'&&/^\/[A-Za-z0-9_-]+\/?$/.test(url.pathname))||
+    (host==='goo.gl'&&/^\/maps\/[A-Za-z0-9_-]+\/?$/.test(url.pathname))
+  if(isShort)return {kind:'short',url:url.href}
+  const isMapsHost=['google.com','www.google.com','maps.google.com','google.co.in','www.google.co.in','maps.google.co.in'].includes(host)
+  const isMapsPath=/^\/maps(?:\/|$)/.test(url.pathname)||(host.startsWith('maps.google.')&&url.pathname==='/')
+  if(!isMapsHost||!isMapsPath)throw Error('Use a Google Maps location link.')
+  // Directions, panoramas or multiple destinations are not individual stop pins.
+  if(/^\/maps\/(?:dir|streetview)(?:\/|$)/.test(url.pathname)||url.searchParams.has('destination')||url.searchParams.has('origin')||url.searchParams.get('map_action')==='pano')
+    return {kind:'unresolved',url:url.href}
+  let path
+  try{path=decodeURIComponent(url.pathname)}catch{throw Error('This Maps link is not valid.')}
+  const candidates=[]
+  // Explicit coordinate searches are supported; a place ID can identify a
+  // different location, so do not use a search query as its exact pin.
+  if(!url.searchParams.has('query_place_id')){
+    for(const key of ['query','q']){
+      for(const q of url.searchParams.getAll(key)){
+        const p=locationPair(q);if(p)candidates.push(p)
+      }
+    }
+  }
+  const search=path.match(/^\/maps\/(?:place|search)\/([^/]+)/)
+  if(search){
+    const p=locationPair(search[1]);if(p)candidates.push(p)
+    // Expanded place links often encode the selected pin in the data segment.
+    // Never infer a point from the @ viewport; reject conflicting pin pairs.
+    const pin=new RegExp('!3d('+mapsNumber+')!4d('+mapsNumber+')(?=!|/|$)','g')
+    for(const m of path.matchAll(pin))candidates.push(locationPair(m[1]+','+m[2]))
+  }
+  if(candidates.length&&candidates.every(p=>p.lat===candidates[0].lat&&p.lng===candidates[0].lng))
+    return {...candidates[0],url:url.href}
+  return {kind:'unresolved',url:url.href}
+}
+
 export function validateRoute(points){
   if(!Array.isArray(points)||points.length<2||points.length>5000)throw Error('A route needs 2–5000 points.')
   const coordinates=points.map(p=>{if(!Array.isArray(p)||p.length!==2||p.some(n=>typeof n!=='number'))throw Error('Use longitude and latitude pairs.');return routePoint(...p)})
@@ -156,6 +209,7 @@ export function validateWalkRows(rows) {
   if(new Set(rows.map(r=>r.key)).size!==rows.length)throw Error('Duplicate stop row.')
   return rows.map((row,i)=>{
     try {
+      if(row.locationPending)throw Error('Use or clear the pasted location before saving.')
       const body=walkRowBody(row)
       if(row.file)validateMp3(row.file)
       if(row.removeAudio&&row.file)throw Error('Choose either remove or replace audio.')

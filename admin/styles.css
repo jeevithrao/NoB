@@ -75,3 +75,17 @@ button.status:focus-visible{outline:2px solid var(--rust)}
 .walk-extra{border:1px solid var(--line);padding:.8rem 1rem;border-radius:12px}
 .walk-extra summary{cursor:pointer;font-weight:600;color:var(--brown)}
 .walk-extra[open] summary{margin-bottom:.8rem}.walk-extra .edit-grid{margin-bottom:.8rem}
+
+
+/* Location-first stop table, with manual decimal entry as a compact fallback. */
+.route-stop-table th:nth-child(2){width:20%}
+.route-stop-table th:nth-child(3){width:35%}
+.route-stop-table th:nth-child(4){width:auto}
+.row-location{display:grid;gap:.35rem;min-width:0}
+.location-link{font-size:.78rem;color:var(--brown);text-underline-offset:2px}
+.location-link[hidden]{display:none}
+.location-feedback{overflow-wrap:anywhere;min-height:1.3em}
+.manual-location{border-top:1px solid var(--line);padding-top:.3rem}
+.manual-location summary{cursor:pointer;font-size:.78rem;color:var(--brown)}
+.manual-location-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.35rem;margin-top:.35rem}
+.manual-location-fields label{display:grid;gap:.15rem}
