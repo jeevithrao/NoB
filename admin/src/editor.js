@@ -95,6 +95,72 @@ export function routePoint(lng,lat) {
   return [parse(lng,180),parse(lat,90)]
 }
 
+// Maps URLs are treated as local input, never fetched or followed automatically.
+// A map viewport (@lat,lng) is not necessarily its selected place.
+const mapsNumber = '[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)'
+const mapsPair = new RegExp('^\\s*('+mapsNumber+')\\s*,\\s*('+mapsNumber+')\\s*$')
+function locationPair(value) {
+  const m=mapsPair.exec(value)
+  if(!m)return null
+  const [lng,lat]=routePoint(m[2],m[1])
+  return {kind:'point',lat,lng}
+}
+export function parseGoogleMapsLocation(input) {
+  const value=String(input??'').trim()
+  if(!value||value.length>4096)throw Error('Paste one Google Maps link or a latitude, longitude pair (up to 4096 characters).')
+  const pair=locationPair(value)
+  if(pair)return pair
+  let url
+  try{url=new URL(value)}catch{throw Error('Paste a Google Maps link or a latitude, longitude pair.')}
+  if(url.protocol!=='https:'||url.username||url.password||url.port)throw Error('Use an HTTPS Google Maps link.')
+  const host=url.hostname
+  const isShort=(host==='maps.app.goo.gl'&&/^\/[A-Za-z0-9_-]+\/?$/.test(url.pathname))||
+    (host==='goo.gl'&&/^\/maps\/[A-Za-z0-9_-]+\/?$/.test(url.pathname))
+  if(isShort)return {kind:'short',url:url.href}
+  const isMapsHost=['google.com','www.google.com','maps.google.com','google.co.in','www.google.co.in','maps.google.co.in'].includes(host)
+  const isMapsPath=/^\/maps(?:\/|$)/.test(url.pathname)||(host.startsWith('maps.google.')&&url.pathname==='/')
+  if(!isMapsHost||!isMapsPath)throw Error('Use a Google Maps location link.')
+  // Directions, panoramas or multiple destinations are not individual stop pins.
+  if(/^\/maps\/(?:dir|streetview)(?:\/|$)/.test(url.pathname)||url.searchParams.has('destination')||url.searchParams.has('origin')||url.searchParams.get('map_action')==='pano')
+    return {kind:'unresolved',url:url.href}
+  let path
+  try{path=decodeURIComponent(url.pathname)}catch{throw Error('This Maps link is not valid.')}
+  const candidates=[]
+  // Explicit coordinate searches are supported; a place ID can identify a
+  // different location, so do not use a search query as its exact pin.
+  if(!url.searchParams.has('query_place_id')){
+    for(const key of ['query','q']){
+      for(const q of url.searchParams.getAll(key)){
+        const p=locationPair(q);if(p)candidates.push(p)
+      }
+    }
+  }
+  const search=path.match(/^\/maps\/(?:place|search)\/([^/]+)/)
+  if(search){
+    const p=locationPair(search[1]);if(p)candidates.push(p)
+    // Expanded place links often encode the selected pin in the data segment.
+    // Never infer a point from the @ viewport; reject conflicting pin pairs.
+    const pin=new RegExp('!3d('+mapsNumber+')!4d('+mapsNumber+')(?=!|/|$)','g')
+    for(const m of path.matchAll(pin))candidates.push(locationPair(m[1]+','+m[2]))
+  }
+  if(candidates.length&&candidates.every(p=>p.lat===candidates[0].lat&&p.lng===candidates[0].lng))
+    return {...candidates[0],url:url.href}
+  return {kind:'unresolved',url:url.href}
+}
+
+// Only a resolved pin changes coordinates. An optional invalid/short link
+// never invalidates a manually entered coordinate pair.
+export function applyWalkLocation(row,input){
+  row.locationInput=String(input??'')
+  if(!row.locationInput.trim())return null
+  const candidate=parseGoogleMapsLocation(row.locationInput)
+  if(candidate.kind==='point'){
+    row.form.lat=String(candidate.lat)
+    row.form.lng=String(candidate.lng)
+  }
+  return candidate
+}
+
 export function validateRoute(points){
   if(!Array.isArray(points)||points.length<2||points.length>5000)throw Error('A route needs 2–5000 points.')
   const coordinates=points.map(p=>{if(!Array.isArray(p)||p.length!==2||p.some(n=>typeof n!=='number'))throw Error('Use longitude and latitude pairs.');return routePoint(...p)})
@@ -131,4 +197,64 @@ export function routeBounds(points){
   const x=Math.min(360,spanX),y=Math.min(180,spanY)
   const left=Math.max(-180,Math.min(180-x,center[0]-x/2)),bottom=Math.max(-90,Math.min(90-y,center[1]-y/2))
   return {left,bottom,x,y}
+}
+
+// Unified route editor: each row retains its identity, including unsaved rows.
+// Existing hidden metadata is never written by this simpler editor.
+export function walkRouteRows(tour) {
+  return tour.stops.filter(s=>!s.archived_at).sort((a,b)=>a.order_index-b.order_index)
+    .map(s=>({key:s.id,id:s.id,form:stopFields(s),file:null,removeAudio:false}))
+}
+export function newWalkRow(key) {
+  return {key,id:null,form:stopFields(),file:null,removeAudio:false}
+}
+export function validateMp3(file) {
+  if (!file || !/\.mp3$/i.test(file.name||'') || !file.size || file.size>25*1024*1024)
+    throw Error('Choose a nonempty MP3 file no larger than 25 MB.')
+}
+export function walkRowBody(row) {
+  // Only the exposed fields are changed; retain all other metadata server-side.
+  const {name,lat,lng}=validateStop({...row.form,blurb:'',narrative_text:''})
+  return {name,lat,lng,...(!row.id?{trigger_radius_m:Number(row.form.trigger_radius_m)}:{})}
+}
+export function validateWalkRows(rows) {
+  if(rows.length>200)throw Error('At most 200 stops are supported.')
+  if(new Set(rows.map(r=>r.key)).size!==rows.length)throw Error('Duplicate stop row.')
+  return rows.map((row,i)=>{
+    try {
+      const body=walkRowBody(row)
+      if(row.file)validateMp3(row.file)
+      if(row.removeAudio&&row.file)throw Error('Choose either remove or replace audio.')
+      return body
+    }catch(ex){throw Error('Stop '+(i+1)+': '+ex.message)}
+  })
+}
+export function walkRowMatches(stop,body) {
+  return Boolean(stop&&!stop.archived_at&&stop.name===body.name&&Number(stop.lat)===body.lat&&Number(stop.lng)===body.lng)
+}
+export function routeMapPoints(rows) {
+  return rows.flatMap((row,index)=>{
+    try {
+      const lat=String(row.form.lat).trim(),lng=String(row.form.lng).trim()
+      if(!lat||!lng)return []
+      return [{index:index+1,name:row.form.name.trim()||'Stop '+(index+1),point:routePoint(lng,lat)}]
+    }catch{return []}
+  })
+}
+// Web Mercator fit, only one visible viewport; no offline prefetch or API requests.
+export function mapViewport(points,width=800,height=400) {
+  if(!points.length||points.some(p=>!p.every(Number.isFinite)||Math.abs(p[1])>85.05112878))return null
+  const world=([lng,lat])=>[(lng+180)/360,(1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2]
+  const xy=points.map(world), minX=Math.min(...xy.map(p=>p[0])),maxX=Math.max(...xy.map(p=>p[0])),minY=Math.min(...xy.map(p=>p[1])),maxY=Math.max(...xy.map(p=>p[1]))
+  let z=19
+  while(z>0&&((maxX-minX)*256*2**z>width-88||(maxY-minY)*256*2**z>height-88))z--
+  const scale=256*2**z, cx=(minX+maxX)/2*scale,cy=(minY+maxY)/2*scale
+  const left=cx-width/2,top=cy-height/2
+  const project=p=>{const [x,y]=world(p);return [x*scale-left,y*scale-top]}
+  const tiles=[]
+  const limit=2**z
+  for(let y=Math.floor(top/256);y<=Math.floor((top+height-1)/256);y++)for(let x=Math.floor(left/256);x<=Math.floor((left+width-1)/256);x++){
+    if(y>=0&&y<limit)tiles.push({z,x:((x%limit)+limit)%limit,y,left:x*256-left,top:y*256-top})
+  }
+  return {project,tiles,z,width,height}
 }

@@ -64,9 +64,34 @@ async def test_stale_cross_tour_and_published_stop_mutations_rejected(client):
         (f"{root}/{a}","PUT",{"name":"Blocked"}),
         (f"{root}/{a}/archive","POST",None),
         (f"{root}/{a}/restore","POST",None),
+        (f"{root}/{a}/audio","DELETE",None),
     ]:
         r = await client.request(method,f"{path}?draft_version={v}",headers=h,json=body)
         assert r.status_code == 409 and r.json()["error"]["code"] == "DRAFT_NOT_EDITABLE",r.text
     r = await client.post(f"{root}/{a}/audio?draft_version={v}",headers=h,files={"file":("new.mp3",FAKE_MP3,"audio/mpeg")})
     assert r.status_code == 409
     assert (await detail(client,h,tid))["content_version"] == v
+
+
+async def test_remove_draft_audio_requires_version_and_preserves_file(client):
+    from app.routers.media import resolve_media_file
+
+    h = await admin_headers(client)
+    tid = await make_draft(client, h)
+    sid = await add(client, h, tid, 1, "Quiet garden")
+    path = f"/admin/tours/{tid}/stops/{sid}/audio"
+    up = await client.post(f"{path}?draft_version=2", headers=h,
+                           files={"file": ("test.mp3", FAKE_MP3, "audio/mpeg")})
+    assert up.status_code == 201, up.text
+    filename = up.json()["audio_filename"]
+    assert (await client.delete(path, headers=h)).status_code == 422
+    assert (await client.delete(f"{path}?draft_version=2", headers=h)).status_code == 409
+    assert (await client.delete(f"{path}?draft_version=3")).status_code == 401
+    ordinary = await signup(client)
+    assert (await client.delete(f"{path}?draft_version=3", headers=auth(ordinary["access_token"]))).status_code == 403
+    removed = await client.delete(f"{path}?draft_version=3", headers=h)
+    assert removed.status_code == 200 and removed.json()["audio_filename"] is None, removed.text
+    assert resolve_media_file(f"audio/{filename}") is not None
+    assert (await client.get(path, headers=h)).status_code == 404
+    assert (await detail(client, h, tid))["content_version"] == 4
+    assert (await client.delete(f"{path}?draft_version=4", headers=h)).status_code == 409

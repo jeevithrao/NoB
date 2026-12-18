@@ -8,6 +8,7 @@ import { readOutbox, appendOutbox, drainOutbox, checkSession } from './walk-outb
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
 
 export const LIVE = Boolean(import.meta.env.VITE_API_URL)
+export const REHEARSAL = LIVE && import.meta.env.DEV && import.meta.env.VITE_DRAFT_PREVIEW === 'true'
 const endedListeners = new Set()
 export const api = LIVE
   ? createApi({ baseUrl: import.meta.env.VITE_API_URL, onSessionEnded: r => endedListeners.forEach(f => f(r)) })
@@ -64,7 +65,19 @@ export function toWalk(t, d = {}, i = 0) {
 export async function hydrateCatalog() {
   const [list, hoods, recent] = await Promise.all([api.tours.list(), api.neighbourhoods.list({ includeEmpty: true }), api.reviews.recent({ limit: 20 })])
   const details = await Promise.all(list.map(t => api.tours.detail(t.id).catch(() => ({}))))
-  swap(walks, list.map((t, i) => toWalk(t, details[i], i)))
+  const actual = list.map((t, i) => toWalk(t, details[i], i))
+  if (REHEARSAL) {
+    const rehearsal = await api.tours.localRehearsal()
+    for (const {detail, stops, route} of rehearsal) {
+      const test = {...toWalk(detail, {}, actual.length), previewOnly:false, testWalk:true,
+        testStops: stops.map(s => ({id:s.id,n:s.name,e:s.icon,coords:[s.lat,s.lng],radius:s.trigger_radius_m,audioUrl:s.audio_url})),
+        testRoute:route}
+      const i = actual.findIndex(w => w.id === test.id)
+      if (i >= 0) actual[i] = test
+      else actual.push(test)
+    }
+  }
+  swap(walks, actual)
   swap(neighbourhoods, hoods.map((n, i) => ({
     slug: n.slug, name: n.name, emoji: n.emoji, bg: BGS[i % 2 ? 1 : 0],
     tagline: `${n.tagline || n.city} · ${n.tour_count} walk${n.tour_count === 1 ? '' : 's'} available`, description: n.description || '',

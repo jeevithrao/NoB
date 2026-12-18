@@ -9,7 +9,7 @@ app=re.sub(r'^import .*\n','',(ROOT/'src/app.js').read_text(),flags=re.M)
 fixture=r'''
 Object.defineProperty(crypto,'randomUUID',{configurable:true,value:()=> 'route-fixture'});
 const tid='00000000-0000-0000-0000-000000000001';
-const row={id:tid,name:'Draft walk',city:'Bangalore',is_published:false,draft_editable:true,content_version:1,price_paise:10000,stops:[],problems:[],stop_count:0,route:null};
+const row={id:tid,name:'Draft walk',city:'Bangalore',is_published:false,draft_editable:true,content_version:1,price_paise:10000,stops:[{id:'00000000-0000-0000-0000-000000000002',name:'First',order_index:1,lat:12.9,lng:77.6,trigger_radius_m:30},{id:'00000000-0000-0000-0000-000000000003',name:'Second',order_index:2,lat:12.91,lng:77.61,trigger_radius_m:30}],problems:[],stop_count:2,route:null};
 window.mutations=[];window.conflict=false;
 window.fetch=async(url,opt)=>{
  const u=new URL(url),p=u.pathname.replace(/^\/api/,''),m=opt.method;
@@ -35,29 +35,30 @@ with sync_playwright() as p:
     page.add_script_tag(content='(()=>{'+fixture+'\nconst API_BASE="https://nob-admin.test/api";\n'+api+'\n'+editor+'\n'+app+'\n})()')
     def btn(n):return page.get_by_role('button',name=n,exact=True)
     def field(n):return page.get_by_label(n,exact=True)
-    def gpx(s):field('Import GPX (max 5 MB)').set_input_files({'name':'route.gpx','mimeType':'application/gpx+xml','buffer':s.encode()})
-    field('Admin email').fill('admin@example.test');field('Password').fill('test-only');btn('Sign in').click();btn('Draft walk').click();btn('Edit draft route').click()
-    expect(btn('Save route')).to_be_disabled()
+    def gpx(s):field('Import verified GPX route').set_input_files({'name':'route.gpx','mimeType':'application/gpx+xml','buffer':s.encode()})
+    field('Admin email').fill('admin@example.test');field('Password').fill('test-only');btn('Sign in').click();btn('Draft walk').click();btn('Walk route').click()
+    expect(btn('Save walk route')).to_be_disabled();expect(btn('Generate walking route')).to_be_disabled()
+    expect(page.locator('.walk-map-path.approximate')).to_have_count(1)
+    # Map requests are explicitly opt-in and restricted to visible tiles. Stub rather than contact OSM in CI.
+    tiles=[]
+    page.route('https://tile.openstreetmap.org/**',lambda r:(tiles.append(r.request.url),r.abort()))
+    assert not tiles
+    btn('Show street map').click();expect(page.get_by_text('© OpenStreetMap contributors')).to_be_visible();page.wait_for_timeout(250);assert 0<len(tiles)<=24,tiles
+    btn('Hide street map').click();expect(page.get_by_text('© OpenStreetMap contributors')).to_have_count(0)
     gpx('<!DOCTYPE gpx><gpx/>');expect(page.get_by_role('alert')).to_contain_text('without DTDs')
     gpx('<gpx><trk><trkseg/><trkseg/></trk></gpx>');expect(page.get_by_role('alert')).to_contain_text('single continuous')
     gpx('<gpx><rte><rtept lat="12.9" lon="77.6"/><rtept lat="12.91" lon="77.61"/></rte></gpx>')
-    expect(page.get_by_text('GPX imported locally. Save to store the route.',exact=True)).to_be_visible()
+    expect(page.get_by_text('GPX loaded.',exact=False)).to_be_visible();expect(page.locator('.walk-map-path.approximate')).to_have_count(0)
+    expect(page.locator('[data-stop-marker]')).to_have_count(2)
     assert page.evaluate('mutations.length')==0
-    canvas=page.get_by_role('img',name='Route coordinate canvas');canvas.scroll_into_view_if_needed()
-    expect(canvas.locator('circle')).to_have_count(2)
-    first=canvas.locator('circle').first;box=first.bounding_box();page.mouse.move(box['x']+box['width']/2,box['y']+box['height']/2);page.mouse.down();page.mouse.move(box['x']+box['width']/2+15,box['y']+box['height']/2+10,steps=4);page.mouse.up()
-    expect(field('Route point')).to_have_value('0')
-    field('Route latitude').fill('12.9001');field('Route longitude').fill('77.6001');btn('Update selected point').click()
-    canvas.click(position={'x':20,'y':20});expect(canvas.locator('circle')).to_have_count(3)
-    btn('Remove last point').click();expect(canvas.locator('circle')).to_have_count(2)
     page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
-    btn('Save route').click();expect(page.get_by_text('Route saved.',exact=True)).to_be_visible()
+    page.once('dialog',lambda d:d.accept());btn('Save walk route').click();expect(page.get_by_text('Walk route saved.',exact=False)).to_be_visible()
     assert page.evaluate('mutations.length')==1
     assert page.evaluate('mutations[0].version')=='1'
-    assert page.evaluate('mutations[0].body.coordinates[0]')==[77.6001,12.9001]
-    field('Route latitude').fill('12.92');field('Route longitude').fill('77.62');btn('Add coordinate').click()
-    page.evaluate('conflict=true');btn('Save route').click();expect(page.get_by_role('alert')).to_contain_text('Close and reopen');expect(btn('Save route')).to_be_disabled()
-    page.once('dialog',lambda d:d.dismiss());btn('Close route editor').click();expect(page.get_by_role('heading',name='Edit draft route')).to_be_visible()
+    assert page.evaluate('mutations[0].body.coordinates[0]')==[77.6,12.9]
+    page.once('dialog',lambda d:d.accept());gpx('<gpx><rte><rtept lat="12.9" lon="77.6"/><rtept lat="12.92" lon="77.62"/></rte></gpx>')
+    expect(page.get_by_text('GPX loaded.',exact=False)).to_be_visible()
+    page.evaluate('conflict=true');page.once('dialog',lambda d:d.accept());btn('Save walk route').click();expect(page.get_by_role('alert')).to_contain_text('Close and reopen');expect(btn('Save walk route')).to_be_disabled()
     assert not errors,errors
     browser.close()
-print('PASS: GPX safety, local drawing/dragging, keyboard editing, save, mobile and stale-route handling')
+print('PASS: stop map and explicit tiles, GPX safety, reviewed route save, mobile and stale-route handling')

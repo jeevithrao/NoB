@@ -47,3 +47,53 @@ th,td{padding:.9rem .8rem}th{background:#F0F4ED;font-weight:600}.text-button{col
 .photo-editor-card h3 {margin:0 0 8px}
 .photo-editor-card input[type=file] {width:100%;margin:10px 0}
 .admin-photo-preview {display:block;width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:12px;margin:10px 0}
+
+/* One walk route editor. Table scrolls within its own region on narrow screens. */
+.walk-route-panel{max-width:none}
+.route-toolbar,.map-header,.route-path-tools{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;margin:1rem 0}
+.route-toolbar label,.route-batch label{font-weight:600}
+.route-toolbar input{width:85px}
+.route-table-wrap{border:1px solid var(--border);border-radius:14px}
+.route-stop-table{min-width:900px;table-layout:fixed}
+.route-stop-table th:nth-child(1){width:105px}.route-stop-table th:nth-child(2){width:22%}.route-stop-table th:nth-child(3),.route-stop-table th:nth-child(4){width:15%}.route-stop-table th:last-child{width:92px}
+.route-stop-table td{padding:.65rem;vertical-align:top}.route-stop-table input:not([type=file]){width:100%;min-width:0;font-size:.87rem;padding:.55rem}
+.route-stop-table .row-audio{display:grid;gap:.35rem;min-width:0}.row-actions{display:flex;gap:.35rem;flex-wrap:wrap;align-items:center}.row-actions button,.route-stop-table button{font-size:.75rem;min-height:34px;padding:.3rem .55rem}.row-order{display:flex;gap:.3rem;align-items:center;flex-wrap:wrap}.row-order .drag-handle{min-height:28px;min-width:18px}
+.row-audio input[type=file]{font-size:.75rem;padding:.35rem;min-height:0}.row-audio audio{width:100%;max-width:100%}
+.route-batch,.route-archived,.route-path-tools,.batch-assign{padding:1rem;margin:1rem 0;border:1px solid var(--line);border-radius:12px}
+.route-batch input{margin:.45rem 0}.batch-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.65rem;align-items:center;padding:.4rem 0;overflow-wrap:anywhere}.batch-row select{width:100%}
+.map-header{justify-content:space-between}.walk-map{position:relative;aspect-ratio:2/1;overflow:hidden;border:1px solid var(--border);border-radius:16px;background:#e8eee5;background-image:linear-gradient(#d7e0d5 1px,transparent 1px),linear-gradient(90deg,#d7e0d5 1px,transparent 1px);background-size:32px 32px}
+.walk-map-tile{position:absolute;max-width:none;object-fit:fill;pointer-events:none}.walk-map-overlay{position:absolute;inset:0;width:100%;height:100%;overflow:hidden}.walk-map-path{stroke:#A35445;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}.walk-map-path.approximate{stroke:#576f61;stroke-dasharray:8 7;stroke-width:3}
+.walk-map-credit{position:absolute;bottom:0;right:0;font-size:.7rem;background:#fffdf7ee;color:#353a32;padding:.15rem .4rem}
+.map-legend{margin:.5rem 0}.map-stops{display:flex;flex-wrap:wrap;gap:.5rem 1rem;list-style:none;padding:0;margin:.65rem 0;font-size:.82rem}.map-stops li{display:flex;align-items:center;gap:.3rem}.map-stops span{background:var(--brown);color:white;border-radius:99px;min-width:1.3rem;text-align:center}
+.route-path-tools .edit-field{flex:1;min-width:min(100%,240px)}.route-save{margin-top:1rem}
+@media(max-width:700px){.walk-route-panel{padding:.8rem}.route-stop-table{min-width:850px}.batch-row{grid-template-columns:1fr}.walk-map-credit{font-size:.6rem}.route-toolbar{gap:.4rem}.route-toolbar input{width:70px}}
+.details-photos{margin-top:1.25rem;padding-top:1rem;border-top:1px solid var(--line)}.details-photos h3{margin-bottom:.5rem}
+.walk-detail-tabs{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin:1rem 0}
+.walk-detail-tabs .stop-entry,.walk-detail-tabs .primary{margin:0}
+button.status{min-height:36px;border:1px solid transparent}
+button.status:focus-visible{outline:2px solid var(--rust)}
+.walk-extra{border:1px solid var(--line);padding:.8rem 1rem;border-radius:12px}
+.walk-extra summary{cursor:pointer;font-weight:600;color:var(--brown)}
+.walk-extra[open] summary{margin-bottom:.8rem}.walk-extra .edit-grid{margin-bottom:.8rem}
+
+
+/* Location-first stop table, with manual decimal entry as a compact fallback. */
+.route-stop-table th:nth-child(2){width:20%}
+.route-stop-table th:nth-child(3){width:35%}
+.route-stop-table th:nth-child(4){width:auto}
+.row-location{display:grid;gap:.35rem;min-width:0}
+.location-link{font-size:.78rem;color:var(--brown);text-underline-offset:2px}
+.location-link[hidden]{display:none}
+.location-feedback{overflow-wrap:anywhere;min-height:1.3em}
+.manual-location{border-top:1px solid var(--line);padding-top:.3rem}
+.manual-location summary{cursor:pointer;font-size:.78rem;color:var(--brown)}
+.manual-location-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.35rem;margin-top:.35rem}
+.manual-location-fields label{display:grid;gap:.15rem}
+
+
+/* Both location entry methods are always visible and share one pin. */
+.location-editor-help{margin:.65rem 0;color:var(--stone)}
+.row-location .manual-location-fields{margin:0}
+.location-or{display:block;color:var(--stone);font-size:.72rem;font-weight:600;letter-spacing:.04em}
+.location-map-label{display:grid;gap:.15rem}
+.location-map-label input{font-size:.85rem}

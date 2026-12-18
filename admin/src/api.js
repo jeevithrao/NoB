@@ -154,6 +154,11 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
     const data = new FormData(); data.append('file',file,file.name)
     return protectedGet(guard(`${stopPath(tid,sid)}/audio`,version), {method:'POST',body:data,multipart:true,deadline:120000}).then(x=>checkStop(x,sid))
   }
+  const removeAudio = (tid,sid,version) => protectedGet(guard(`${stopPath(tid,sid)}/audio`,version),{method:'DELETE'}).then(data=>{
+    const stop=checkStop(data,sid)
+    if(stop.audio_filename!==null)throw new AdminError('Audio removal could not be confirmed. Reload before retrying.')
+    return stop
+  })
   const previewAudio = (tid,sid) => protectedGet(`${stopPath(tid,sid)}/audio`,{audio:true,deadline:60000})
   const photoPath = (tid,slot) => {
     if (!['cover','gallery-1','gallery-2','gallery-3'].includes(slot)) throw new AdminError('Invalid photo slot.')
@@ -190,5 +195,5 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
     return data
   })
   const copyDraft = (id,version) => protectedGet(guard(`/admin/tours/${checkedId(id)}/copy-draft`,version),{method:'POST'}).then(data=>draftResult(data))
-  return Object.freeze({ login, logout, uploadPhoto, removePhoto, previewPhoto, changeArchive, copyDraft, setPublication, updateRoute, createDraft, updateDraft, neighbourhoods, createStop, updateStop, reorderStops, setArchived, uploadAudio, previewAudio, isSignedIn: () => Boolean(token), tours: (limit = 25, offset = 0, includeArchived = false) => page('/admin/tours', limit, offset, includeArchived?'&include_archived=true':''), tour, purchases: (limit = 25, offset = 0) => page('/admin/purchases', limit, offset), audit: (limit = 25, offset = 0) => page('/admin/audit', limit, offset) })
+  return Object.freeze({ login, logout, uploadPhoto, removePhoto, previewPhoto, changeArchive, copyDraft, setPublication, updateRoute, createDraft, updateDraft, neighbourhoods, createStop, updateStop, reorderStops, setArchived, uploadAudio, removeAudio, previewAudio, isSignedIn: () => Boolean(token), tours: (limit = 25, offset = 0, includeArchived = false) => page('/admin/tours', limit, offset, includeArchived?'&include_archived=true':''), tour, purchases: (limit = 25, offset = 0) => page('/admin/purchases', limit, offset), audit: (limit = 25, offset = 0) => page('/admin/audit', limit, offset) })
 }

@@ -694,6 +694,33 @@ async def upload_stop_audio(
     return AdminStopOut.model_validate(stop)
 
 
+@router.delete("/tours/{tour_id}/stops/{stop_id}/audio", response_model=AdminStopOut)
+async def remove_stop_audio(
+    tour_id: uuid.UUID,
+    stop_id: uuid.UUID,
+    request: Request,
+    draft_version: int = Query(ge=1),
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """Detach a draft stop's narration without deleting the stored media."""
+    await _write_limit(admin)
+    tour = await _get_tour_for_write(db, tour_id, draft_version)
+    stop = await _get_stop(db, tour_id, stop_id)
+    if stop.archived_at is not None:
+        raise _api_error(409, "STOP_ARCHIVED", "Restore the stop before removing audio.")
+    if not stop.audio_filename:
+        raise _api_error(409, "AUDIO_NOT_FOUND", "No narration is attached.")
+    previous = stop.audio_filename
+    stop.audio_filename = None
+    _bump(tour)
+    audit.record(db, admin, request, "stop.audio.remove", "stop", stop.id,
+                 tour_id=str(tour.id), previous=previous)
+    await db.commit()
+    await db.refresh(stop)
+    return AdminStopOut.model_validate(stop)
+
+
 @router.get("/tours/{tour_id}/stops/{stop_id}/audio", response_class=FileResponse,
             responses={200: {"content": {"audio/mpeg": {}}}})
 async def preview_stop_audio(

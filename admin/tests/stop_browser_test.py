@@ -11,7 +11,7 @@ css=(ROOT/'styles.css').read_text()
 fixture=r'''
 Object.defineProperty(crypto,'randomUUID',{configurable:true,value:()=> 'stop-fixture-device'});
 const tid='00000000-0000-0000-0000-000000000001',aid='00000000-0000-0000-0000-000000000002',bid='00000000-0000-0000-0000-000000000003',cid='00000000-0000-0000-0000-000000000004';
-const row={id:tid,name:'Draft walk',city:'Bangalore',is_published:false,draft_editable:true,content_version:1,price_paise:10000,stops:[{id:aid,name:'Market',order_index:1,lat:12.9,lng:77.6,trigger_radius_m:30,archived_at:null,audio_filename:null},{id:bid,name:'Temple',order_index:2,lat:12.91,lng:77.61,trigger_radius_m:30,archived_at:null,audio_filename:null}],problems:['Audio missing'],stop_count:2};
+const row={id:tid,name:'Draft walk',city:'Bangalore',is_published:false,draft_editable:true,content_version:1,price_paise:10000,stops:[{id:aid,name:'Market',narrative_text:'Preserve old story',blurb:'Old blurb',order_index:1,lat:12.9,lng:77.6,trigger_radius_m:30,archived_at:null,audio_filename:null},{id:bid,name:'Temple',order_index:2,lat:12.91,lng:77.61,trigger_radius_m:30,archived_at:null,audio_filename:null}],problems:['Audio missing'],stop_count:2};
 window.mutations=[];window.conflict=false;window.audioReads=0;
 const response=(x,status=200)=>new Response(status===204?null:JSON.stringify(x),{status});
 window.fetch=async(url,opt)=>{
@@ -32,7 +32,7 @@ window.fetch=async(url,opt)=>{
  else if(tail[0]==='order'){result=body.stop_ids.map((id,i)=>{const x=row.stops.find(s=>s.id===id);x.order_index=i+1;return x})}
  else if(tail[1]==='archive'){s.archived_at='2026-12-01';row.stops.filter(x=>!x.archived_at).sort((a,b)=>a.order_index-b.order_index).forEach((x,i)=>x.order_index=i+1);result=s}
  else if(tail[1]==='restore'){s.order_index=row.stops.filter(x=>!x.archived_at).length+1;s.archived_at=null;result=s}
- else if(tail[1]==='audio'){s.audio_filename='fixture.mp3';result=s}
+ else if(tail[1]==='audio'){s.audio_filename=m==='DELETE'?null:'fixture-'+row.content_version+'.mp3';result=s}
  else{Object.assign(s,body);result=s}
  row.content_version++;row.stop_count=row.stops.filter(x=>!x.archived_at).length;return response(result);
 };
@@ -46,17 +46,37 @@ with sync_playwright() as p:
     def field(n):return page.get_by_label(n,exact=True)
     def heading(n):expect(page.get_by_role('heading',name=n,exact=True)).to_be_visible()
     def count(n):assert page.evaluate('mutations.length')==n
-    def active():return page.get_by_role('list',name='Active stop order')
-    def order(names):expect(active().locator('strong')).to_have_text(names)
-    field('Admin email').fill('admin@example.test');field('Password').fill('test');btn('Sign in').click();heading('Walks');btn('Draft walk').click();heading('Draft walk');btn('Manage draft stops').click();heading('Manage draft stops');order(['Market','Temple']);count(0);mark('Open draft stop manager')
-    btn('Move Temple up').click();order(['Temple','Market']);count(0);expect(btn('Add stop')).to_be_disabled();btn('Reset order').click();order(['Market','Temple']);mark('Keyboard order is local until saved; reset works')
-    active().locator('.drag-handle').first.drag_to(active().locator('li').nth(1));order(['Temple','Market']);count(0);btn('Save order').click();expect(page.get_by_text('Stop order saved.',exact=True)).to_be_visible();count(1);assert page.evaluate('mutations[0].version')=='1';mark('Drag reorder and explicit version-guarded save')
-    btn('Add stop').click();heading('Add stop');field('Stop name').fill('Park');field('Latitude').fill('91');field('Longitude').fill('77.6');btn('Save stop').click();expect(page.get_by_role('alert')).to_contain_text('Latitude');count(1);field('Latitude').fill('12.95');field('Narration text').fill('Story');btn('Save stop').click();expect(page.get_by_text('Stop added.',exact=True)).to_be_visible();order(['Temple','Market','Park']);count(2);mark('Validate and add stop')
-    btn('Edit Park').click();heading('Edit stop');expect(field('Latitude')).to_have_value('12.95');field('Stop name').fill('Garden');page.once('dialog',lambda d:d.dismiss());btn('Purchases').click();heading('Edit stop');expect(field('Stop name')).to_have_value('Garden');btn('Save stop').click();expect(page.get_by_text('Stop updated.',exact=True)).to_be_visible();order(['Temple','Market','Garden']);count(3);mark('Edit stop and preserve unsaved data')
-    page.once('dialog',lambda d:d.accept());btn('Archive Market').click();expect(page.get_by_text('Stop archived.',exact=True)).to_be_visible();order(['Temple','Garden']);expect(btn('Restore Market')).to_be_visible();count(4);page.once('dialog',lambda d:d.accept());btn('Restore Market').click();expect(page.get_by_text('Stop restored.',exact=True)).to_be_visible();order(['Temple','Garden','Market']);count(5);mark('Archive without deleting and restore to end')
-    btn('Audio for Market').click();heading('Stop audio');field('MP3 narration (max 25 MB)').set_input_files({'name':'invalid.txt','mimeType':'text/plain','buffer':b'x'});btn('Upload narration').click();expect(page.get_by_role('alert')).to_contain_text('MP3');count(5);field('MP3 narration (max 25 MB)').set_input_files({'name':'sample.mp3','mimeType':'audio/mpeg','buffer':MP3});btn('Upload narration').click();expect(page.get_by_text('Narration uploaded.',exact=True)).to_be_visible();count(6);assert page.evaluate('mutations[5].body.file')=='sample.mp3';mark('Reject invalid file and upload multipart MP3')
-    btn('Audio for Market').click();btn('Load audio preview').click();expect(page.locator('audio')).to_be_visible();page.wait_for_function("document.querySelector('audio')?.readyState >= 1");assert page.locator('audio').evaluate('a=>a.duration>0');assert page.evaluate('audioReads')==1;btn('Back to stops').click();expect(page.locator('audio')).to_have_count(0);mark('Authenticated audio preview decodes and closes')
-    page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1');mark('Stop manager mobile width')
-    btn('Edit Garden').click();field('Stop name').fill('Stale change');page.evaluate('conflict=true');btn('Save stop').click();expect(page.get_by_role('alert')).to_contain_text('Reload the walk');expect(btn('Save stop')).to_be_disabled();count(7);page.once('dialog',lambda d:d.accept());btn('Close stop manager').click();heading('Draft walk');mark('Version conflict blocks retry and refreshes on close')
+    def order(names):
+        assert page.locator('.route-stop-row input[aria-label^="Stop name"]').evaluate_all("(a)=>a.map(x=>x.value)")==names
+    def save():
+        btn('Save walk route').click()
+        expect(page.get_by_text('Walk route saved.',exact=False)).to_be_visible(timeout=15000)
+    field('Admin email').fill('admin@example.test');field('Password').fill('test');btn('Sign in').click();heading('Walks');btn('Draft walk').click();heading('Draft walk')
+    expect(btn('Manage draft stops')).to_have_count(0);expect(btn('Edit draft route')).to_have_count(0)
+    btn('Walk route').click();heading('Walk route');order(['Market','Temple']);count(0)
+    expect(page.locator('[data-stop-marker]')).to_have_count(2);expect(page.get_by_text('Dashed line:',exact=False)).to_be_visible();expect(field('Narration text')).to_have_count(0);mark('Unified route table and automatic numbered map')
+    btn('Move Temple up').click();order(['Temple','Market']);count(0)
+    save();count(1);assert page.evaluate('mutations[0].version')=='1';mark('Reorder and version-guarded save')
+    field('Number of stops').fill('3');btn('Set stops').click();order(['Temple','Market','']);field('Stop name 3').fill('Park');field('Latitude 3').fill('91');field('Longitude 3').fill('77.6');btn('Save walk route').click();expect(page.get_by_role('alert')).to_contain_text('Latitude');count(1)
+    field('Google Maps location 3').fill('https://maps.app.goo.gl/example')
+    expect(page.get_by_text('Short share link:',exact=False)).to_be_visible()
+    btn('Save walk route').click();expect(page.get_by_role('alert')).to_contain_text('Latitude');count(1)
+    field('Google Maps location 3').fill('https://www.google.com/maps/search/?api=1&query=12.95%2C77.6')
+    expect(page.locator('[data-stop-marker]')).to_have_count(3)
+    assert field('Latitude 3').input_value()=='12.95';assert field('Longitude 3').input_value()=='77.6';count(1)
+    # Optional unusable link never blocks valid manually entered coordinates.
+    field('Longitude 3').fill('77.6');field('Google Maps location 3').fill('https://maps.app.goo.gl/example')
+    expect(page.get_by_text('Short share link:',exact=False)).to_be_visible()
+    field('Stop name 2').fill('Market updated');save();count(3);assert page.evaluate("row.stops.find(s=>s.id===aid).narrative_text")== 'Preserve old story';assert page.evaluate("row.stops.find(s=>s.id===aid).blurb")== 'Old blurb';assert page.evaluate("mutations.every(m=>!m.body||!('narrative_text' in m.body))");mark('Count, coordinate validation, inline edit and hidden content preservation')
+    page.once('dialog',lambda d:d.accept());btn('Remove stop 2').click();page.once('dialog',lambda d:d.accept());save();count(4);order(['Temple','Park']);page.locator('.route-archived summary').click();btn('Restore Market updated').click();save();count(5);order(['Temple','Park','Market updated']);mark('Archive and restore preserve stop identity')
+    field('Audio file 3').set_input_files({'name':'invalid.txt','mimeType':'text/plain','buffer':b'x'});expect(page.get_by_role('alert')).to_contain_text('MP3');count(5)
+    field('Upload multiple MP3s').set_input_files([{'name':'garden.mp3','mimeType':'audio/mpeg','buffer':MP3},{'name':'market.mp3','mimeType':'audio/mpeg','buffer':MP3}])
+    field('Assign file 1').select_option(label='2. Park');field('Assign file 2').select_option(label='3. Market updated');btn('Assign files').click();btn('Preview audio 3').click();expect(page.locator('audio')).to_be_visible();save();count(7)
+    assert page.evaluate("mutations[5].body.file")=='garden.mp3';assert page.evaluate("mutations[6].body.file")=='market.mp3';mark('Explicit multi-file assignment and uploads')
+    btn('Preview audio 3').click();expect(page.locator('audio')).to_be_visible();page.wait_for_function("document.querySelector('audio')?.readyState >= 1");assert page.locator('audio').evaluate('a=>a.duration>0');assert page.evaluate('audioReads')==1
+    btn('Remove audio 3').click();page.once('dialog',lambda d:d.accept());save();count(8);assert page.evaluate("row.stops.find(s=>s.id===aid).audio_filename===null");mark('Authenticated preview, detach audio')
+    page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1');mark('Route editor mobile width')
+    field('Stop name 2').fill('Stale change');page.evaluate('conflict=true');btn('Save walk route').click();expect(page.get_by_role('alert')).to_contain_text('Close and reopen');expect(btn('Save walk route')).to_be_disabled();count(9)
+    page.once('dialog',lambda d:d.accept());btn('Back to walk').click();heading('Draft walk');mark('Version conflict blocks retry and refreshes on close')
     assert not errors,errors;assert page.evaluate("mutations.every(m=>!m.path.includes('publish'))");mark('No uncaught page errors or publish requests');browser.close()
-print(f'{len(passed)} stop/audio browser scenarios passed')
+print(f'{len(passed)} unified route browser scenarios passed')

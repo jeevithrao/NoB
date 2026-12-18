@@ -33,6 +33,28 @@ with sync_playwright() as p:
     options = {'executable_path': os.environ['NOB_CHROMIUM']} if os.environ.get('NOB_CHROMIUM') else {}
     browser = p.chromium.launch(**options)
     for size, reduced in [({'width': 390, 'height': 844}, 'no-preference'), ({'width': 320, 'height': 680}, 'reduce'), ({'width': 430, 'height': 932}, 'no-preference'), ({'width': 1280, 'height': 900}, 'no-preference')]:
+        # Signed-out launches must show the branded intro even with the old
+        # seenIntro key. Both entry points remain reachable on a narrow phone.
+        guest = browser.new_context(viewport=size, reduced_motion=reduced)
+        guest.add_init_script("localStorage.setItem('nob.seenIntro', '1')")
+        entry = guest.new_page()
+        entry.goto(URL)
+        expect(entry.locator('.splash-wordmark')).to_be_visible()
+        expect(entry.locator('.ob-about-body')).to_be_visible(timeout=20000)
+        entry.get_by_role('button', name='Next', exact=True).click()
+        expect(entry.locator('.ob-about-statement')).to_be_visible()
+        entry.get_by_role('button', name="Yes, I've got 'em all!", exact=True).click()
+        expect(entry.get_by_role('button', name='Create an account', exact=True)).to_be_visible()
+        entry.get_by_role('button', name='I already have an account · Sign in', exact=True).click()
+        expect(entry.get_by_role('button', name='New here? Create an account', exact=True)).to_be_visible()
+        entry.get_by_role('button', name='New here? Create an account', exact=True).click()
+        expect(entry.get_by_role('button', name='Create account', exact=True)).to_be_visible()
+        entry.get_by_role('button', name=re.compile('Already have an account')).click()
+        if API:
+            entry.get_by_role('button', name='Browse walks without signing in', exact=True).click()
+            expect(entry.locator('.guest-account-actions').get_by_role('button', name='Create an account', exact=True)).to_be_visible()
+            expect(entry.locator('.guest-account-actions').get_by_role('button', name='Sign in', exact=True)).to_be_visible()
+        guest.close()
         ctx = browser.new_context(viewport=size, reduced_motion=reduced)
         if API:
             store = login_tokens()
@@ -72,6 +94,8 @@ with sync_playwright() as p:
         nxt = pg.get_by_role('button', name='Next featured walk')
         expect(prev).to_be_disabled(timeout=15000)
         expect(nxt).to_be_enabled()
+        assert prev.bounding_box()['width'] == nxt.bounding_box()['width'] == 44
+        assert prev.bounding_box()['height'] == nxt.bounding_box()['height'] == 44
         expect(pg.locator('.nob-featured-count')).to_contain_text('1 /')
         nxt.click()
         expect(pg.locator('.nob-featured-count')).to_contain_text('2 /')
@@ -89,6 +113,16 @@ with sync_playwright() as p:
         expect(pg.locator('.detail-title')).to_have_text('Basavanagudi')
         expect(pg.locator('.detail-sticky-bar .bookbtn')).to_be_visible()
         expect(pg.locator('.detail-sticky-bar .bookbtn')).to_have_css('background-color', 'rgb(62, 107, 97)')
+        if not API:
+            preview = pg.get_by_role('slider', name='Seek preview')
+            expect(preview).to_be_visible()
+            expect(pg.locator('.audio-sample-card .walk-waveform i')).to_have_count(48)
+            preview.fill('6')
+            expect(preview).to_have_attribute('aria-valuetext', '0:06 of 0:15')
+            pg.get_by_role('button', name='Play sample').click()
+            expect(pg.locator('.audio-sample-card .walk-waveform')).to_have_class(re.compile('is-playing'))
+            pg.get_by_role('button', name='Pause sample').click()
+            expect(pg.locator('.audio-sample-card .walk-waveform')).not_to_have_class(re.compile('is-playing'))
         pg.get_by_role('button', name='Back', exact=True).click()
         # Existing navigation and search should remain intact.
         pg.get_by_role('button', name='Search walks & neighbourhoods').click()
@@ -167,6 +201,10 @@ with sync_playwright() as p:
             expect(pg.locator('.walk-waveform')).not_to_have_class(re.compile('is-playing'))
             slider = pg.get_by_role('slider', name='Seek audio')
             assert slider.bounding_box()['height'] >= 44
+            expect(pg.locator('.audio-card .walk-waveform i')).to_have_count(48)
+            # Every major walk frame shares the same outer left and right edges.
+            frames = [pg.locator(sel).bounding_box() for sel in ['.walk-map-live', '.audio-card', '.next-stop-hint']]
+            assert all(abs(f['x'] - frames[0]['x']) <= 1 and abs(f['width'] - frames[0]['width']) <= 1 for f in frames)
             slider.fill('30')
             pg.get_by_role('button', name='Back 15 seconds').click()
             expect(slider).to_have_value('15')
@@ -198,6 +236,24 @@ with sync_playwright() as p:
             expect(pg.locator('.audio-stop-name')).not_to_have_text(old_name)
             expect(pg.locator('.wl-stop[aria-current=step]')).to_have_attribute('aria-label', 'Stop 3, current')
             expect(pg.locator('.wmark.now')).to_have_text('3')
+            pg.set_viewport_size({'width': 1280, 'height': 900})
+            pg.locator('.nav-row').get_by_role('button', name='📖 Passport').click()
+            pg.set_viewport_size(size)
+            expect(pg.locator('.stamp-front .stamp-mark').first).to_be_visible()
+            assert pg.locator('.stamp-front .stamp-name').evaluate_all('''els => els.every(el => {
+                const label = el.getBoundingClientRect(), tile = el.closest('.stamp-face').getBoundingClientRect();
+                return label.left >= tile.left + 4 && label.right <= tile.right - 4;
+            })''')
+            pg.set_viewport_size({'width': 1280, 'height': 900})
+            pg.locator('.nav-row').get_by_role('button', name='Sign Up', exact=True).click()
+            pg.set_viewport_size(size)
+            create = pg.get_by_role('button', name='Create account', exact=True)
+            expect(create).to_have_css('border-radius', '999px')
+            expect(pg.get_by_role('button', name='Enable location', exact=True)).to_have_count(0)
+            create.click()
+            expect(pg.get_by_role('button', name='Enable location', exact=True)).to_be_visible()
+            pg.get_by_role('button', name='Not now', exact=True).click()
+            expect(pg.locator('.hdr-title')).to_be_visible()
         assert not errors, errors
         print('PASS', size, reduced, 'live' if API else 'prototype')
         ctx.close()
