@@ -33,6 +33,28 @@ with sync_playwright() as p:
     options = {'executable_path': os.environ['NOB_CHROMIUM']} if os.environ.get('NOB_CHROMIUM') else {}
     browser = p.chromium.launch(**options)
     for size, reduced in [({'width': 390, 'height': 844}, 'no-preference'), ({'width': 320, 'height': 680}, 'reduce'), ({'width': 430, 'height': 932}, 'no-preference'), ({'width': 1280, 'height': 900}, 'no-preference')]:
+        # Signed-out launches must show the branded intro even with the old
+        # seenIntro key. Both entry points remain reachable on a narrow phone.
+        guest = browser.new_context(viewport=size, reduced_motion=reduced)
+        guest.add_init_script("localStorage.setItem('nob.seenIntro', '1')")
+        entry = guest.new_page()
+        entry.goto(URL)
+        expect(entry.locator('.splash-wordmark')).to_be_visible()
+        expect(entry.locator('.ob-about-body')).to_be_visible(timeout=20000)
+        entry.get_by_role('button', name='Next', exact=True).click()
+        expect(entry.locator('.ob-about-statement')).to_be_visible()
+        entry.get_by_role('button', name="Yes, I've got 'em all!", exact=True).click()
+        expect(entry.get_by_role('button', name='Create an account', exact=True)).to_be_visible()
+        entry.get_by_role('button', name='I already have an account · Sign in', exact=True).click()
+        expect(entry.get_by_role('button', name='New here? Create an account', exact=True)).to_be_visible()
+        entry.get_by_role('button', name='New here? Create an account', exact=True).click()
+        expect(entry.get_by_role('button', name='Create account', exact=True)).to_be_visible()
+        entry.get_by_role('button', name=re.compile('Already have an account')).click()
+        if API:
+            entry.get_by_role('button', name='Browse walks without signing in', exact=True).click()
+            expect(entry.locator('.guest-account-actions').get_by_role('button', name='Create an account', exact=True)).to_be_visible()
+            expect(entry.locator('.guest-account-actions').get_by_role('button', name='Sign in', exact=True)).to_be_visible()
+        guest.close()
         ctx = browser.new_context(viewport=size, reduced_motion=reduced)
         if API:
             store = login_tokens()

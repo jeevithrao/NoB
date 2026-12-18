@@ -6,6 +6,7 @@ import { getOfflineMap } from './offline-map-store.js'
 import OfflineMapSettings from './OfflineMapSettings.jsx'
 import AudioWaveform from './AudioWaveform.jsx'
 import StampMark from './StampMark.jsx'
+import { afterSplash, afterIntro } from './entry-flow.js'
 import 'leaflet/dist/leaflet.css'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
 import { BETA_WALKS, betaProfile, betaWalks, betaNeighbourhoods, betaReviews } from './beta-catalog.js'
@@ -216,27 +217,38 @@ function PwField({ id, placeholder, autoComplete, ...rest }) {
 }
 
 /* ───────── SPLASH ───────── */
-function Splash({ go }) {
-  const [w, setW] = useState(0)
-  const [k, setK] = useState(0)
+function Splash({ ready, onContinue }) {
+  const [started, setStarted] = useState(false)
+  const [elapsed, setElapsed] = useState(false)
+  const [cycle, setCycle] = useState(0)
+  const [replay, setReplay] = useState(false)
   useEffect(() => {
-    setW(0)
-    const r = requestAnimationFrame(() => requestAnimationFrame(() => setW(100)))
-    const t = setTimeout(() => go('about'), 2400)
-    return () => { cancelAnimationFrame(r); clearTimeout(t) }
-  }, [k])
+    setStarted(false)
+    setElapsed(false)
+    let frame2
+    const frame1 = requestAnimationFrame(() => { frame2 = requestAnimationFrame(() => setStarted(true)) })
+    const timer = setTimeout(() => setElapsed(true), 2400)
+    return () => { cancelAnimationFrame(frame1); cancelAnimationFrame(frame2); clearTimeout(timer) }
+  }, [cycle])
+  useEffect(() => {
+    if (ready && elapsed) onContinue(replay)
+  }, [ready, elapsed, replay, onContinue])
+  const progress = started ? (ready ? 100 : 82) : 0
+  // Reset the elapsed flag in the click handler too, before the next effect.
+  const restart = () => { setElapsed(false); setStarted(false); setReplay(true); setCycle(k => k + 1) }
   return (
-    <Phone caption="Entry — loading">
+    <Phone caption="Welcome">
       <div className="screen">
         <div className="ob-splash">
           <BrandLogo className="splash-wordmark" />
           <div className="ob-kicker">Audio Guide</div>
-          <div className="ob-loadbar-wrap">
+          <div className="ob-loadbar-wrap" aria-hidden="true">
             <div className="ob-loadbar-track">
-              <div className="ob-loadbar-fill" style={{ width: w + '%', transition: w ? 'width 2.2s cubic-bezier(.3,.1,.2,1)' : 'none' }} />
+              <div className="ob-loadbar-fill" style={{ width: progress + '%', transition: started ? 'width 2.2s cubic-bezier(.3,.1,.2,1)' : 'none' }} />
             </div>
           </div>
-          <button className="ob-replay-btn" onClick={() => setK(k + 1)}>↺ Replay intro</button>
+          {!ready && <span className="sr-only" role="status">Loading walks…</span>}
+          <button className="ob-replay-btn" onClick={restart}>↺ Replay intro</button>
         </div>
       </div>
     </Phone>
@@ -245,36 +257,29 @@ function Splash({ go }) {
 
 /* ───────── ABOUT ───────── */
 function About({ go }) {
-  const [i, setI] = useState(0)
-  const [toast, setToast] = useState(false)
-  const finish = () => { try { localStorage.setItem('nob.seenIntro', '1') } catch {}; setToast(true); setTimeout(() => { setToast(false); go(LIVE ? 'welcome' : 'signup') }, 1300) }
-  const rise = i === 1
+  const [step, setStep] = useState(0)
+  const finish = () => go(afterIntro({ live: LIVE, signedIn: LIVE && api.isSignedIn() }))
   return (
-    <Phone caption="About (1/2 → 2/2)">
+    <Phone caption="About">
       <div className="screen">
         <div className="ob-about-wrap">
-          <div className="ob-track" style={{ transform: `translateX(-${i * 50}%)` }}>
-            <div className="ob-panel">
-              <div className="ob-abouttop">
-                <div className="ob-about-label">About</div>
-                <div className="ob-skip-link" {...press(() => setI(1), 'Skip to the last step')}>Skip →</div>
-              </div>
-              <div className="ob-about-body">
-                Footnotes of Bangalore is an audio guide app designed to help you explore the city's diverse neighbourhoods and historic landmarks, on foot and at your own pace. With every step, you'll uncover captivating tales and age-old stories that bring the past to life.
-              </div>
-              <div className="ob-dots"><div className="ob-d active" /><div className="ob-d" /></div>
-              <div className="ob-next-fab" {...press(() => setI(1), 'Next')}><span aria-hidden="true">→</span></div>
+          <div className="ob-panel ob-panel-visible" key={step}>
+            <div className="ob-abouttop">
+              <div className="ob-about-label">About</div>
+              {step === 0
+                ? <button type="button" className="ob-skip-link" onClick={finish}>Skip</button>
+                : <button type="button" className="ob-skip-link" onClick={() => setStep(0)}>Back</button>}
             </div>
-            <div className="ob-panel">
-              <div className="ob-abouttop"><div className="ob-about-label">About</div></div>
-              <div className="ob-about-statement" style={rise ? { opacity: 0, animation: 'ob-rise .6s ease forwards' } : undefined}>
-                All you need is your curiosity, a pair of headphones, and a sense of wonder. It's more than just a walk. It's a journey through time.
-              </div>
-              <div className="ob-dots"><div className="ob-d" /><div className="ob-d active" /></div>
-              <div className="ob-cta-wrap">
-                <button className="ob-cta-btn" style={rise ? { opacity: 0, animation: 'ob-rise .6s ease forwards .3s' } : undefined} onClick={finish}>Yes, I've got 'em all!</button>
-              </div>
-              <div className={cx('ob-toast', toast && 'show')} role="status">Let's get you signed in →</div>
+            <div className="ob-intro-copy">
+              {step === 0
+                ? <div className="ob-about-body">Footnotes of Bangalore is an audio guide app designed to help you explore the city's diverse neighbourhoods and historic landmarks, on foot and at your own pace. With every step, you'll uncover captivating tales and age-old stories that bring the past to life.</div>
+                : <div className="ob-about-statement">All you need is your curiosity, a pair of headphones, and a sense of wonder. It's more than just a walk. It's a journey through time.</div>}
+            </div>
+            <div className="ob-intro-footer">
+              <div className="ob-dots" aria-label={`Page ${step + 1} of 2`}><div className={cx('ob-d', step === 0 && 'active')} /><div className={cx('ob-d', step === 1 && 'active')} /></div>
+              {step === 0
+                ? <button type="button" className="ob-next-fab" aria-label="Next" onClick={() => setStep(1)}><Ic i={ChevronRight} size={23} /></button>
+                : <button type="button" className="ob-cta-btn" onClick={finish}>Yes, I've got 'em all!</button>}
             </div>
           </div>
         </div>
@@ -380,17 +385,18 @@ function Welcome({ go, onAuthed }) {
   return (
     <Phone caption="Welcome">
       <div className="screen">
-        <div className="login-hero">
-          <span>Footnotes of Bangalore</span>
+        <div className="login-hero welcome-hero">
+          <BrandLogo className="welcome-wordmark" />
           <h1>Walk the city<br />with a story in your ears.</h1>
         </div>
-        <div style={{ padding: '24px 18px 0', flex: 1, overflowY: 'auto' }}>
+        <div className="welcome-actions">
           <button className="btn-primary" onClick={() => go('signup')} style={{ marginBottom: 10 }}>Create an account</button>
           <button className="btn-ghost" onClick={() => go('login')} style={{ width: '100%', marginBottom: 14 }}>I already have an account · Sign in</button>
           <div className="or-row"><div className="or-line" /><span className="or-label">or</span><div className="or-line" /></div>
           <GoogleBtn go={go} onAuthed={onAuthed} dest="home" />
+          <button className="btn-ghost" onClick={() => go('home')}>Browse walks without signing in</button>
+          <button className="ob-replay-btn welcome-replay" onClick={() => go('splash')}>↺ Replay intro</button>
         </div>
-        <button className="explore-btn-big" onClick={() => go('home')}>Browse walks without signing in</button>
       </div>
     </Phone>
   )
@@ -417,6 +423,7 @@ function Login({ go, onAuthed, notice }) {
         <div className="login-hero">
           <span>Footnotes of Bangalore</span>
           <h1>Welcome back.<br />Sign in to walk.</h1>
+          <button className="auth-switch" type="button" onClick={() => go('signup')}>New here? Create an account</button>
         </div>
         <div style={{ padding: '20px 18px 0', flex: 1, overflowY: 'auto' }}>
           {notice && <div className="pay-error" role="status" style={{ marginBottom: 10 }}><span>{notice}</span></div>}
@@ -428,7 +435,6 @@ function Login({ go, onAuthed, notice }) {
           <div className="or-row"><div className="or-line" /><span className="or-label">or</span><div className="or-line" /></div>
           <GoogleBtn go={go} onAuthed={onAuthed} dest="home" />
           <button className="social-btn" onClick={() => go('otp')}> Sign in with OTP</button>
-          <div className="signup-link">New here? <a {...press(() => go('signup'))}>Create an account</a></div>
         </div>
         <button className="explore-btn-big" onClick={() => go('home')}> {LIVE ? 'Browse walks without signing in' : 'Go to Explore'}</button>
       </div>
@@ -858,6 +864,10 @@ function Home({ go, openNb, openWalk }) {
           </div>
           <h1 className="hdr-title">Ready to walk?</h1>
           <p className="home-location"><Ic i={MapPin} size={16} /> Bangalore, on foot</p>
+          {LIVE && !api.isSignedIn() && <div className="guest-account-actions">
+            <button className="btn-primary" onClick={() => go('signup')}>Create an account</button>
+            <button className="btn-ghost" onClick={() => go('login')}>Sign in</button>
+          </div>}
           <button className="hdr-search" onClick={() => go('explore')}><Ic i={Search} size={16} /> Search walks &amp; neighbourhoods</button>
         </div>
 
@@ -2031,6 +2041,7 @@ function Profile({ go, toPassport }) {
         {entry(<Ic i={BookOpen} />, 'My Passport', `${passportSlots.filter(x => x.collected).length} of ${passportSlots.length} stamps collected`, () => toPassport(false))}
         {entry(<Ic i={Ticket} />, 'My Bookings', null, () => go('bookings'))}
         {entry(<Ic i={SettingsIcon} />, 'Settings', 'Privacy, location, legal', () => go('settings'))}
+        {entry(<Ic i={BookOpen} />, 'Replay intro', null, () => go('about'))}
         <div className="tab-spacer" />
       </div>
     </Phone>
@@ -2126,7 +2137,7 @@ const NAV = [
 const USER_PAGES = ['bookings', 'passport', 'notifications', 'profile', 'settings', 'walk', 'complete']
 
 export default function App() {
-  const [page, setPage] = useState(() => { try { return LIVE && localStorage.getItem('nob.seenIntro') ? 'welcome' : 'splash' } catch { return 'splash' } })
+  const [page, setPage] = useState('splash')
   const [walk, setWalk] = useState(() => betaWalks(walks, LIVE)[0])
   const [walkReturn, setWalkReturn] = useState('explore')
   const [nb, setNb] = useState(() => betaNeighbourhoods(neighbourhoods, walks, LIVE)[0])
@@ -2139,7 +2150,7 @@ export default function App() {
     try {
       await hydrateCatalog()
       setWalk(betaWalks(walks, LIVE)[0]); setNb(betaNeighbourhoods(neighbourhoods, walks, LIVE)[0])
-      if (api.isSignedIn()) { await hydrateUser().catch(() => {}); setConsentNext('home'); setPage(profile.user && profile.user.consent_required ? 'consent' : 'home'); syncPending().catch(() => {}) }
+      if (api.isSignedIn()) { await hydrateUser().catch(() => {}); setConsentNext('home'); syncPending().catch(() => {}) }
       setBoot('ready')
     } catch (e) { setBoot('error') }
   }
@@ -2177,7 +2188,9 @@ export default function App() {
   const toPassport = e => { setEarned(e); setPage('passport') }
 
   const screens = {
-    splash: <Splash go={go} />,
+    splash: <Splash ready={boot === 'ready'} onContinue={replay => setPage(afterSplash({
+      live: LIVE, signedIn: LIVE && api.isSignedIn(), consentRequired: !!profile.user?.consent_required, replay,
+    }))} />,
     about: <About go={go} />,
     welcome: <Welcome go={go} onAuthed={onAuthed} />,
     signup: <Signup go={go} onAuthed={onAuthed} />,
@@ -2199,7 +2212,7 @@ export default function App() {
     settings: <Settings go={go} />,
   }
 
-  if (boot !== 'ready') {
+  if (boot === 'error' || (boot !== 'ready' && page !== 'splash')) {
     return (
       <div className="stage"><div className="phone-col"><div className="phone"><div className="screen" style={{ display: 'grid', placeItems: 'center', textAlign: 'center', padding: 24 }}>
         {boot === 'loading'

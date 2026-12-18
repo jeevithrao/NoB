@@ -2274,3 +2274,31 @@ button.toggle::before { content: ''; position: absolute; inset: -12px -4px; }   
   .phone .stamp-face { padding-inline: 5px; }
   .phone .card-cta { padding: 6px 12px; }
 }
+
+/* Original branded introduction: retain both pages without hiding a button
+   behind an absolute-positioned panel or the phone's safe-area inset. */
+.phone .ob-splash .splash-wordmark { width: min(86%, 340px); margin-bottom: 24px; }
+.phone .ob-splash .ob-loadbar-wrap { width: 70%; max-width: 260px; }
+.phone .ob-splash .ob-loadbar-track { height: 4px; border-radius: 999px; }
+.phone .ob-splash .ob-replay-btn { margin-top: 24px; }
+.phone .ob-panel-visible { width: 100%; height: 100%; min-height: 0; }
+.phone .ob-panel-visible .ob-abouttop { padding: 20px 24px 0; }
+.phone .ob-panel-visible .ob-about-label { color: var(--color-primary); font: 500 12px/1.5 var(--font-ui); letter-spacing: .16em; }
+.phone .ob-skip-link { background: transparent; color: var(--text); padding: 6px 12px; font-weight: 500; }
+.phone .ob-intro-copy { flex: 1 1 0; min-height: 0; overflow-y: auto; padding: clamp(32px, 7vh, 68px) 24px 20px; }
+.phone .ob-intro-copy .ob-about-body { padding: 0; font: 400 17px/1.75 var(--font-ui); opacity: 1; }
+.phone .ob-intro-copy .ob-about-statement { padding: 0; color: var(--color-primary); font: 600 clamp(25px, 6.5vw, 31px)/1.3 var(--font-heading); animation: ob-rise .35s ease both; }
+.phone .ob-intro-footer { flex-shrink: 0; padding: 10px 24px 24px; display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.phone .ob-intro-footer .ob-dots { position: static; }
+.phone .ob-intro-footer .ob-next-fab { position: static; align-self: flex-end; padding: 0; }
+.phone .ob-intro-footer .ob-cta-btn { opacity: 1; }
+.phone .welcome-hero { padding: 24px 24px 22px; }
+.phone .welcome-wordmark { display: block; width: min(70%, 230px); height: auto; margin-bottom: 16px; }
+.phone .welcome-actions { padding: 24px 20px; flex: 1; min-height: 0; overflow-y: auto; }
+.phone .welcome-replay { display: block; width: 100%; margin: 12px 0 0; }
+.phone .auth-switch { display: inline-flex; align-items: center; min-height: 44px; margin-top: 7px; padding: 0; color: var(--color-primary); background: transparent; font: 600 13px/1.4 var(--font-ui); text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.phone .guest-account-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin: 12px 0; }
+.phone .guest-account-actions :is(.btn-primary,.btn-ghost) { margin: 0; min-height: 44px; padding: 8px 16px; font-size: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  .phone .ob-intro-copy .ob-about-body, .phone .ob-intro-copy .ob-about-statement { animation: none; opacity: 1; }
+}

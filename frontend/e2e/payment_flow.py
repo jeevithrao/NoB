@@ -30,11 +30,11 @@ with sync_playwright() as p:
     pg = br.new_context(**p.devices['Pixel 7']).new_page()
     pg.route('https://checkout.razorpay.com/v1/checkout.js', lambda r: r.fulfill(status=200, content_type='application/javascript', body=STUB))
     pg.goto('http://localhost:5173/'); pg.wait_for_selector('text=Loading walks…', state='detached', timeout=15000)
-    pg.wait_for_timeout(6000); pg.click("text=Yes, I've got 'em all!"); pg.wait_for_timeout(2200)
+    pg.get_by_role("button", name="Next", exact=True).click(timeout=15000); pg.get_by_role("button", name="Yes, I've got 'em all!", exact=True).click()
     pg.click('text=Create an account'); pg.wait_for_timeout(900)   # Welcome screen comes before sign-up
     pg.fill('input[autocomplete=name]', 'Pay Tester'); pg.fill('input[type=email]', email)
     pw = pg.query_selector_all('input[autocomplete=new-password]'); pw[0].fill('correct-horse-1'); pw[1].fill('correct-horse-1')
-    pg.check('#consentTos'); pg.click('text=Create account → Enable location'); pg.wait_for_timeout(1500); pg.click('text=Not now'); pg.wait_for_timeout(1000)
+    pg.check('#consentTos'); pg.get_by_role('button', name='Create account', exact=True).click(); pg.wait_for_timeout(1500); pg.click('text=Not now'); pg.wait_for_timeout(1000)
     pg.click('text=Search walks'); pg.wait_for_timeout(1200); pg.locator('.explore-card').filter(has_text='Basavanagudi').click(); pg.wait_for_timeout(1000)
     pg.evaluate("document.querySelector('.screen').scrollTo(0, 400)"); pg.wait_for_timeout(500)
     pg.click('.detail-sticky-bar .bookbtn'); pg.wait_for_timeout(900); pg.click('.sheet .bookbtn'); pg.wait_for_timeout(700)
