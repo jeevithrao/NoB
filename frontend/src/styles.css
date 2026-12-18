@@ -2091,3 +2091,186 @@ button.toggle::before { content: ''; position: absolute; inset: -12px -4px; }   
   .phone .walk-player .walk-map-live { height: 220px; }
   .phone .walk-player.map-expanded .walk-map-live { height: 280px; }
 }
+
+/* Final mobile refinement: one control rhythm across auth, catalogue and walks. */
+:root {
+  --space-page: 20px;
+  --control-pad-y: 12px;
+  --control-pad-x: 24px;
+  --pill-pad-y: 8px;
+  --pill-pad-x: 16px;
+}
+.phone :is(.btn-primary, .btn-ghost, .social-btn, .bookbtn, .explore-btn-big,
+  .ticket-action-btn, .lc-btn, .next-btn, .end-walk-btn, .ob-cta-btn,
+  .pay-btn:not(.loading), .nob-map-action) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: var(--control-pad-y) var(--control-pad-x);
+  border-radius: var(--radius-pill);
+  line-height: 1.35;
+  text-align: center;
+  white-space: normal;
+}
+.phone :is(.btn-primary,.btn-ghost,.social-btn,.bookbtn,.explore-btn-big,.ticket-action-btn,
+  .lc-btn,.next-btn,.end-walk-btn,.nob-map-action) svg { flex: 0 0 auto; }
+.phone :is(.ticket-action-btn,.lc-btn,.bookbtn,.nob-map-action) { padding: var(--pill-pad-y) var(--pill-pad-x); }
+.phone .ticket-action-btn { min-width: 0; overflow-wrap: anywhere; }
+.phone .social-btn { font-family: var(--font-ui); min-height: 48px; margin-bottom: 8px; }
+.phone .social-btn > span { line-height: 1; }
+.phone :is(.pill,.tag,.card-tag,.card-price,.explore-card-tag,.explore-chip,.card-cta) {
+  padding: var(--pill-pad-y) var(--pill-pad-x);
+  line-height: 1.3;
+  border-radius: var(--radius-pill);
+}
+.phone .card-cta { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.phone .card-cta svg { flex-shrink: 0; }
+.phone .nob-carousel-btn {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  padding: 0;
+  border-radius: 50%;
+}
+.phone .nob-carousel-btn:disabled { opacity: .48; transform: none; }
+.phone .pay-btn.loading { padding: 0; justify-content: center; }
+.phone .play-btn { padding: 0; display: grid; place-items: center; border-radius: 50%; }
+.phone .play-btn svg { display: block; }
+
+/* Identical, accessible waveform and clock in preview and stop playback.
+   The native range remains in the tab order and handles pointer, touch and keyboard. */
+.audio-preview-row { display: flex; align-items: center; gap: 12px; }
+.audio-waveform-control { min-width: 0; flex: 1 1 0; }
+.audio-waveform-scrubber { position: relative; height: 48px; border-radius: 8px; }
+.phone .audio-waveform-scrubber .walk-waveform {
+  position: absolute; inset: 0;
+  display: grid; grid-template-columns: repeat(48, minmax(0,1fr));
+  gap: clamp(1px,.4vw,3px); align-items: center; height: auto;
+  pointer-events: none;
+}
+.phone .audio-waveform-scrubber .walk-waveform i {
+  display: block;
+  width: 100%; height: var(--wave-h);
+  background: linear-gradient(to right, var(--color-primary) var(--wave-fill), var(--color-sage) var(--wave-fill));
+  transform: none;
+  border-radius: 999px;
+}
+.phone .audio-waveform-scrubber .walk-waveform.is-playing i {
+  animation: audio-wave-pulse 1s var(--wave-delay) ease-in-out infinite alternate;
+}
+@keyframes audio-wave-pulse { from { transform: scaleY(.78); } to { transform: scaleY(1); } }
+.phone .waveform-seek {
+  appearance: none; -webkit-appearance: none;
+  position: absolute; inset: 0;
+  width: 100%; height: 100%; margin: 0; padding: 0;
+  background: transparent; border: 0; opacity: 0;
+  cursor: pointer; touch-action: pan-y;
+}
+.phone .waveform-seek::-webkit-slider-runnable-track { height: 48px; background: transparent; }
+.phone .waveform-seek::-webkit-slider-thumb { appearance: none; -webkit-appearance: none; width: 2px; height: 48px; background: transparent; border: 0; }
+.phone .waveform-seek::-moz-range-track { height: 48px; background: transparent; }
+.phone .waveform-seek::-moz-range-thumb { width: 2px; height: 48px; background: transparent; border: 0; }
+.phone .waveform-seek:disabled { cursor: default; }
+.phone .audio-waveform-scrubber:focus-within { outline: 2px solid var(--color-primary); outline-offset: 3px; }
+.phone .audio-waveform-control .audio-times { font: 500 12px/1.5 var(--font-ui); font-variant-numeric: tabular-nums; }
+.phone .audio-preview-row .play-btn { width: 46px; height: 46px; flex: 0 0 46px; }
+@media (prefers-reduced-motion: reduce) {
+  .phone .audio-waveform-scrubber .walk-waveform.is-playing i { animation: none; transform: none; }
+}
+
+/* Shared page edges and compact map toolbar; warnings stay outside the route. */
+.phone .walk-player .walk-hdr { gap: 12px; }
+.phone .walk-player .walk-hdr .wpill { padding: var(--pill-pad-y) var(--pill-pad-x); border-radius: var(--radius-pill); }
+.phone .walk-player .walk-map-live {
+  grid-template-columns: minmax(0,1fr) auto;
+  grid-template-rows: auto minmax(0,1fr);
+  background: var(--paper);
+}
+.phone .walk-player .walk-map-status {
+  grid-row: 1; grid-column: 1;
+  align-content: center;
+  padding: 8px 10px 8px 12px;
+  border-bottom: none;
+}
+.phone .walk-player .walk-map-status .map-chip { gap: 5px; overflow-wrap: anywhere; }
+.phone .walk-player .map-expand-btn { grid-row: 1; grid-column: 2; margin: 6px 8px 6px 0; justify-self: end; align-self: center; box-shadow: none; }
+.phone .walk-player .walk-map-canvas { grid-row: 2; grid-column: 1 / -1; border-top: 1px solid var(--color-border); }
+.phone .walk-player .map-btns { grid-column: 1 / -1; margin: 8px 8px 0 0; }
+.phone .walk-player .walk-line-wrap {
+  margin-inline: var(--space-page);
+  padding: 16px 10px 6px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.phone .walk-player .walk-line-track { min-width: max-content; width: 100%; }
+.phone .walk-player .wl-line { min-width: 5px; }
+.phone .walk-player .audio-card,
+.phone .walk-player .next-stop-hint { flex-shrink: 0; padding-inline: 16px; }
+.phone .walk-player .walk-audio-meta { min-height: 44px; }
+.phone .walk-player .pl-btn.speed { border-radius: var(--radius-pill); width: auto; min-width: 50px; height: 44px; padding: 8px 16px; flex-shrink: 0; }
+.phone .walk-player .player-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(18px,7vw,34px);
+  margin-top: 12px;
+}
+.phone .walk-player .pl-btn { flex-shrink: 0; padding: 0; }
+.phone .walk-player .next-btn { padding: 12px 24px; min-height: 48px; }
+.phone .walk-player .end-walk-btn { padding: 10px 20px; }
+
+/* Passport: original line illustrations, readable labels and comfortable insets. */
+.phone .stamp-grid {
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 10px;
+  padding: 20px var(--space-page);
+}
+.phone .stamp-slot { min-width: 0; }
+.phone .stamp-inner { aspect-ratio: auto; height: 132px; }
+.phone .stamp-face {
+  gap: 5px;
+  padding: 9px 7px;
+  border-radius: 16px;
+  overflow: hidden;
+}
+.phone .stamp-front { border-width: 1px; border-style: dashed; border-color: var(--color-border); }
+.phone .stamp-front.collected { border: 1px solid var(--color-rust); background: var(--paper); }
+.phone .stamp-front.uncollected { opacity: .78; background: transparent; }
+.phone .stamp-mark { width: 38px; height: 38px; max-width: 100%; flex: 0 0 auto; color: var(--color-primary); }
+.phone .stamp-front.collected .stamp-mark { color: var(--color-rust); }
+.phone .stamp-back .stamp-mark { color: var(--color-sage); }
+.phone :is(.stamp-name,.stamp-back-name,.stamp-back-date) {
+  max-width: 100%; overflow-wrap: anywhere;
+  text-align: center; line-height: 1.3; letter-spacing: 0;
+  margin: 0;
+}
+.phone .stamp-name { font: 500 11px/1.3 var(--font-ui); }
+.phone .stamp-name.collected { font-weight: 600; color: var(--text); }
+.phone .stamp-collected-label {
+  color: var(--color-rust);
+  font: 500 10px/1.25 var(--font-ui);
+  text-align: center;
+}
+.phone .stamp-back-name { font: 500 11px/1.3 var(--font-ui); }
+.phone .stamp-back-date { font: 400 10px/1.3 var(--font-ui); color: var(--color-sage); }
+.phone .complete-stamp {
+  width: 92px; height: 92px;
+  border: 1.5px solid var(--color-rust);
+  background: var(--paper);
+  box-shadow: 0 0 0 4px var(--bg), 0 0 0 5px rgba(163,84,69,.28);
+  gap: 5px;
+}
+.phone .complete-stamp::before { inset: 5px; border-color: rgba(163,84,69,.45); }
+.phone .complete-stamp .stamp-word { font: 400 12px/1.2 var(--font-label); letter-spacing: .11em; }
+.phone .complete-stamp .stamp-icon { display: grid; place-items: center; }
+@media (max-width: 350px) {
+  .phone .stamp-grid { gap: 7px; padding-inline: 16px; }
+  .phone .stamp-inner { height: 126px; }
+  .phone .stamp-face { padding-inline: 5px; }
+  .phone .card-cta { padding: 6px 12px; }
+}
