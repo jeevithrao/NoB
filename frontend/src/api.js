@@ -158,6 +158,7 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
       //            minDuration, maxDuration (minutes), sort: newest|price_asc|price_desc|duration|popular|rating, limit, offset }
       list: (f = {}) => get('/tours', { query: { q: f.q, neighbourhood: f.neighbourhood, theme: f.theme, free: f.free, min_price: f.minPrice, max_price: f.maxPrice, min_duration: f.minDuration, max_duration: f.maxDuration, sort: f.sort, limit: f.limit, offset: f.offset } }),
       featured: () => get('/tours/featured'),
+      localRehearsal: () => get('/tours/local-rehearsal', { auth: false }),
       detail: id => get('/tours/' + id), // includes stops_preview, start_point, tags, preview_audio_url...
       package: id => get(`/tours/${id}/package`, { headers: { 'X-Device-Id': deviceId() } }), // stops with coordinates + signed audio_url (owners only)
     },

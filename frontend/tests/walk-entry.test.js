@@ -23,3 +23,10 @@ test('completed walks point to the passport, not a second purchase', () => {
   assert.equal(walkEntryAction({ ...live, past: [{ tourId: walk.id, walkStatus: 'completed' }] }), 'passport')
   assert.equal(walkEntryAction({ ...live, past: [{ tourId: walk.id, walkStatus: 'not_started' }] }), 'buy')
 })
+
+test('local rehearsal is always a dummy purchase, never a real booking', ()=>{
+  const walk={id:'draft',testWalk:true,price:'₹200'}
+  assert.equal(purchaseLabel(walk),'Dummy buy')
+  assert.equal(walkEntryAction({walk,live:true,signedIn:false}),'buy')
+  assert.equal(walkEntryAction({walk,live:true,signedIn:false,justPurchased:true}),'start')
+})

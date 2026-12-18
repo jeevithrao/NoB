@@ -1,7 +1,7 @@
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +13,7 @@ from app.schemas.tour import StopPreview, StopWithAudio, TourDetail, TourListIte
 from app.services.catalog import rating_stats, to_list_items
 from app.services.images import catalog_photo_url
 from app.services.content_versions import capture_current, get_manifest
+from app.routers.media import resolve_media_file
 
 router = APIRouter(prefix="/tours", tags=["tours"])
 
@@ -159,6 +160,39 @@ async def featured_tours(
         .limit(limit)
     )
     return await to_list_items(db, current_user, result.scalars().unique().all())
+
+
+@router.get("/local-rehearsal", include_in_schema=False)
+async def local_rehearsal(response: Response, db: AsyncSession = Depends(get_db)):
+    """Explicitly opted-in development rehearsal; never purchases or writes history."""
+    name = settings.DEV_WALK_PREVIEW.strip()
+    if settings.ENVIRONMENT != "development" or not settings.MOCK_PAYMENTS or not name:
+        raise _api_error(404, "TOUR_NOT_FOUND", "Walk rehearsal is disabled.")
+    response.headers["Cache-Control"] = "no-store"
+    result = await db.execute(select(Tour).where(
+        func.lower(Tour.name) == name.lower(), Tour.archived_at.is_(None)
+    ).order_by(Tour.created_at.desc(), Tour.id))
+    tours = result.scalars().unique().all()
+    rehearsals = []
+    for tour in tours:
+        stops = (await db.execute(select(Stop).where(
+            Stop.tour_id == tour.id, Stop.archived_at.is_(None)
+        ).order_by(Stop.order_index))).scalars().all()
+        detail = TourDetail.model_validate(tour)
+        detail.cover_image = catalog_photo_url(tour.cover_image)
+        detail.gallery_images = [catalog_photo_url(photo) for photo in tour.gallery_images]
+        detail.stop_count = len(stops)
+        detail.stops_preview = [StopPreview.model_validate(stop) for stop in stops]
+        # Only expose saved locations and available audio, never draft narration text.
+        payload = []
+        for stop in stops:
+            filename = stop.audio_filename
+            audio = _signed_audio_url(filename) if filename and resolve_media_file(f"audio/{filename}") else None
+            payload.append({"id": stop.id, "name": stop.name, "lat": float(stop.lat),
+                            "lng": float(stop.lng), "trigger_radius_m": stop.trigger_radius_m,
+                            "audio_url": audio, "icon": stop.icon})
+        rehearsals.append({"detail": detail, "stops": payload, "route": tour.route_geojson})
+    return rehearsals
 
 
 @router.get("/{tour_id}", response_model=TourDetail)

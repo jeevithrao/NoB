@@ -2306,3 +2306,9 @@ button.toggle::before { content: ''; position: absolute; inset: -12px -4px; }   
 .phone .first-stop-confirmation { width: 100%; margin-top: 18px; padding: 12px 16px; border: 1px solid var(--color-border); background: var(--color-sage); border-radius: 16px; text-align: left; display: flex; flex-direction: column; gap: 5px; }
 .phone .first-stop-confirmation span { color: var(--color-primary); font: 500 12px/1.4 var(--font-ui); }
 .phone .first-stop-confirmation strong { color: var(--text); font: 600 17px/1.4 var(--font-ui); overflow-wrap: anywhere; }
+
+.walk-stop-list{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:0}
+.walk-stop-list li{display:flex;align-items:flex-start;gap:12px;padding:12px 0;border-bottom:1px solid var(--line, #d8ded5);font-size:14px;line-height:1.45}
+.walk-stop-number{flex-shrink:0;border-radius:50%;width:30px;height:30px;display:grid;place-items:center;background:#dce7dd;color:#385f54;font-weight:600;font-size:12px}
+.walk-stop-list li>span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere;padding-top:4px}
+.walk-stop-list small{display:block;color:var(--text-soft);font-size:11px;line-height:1.5}
