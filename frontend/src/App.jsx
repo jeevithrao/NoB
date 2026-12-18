@@ -7,6 +7,7 @@ import OfflineMapSettings from './OfflineMapSettings.jsx'
 import AudioWaveform from './AudioWaveform.jsx'
 import StampMark from './StampMark.jsx'
 import { afterSplash, afterIntro } from './entry-flow.js'
+import { purchaseLabel, walkEntryAction } from './walk-entry.js'
 import 'leaflet/dist/leaflet.css'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
 import { BETA_WALKS, betaProfile, betaWalks, betaNeighbourhoods, betaReviews } from './beta-catalog.js'
@@ -667,7 +668,7 @@ function ReadMore({ children }) {
   )
 }
 
-function Sheet({ walk, onClose, onStart }) {
+function Sheet({ walk, onClose, onStart, onPurchased, onSignIn }) {
   const [show, setShow] = useState(false)
   const [panel, setPanel] = useState('detail')
   const [method, setMethod] = useState('upi')
@@ -681,7 +682,7 @@ function Sheet({ walk, onClose, onStart }) {
     if (walk.previewOnly) return
     if (!navigator.onLine) { setPayErr("You're offline, so we couldn't take the payment. Check your connection and try again. You haven't been charged."); return }
     if (LIVE) {
-      if (!api.isSignedIn()) { setPayErr('Please sign in to get this walk.'); return }
+      if (!api.isSignedIn()) { close(onSignIn); return }
       setPayErr(''); setPaying(true)
       try {
         const b = await api.purchases.buy(walk.id)
@@ -709,6 +710,7 @@ function Sheet({ walk, onClose, onStart }) {
           }
         }
         await api.purchases.bindDevice(b.purchase_id).catch(e => console.warn('bind-device', e))
+        onPurchased()
         setPaying(false); to('paid')
       } catch (e) { setPaying(false); setPayErr(friendlyError(e, "We couldn't complete the purchase. You have not been charged.")) }
       return
@@ -743,14 +745,14 @@ function Sheet({ walk, onClose, onStart }) {
               <ReadMore>{walk.overview || walk.desc}</ReadMore>
               <RecommendedTimes walk={walk} />
             </div>
-            <div className="bookbar"><div className="bp">{walk.price}<span>One-time purchase</span></div><button className="bookbtn" onClick={() => to('payment')}>Get this walk</button></div>
+            <div className="bookbar"><div className="bp">{walk.price}<span>One-time purchase</span></div><button className="bookbtn" onClick={() => to('payment')}>{purchaseLabel(walk)}</button></div>
           </div>
         )}
         {panel === 'payment' && (
           <div className={cls}>
             <div className="sheet-scroll"><div className="payment-panel-inner">
               <div className="payment-panel-title" id="pay-title">How would you like to pay?</div>
-              {LIVE ? <div style={{ fontSize: 13, color: 'var(--text-soft)', marginBottom: 6 }}>You will choose UPI, card or netbanking in the secure Razorpay window.</div> : (
+              {LIVE ? <div style={{ fontSize: 13, color: 'var(--text-soft)', marginBottom: 6 }}>{walk.free ? 'Add this free walk to your bookings. No payment is required.' : 'Confirm your purchase. If payment is required, you will choose UPI, card or netbanking in the secure payment window.'}</div> : (
               <div role="radiogroup" aria-labelledby="pay-title">
               {methods.map(([id, icon, name, sub]) => (
                 <div key={id} className={cx('payment-method-row', method === id && 'selected')} role="radio" aria-checked={method === id} tabIndex={0} onClick={() => setMethod(id)}
@@ -763,11 +765,11 @@ function Sheet({ walk, onClose, onStart }) {
               </div>
               )}
               {payErr && <div className="pay-error" role="alert"><WifiOff size={16} aria-hidden="true" /><span>{payErr}</span></div>}
-              <div style={{ fontSize: 11, color: 'var(--text-soft)', ...mono, marginTop: 14, padding: 10, background: 'rgba(46,37,32,.04)', borderRadius: 7 }}><Ic i={Lock} size={13} /> Secured by Razorpay. Your payment details are encrypted.</div>
+              {!walk.free && <div style={{ fontSize: 11, color: 'var(--text-soft)', ...mono, marginTop: 14, padding: 10, background: 'rgba(46,37,32,.04)', borderRadius: 7 }}><Ic i={Lock} size={13} /> Secure checkout.</div>}
             </div></div>
             <div className="pay-bar">
               <button className={cx('pay-btn', paying && 'loading')} onClick={pay} aria-busy={paying} aria-label={paying ? 'Processing payment' : undefined}>
-                <span className="pay-btn-text">Pay {walk.price}</span>
+                <span className="pay-btn-text">{walk.free ? 'Confirm free walk' : `Pay ${walk.price}`}</span>
                 <div className="pay-spinner" />
               </button>
             </div>
@@ -779,11 +781,12 @@ function Sheet({ walk, onClose, onStart }) {
               <div className="check">✓</div>
               <div className="pt">You're in!</div>
               <div className="ps">{walk.t} · start whenever you're ready</div>
-              <button className="btn-primary" style={{ marginTop: 24 }} onClick={() => to('start')}>Take me to the start</button>
+              {LIVE && (walk.stops?.[0]?.n || walk.start) && <div className="first-stop-confirmation"><span>First stop</span><strong>{walk.stops?.[0]?.n || walk.start}</strong></div>}
+              <button className="btn-primary" style={{ marginTop: 24 }} onClick={() => LIVE ? close(onStart) : to('start')}>Take me to the start</button>
             </div>
           </div>
         )}
-        {panel === 'start' && (
+        {!LIVE && panel === 'start' && (
           <div className={cls}>
             <div className="startmap"><div className="startpin" /></div>
             <div className="startinfo">
@@ -1024,11 +1027,12 @@ function Explore({ go, openWalk }) {
 }
 
 /* ───────── WALK DETAIL ───────── */
-function WalkDetail({ walk: w, onBack, onStart }) {
+function WalkDetail({ walk: w, onBack, onStart, onSignIn, onBookings, onPassport }) {
   const [scroll, setScroll] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [elapsed, setElapsed] = useState(0)
   const [booking, setBooking] = useState(false)
+  const [justPurchased, setJustPurchased] = useState(false)
   const audioRef = useRef(null)
   const realSample = LIVE && !!w.sampleUrl
   const [dur, setDur] = useState(realSample ? 0 : 15)
@@ -1066,8 +1070,22 @@ function WalkDetail({ walk: w, onBack, onStart }) {
     else { if (elapsed >= dur) setElapsed(0); setPlaying(true) }
   }
   const walkReviews = reviews.filter(r => r.walkId === w.id)
+  const signedIn = LIVE && api.isSignedIn()
+  const action = walkEntryAction({ walk: w, live: LIVE, signedIn, upcoming: bookingsData.upcoming, past: bookingsData.past, justPurchased })
+  const actionLabel = { start: 'Start walk', resume: 'Resume walk', bookings: 'View bookings', passport: 'View passport' }[action] || purchaseLabel(w)
+  const enter = () => {
+    if (action === 'start' || action === 'resume') return onStart()
+    if (action === 'bookings') return onBookings()
+    if (action === 'passport') return onPassport()
+    if (LIVE && !signedIn) return onSignIn()
+    setBooking(true)
+  }
+  const purchased = () => {
+    setJustPurchased(true)
+    if (LIVE) hydrateUser().catch(() => {})
+  }
   return (
-    <Phone caption="Walk detail" overlay={booking && <Sheet walk={w} onClose={() => setBooking(false)} onStart={onStart} />}>
+    <Phone caption="Walk detail" overlay={booking && <Sheet walk={w} onClose={() => setBooking(false)} onStart={onStart} onPurchased={purchased} onSignIn={onSignIn} />}>
       <div className={cx('screen detail-screen', !w.previewOnly && 'has-purchase')} onScroll={e => setScroll(e.currentTarget.scrollTop)}>
         <PhotoHero variant="detail" slug={w.neighbourhood} managed={w.coverImage} photoAlt={w.coverImage ? w.t+' walk photograph' : undefined} bg={w.bg} fallback={w.icon} scroll={scroll} onBack={onBack} />
         <div className="detail-hero-content">
@@ -1134,8 +1152,8 @@ function WalkDetail({ walk: w, onBack, onStart }) {
         </>}
       </div>
       {!w.previewOnly && <div className="detail-sticky-bar visible">
-          <div><div className="detail-price-big">{w.price}</div><div className="detail-price-sub">One-time purchase</div></div>
-          <button className="bookbtn" style={{ flexShrink: 0 }} onClick={() => setBooking(true)}>Get this walk</button>
+          <div><div className="detail-price-big">{action === 'buy' ? w.price : action === 'passport' ? 'Completed' : 'Purchased'}</div><div className="detail-price-sub">{action === 'buy' ? (w.free ? 'Free walk' : 'One-time purchase') : 'Your booking'}</div></div>
+          <button className="bookbtn" style={{ flexShrink: 0 }} onClick={enter}>{actionLabel}</button>
         </div>}
     </Phone>
   )
@@ -1834,7 +1852,7 @@ function StartGate({ walk: w, stop, onStart, go }) {
   return (
     <Phone caption="Head to the start">
       <div className="screen walk-hc">
-        <div className="walk-hdr"><span className="wname">{w.t}</span><span className="wpill">Start</span></div>
+        <div className="walk-hdr"><span className="wname">{w.t}</span><span className="wpill">Stop 1</span></div>
         <div className="walk-map-live" role="region" aria-label="Map to the starting point">
           <div ref={el} className="walk-map-canvas" />
           <div className="map-btns"><button type="button" className="map-btn" aria-label="Show me and the start" onClick={fit}><Ic i={Crosshair} size={18} /></button></div>
@@ -2145,6 +2163,7 @@ export default function App() {
   const [boot, setBoot] = useState(LIVE ? 'loading' : 'ready')   // loading | ready | error
   const [notice, setNotice] = useState('')
   const [consentNext, setConsentNext] = useState('home')
+  const resumeBuy = useRef(null)
   const loadAll = async () => {
     setBoot('loading')
     try {
@@ -2178,11 +2197,18 @@ export default function App() {
       if (signedIn && (USER_PAGES.includes(p) || p === 'home')) { try { await hydrateUser() } catch (_) {} }
       // accept the current Terms and Privacy Policy first (new Google / emailed-code accounts, or after they change)
       if (signedIn && profile.user && profile.user.consent_required && (USER_PAGES.includes(p) || p === 'home')) { setConsentNext(p); setPage('consent'); return }
+      if (p === 'home' && resumeBuy.current) {
+        const target = resumeBuy.current
+        resumeBuy.current = null
+        if (signedIn && walk?.id === target) { setPage('walk-detail'); return }
+      }
+      if (p === 'splash') resumeBuy.current = null
     }
     if (p !== 'passport') setEarned(false)
     setPage(p)
   }
-  const openWalk = w => { setWalkReturn(['home', 'neighbourhood', 'explore'].includes(page) ? page : 'explore'); setWalk(w); setPage('walk-detail') }
+  const signInForWalk = () => { resumeBuy.current = walk?.id; setNotice('Sign in or create an account to get this walk.'); setPage('login') }
+  const openWalk = w => { resumeBuy.current = null; setWalkReturn(['home', 'neighbourhood', 'explore'].includes(page) ? page : 'explore'); setWalk(w); setPage('walk-detail') }
   const openNb = n => { setNb(n); setPage('neighbourhood') }
   const startWalk = w => { if (!w || w.previewOnly) return; setWalk(w); setPage('walk') }
   const toPassport = e => { setEarned(e); setPage('passport') }
@@ -2201,7 +2227,7 @@ export default function App() {
     'location-prime': <LocationPrime go={go} />,
     home: <Home go={go} openNb={openNb} openWalk={openWalk} />,
     explore: <Explore go={go} openWalk={openWalk} />,
-    'walk-detail': <WalkDetail key={walk?.id} walk={walk} onBack={() => go(walkReturn)} onStart={() => startWalk(walk)} />,
+    'walk-detail': <WalkDetail key={walk?.id} walk={walk} onBack={() => go(walkReturn)} onStart={() => startWalk(walk)} onSignIn={signInForWalk} onBookings={() => go('bookings')} onPassport={() => go('passport')} />,
     bookings: <Bookings go={go} startWalk={startWalk} />,
     passport: <Passport go={go} earned={earned} />,
     neighbourhood: <Neighbourhood key={nb?.slug} nb={nb} go={go} openWalk={openWalk} />,

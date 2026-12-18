@@ -41,7 +41,7 @@ with sync_playwright() as p:
     for mode in ['dismiss', 'fail', 'badsig']:
         pg.evaluate(f"window.__rzpMode='{mode}'"); pg.click('.pay-btn'); pg.wait_for_timeout(1800); show(pg, mode)
     pg.evaluate("window.__rzpMode='ok'"); pg.click('.pay-btn'); pg.wait_for_timeout(2500); show(pg, 'success', 160)
-    pg.click('text=Take me to the start'); pg.keyboard.press('Escape'); pg.wait_for_timeout(600)
-    pg.click('.detail-back'); pg.wait_for_timeout(800); pg.click('.tabbar >> text=Bookings'); pg.wait_for_timeout(1000)
+    pg.click('text=Take me to the start'); pg.get_by_role('region', name='Map to the starting point').wait_for(timeout=30000)
+    pg.get_by_role('button', name='Not now', exact=True).click(); pg.wait_for_timeout(1000)
     print('[bookings]', pg.inner_text('body')[:170].replace('\n', ' | '))
     br.close()

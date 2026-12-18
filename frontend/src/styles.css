@@ -2302,3 +2302,7 @@ button.toggle::before { content: ''; position: absolute; inset: -12px -4px; }   
 @media (prefers-reduced-motion: reduce) {
   .phone .ob-intro-copy .ob-about-body, .phone .ob-intro-copy .ob-about-statement { animation: none; opacity: 1; }
 }
+
+.phone .first-stop-confirmation { width: 100%; margin-top: 18px; padding: 12px 16px; border: 1px solid var(--color-border); background: var(--color-sage); border-radius: 16px; text-align: left; display: flex; flex-direction: column; gap: 5px; }
+.phone .first-stop-confirmation span { color: var(--color-primary); font: 500 12px/1.4 var(--font-ui); }
+.phone .first-stop-confirmation strong { color: var(--text); font: 600 17px/1.4 var(--font-ui); overflow-wrap: anywhere; }

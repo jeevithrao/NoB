@@ -21,7 +21,7 @@ with sync_playwright() as p:
     pg.evaluate("document.querySelector('.screen').scrollTo(0, 400)"); pg.wait_for_timeout(500)
     pg.click('.detail-sticky-bar .bookbtn'); pg.wait_for_timeout(900); pg.click('.sheet .bookbtn'); pg.wait_for_timeout(700)
     pg.click('.pay-btn'); pg.wait_for_timeout(2500)
-    pg.click('text=Take me to the start'); pg.wait_for_timeout(600); pg.click('text=Begin walk')
+    pg.click('text=Take me to the start')
     pg.wait_for_selector('text=Testing only', timeout=20000); pg.click('text=Testing only')   # the start gate (dev build skip)
     pg.wait_for_timeout(6000); pg.screenshot(path='/tmp/off1.png'); print(pg.inner_text('body')[:300].replace('\n',' | ')); wait_text(pg, 'End walk early'); print('[online start] ok')
     pg.wait_for_timeout(1500)

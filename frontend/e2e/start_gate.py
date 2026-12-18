@@ -46,7 +46,7 @@ with sync_playwright() as p:
     pg.evaluate("document.querySelector('.screen').scrollTo(0, 400)"); pg.wait_for_timeout(500)
     pg.click('.detail-sticky-bar .bookbtn'); pg.wait_for_timeout(900); pg.click('.sheet .bookbtn'); pg.wait_for_timeout(700)
     pg.click('.pay-btn'); pg.wait_for_timeout(2500)
-    pg.click('text=Take me to the start'); pg.wait_for_timeout(600); pg.click('text=Begin walk')
+    pg.click('text=Take me to the start')
     pg.wait_for_selector('text=HEAD TO THE STARTING POINT', timeout=20000)
     ok('far away: shows the way to the start', True)
     ok('far away: no Start walk button', not pg.is_visible('button:has-text("Start walk")'))
