@@ -46,7 +46,7 @@ try:
             if path.startswith('/admin/audit?'): return send([{'action':'tour.publish','entity_type':'tour','entity_id':ID,'created_at':'2026-10-01T00:00:00Z'}])
             return send({},404)
         def static(route):
-            relative=route.request.url.removeprefix(url) or 'index.html'
+            relative=route.request.url.removeprefix(url).split('?',1)[0] or 'index.html'
             file=(ROOT/relative).resolve()
             if (relative not in ('index.html','styles.css','src/app.js','src/api.js','src/config.js','src/editor.js') and not file.is_relative_to(ROOT/'assets')) or not file.is_relative_to(ROOT) or not file.is_file(): return route.fulfill(status=404,body='Not found')
             route.fulfill(status=200,content_type=mimetypes.guess_type(file.name)[0] or 'text/plain',body=file.read_bytes())

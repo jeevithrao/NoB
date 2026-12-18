@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parseGoogleMapsLocation,newWalkRow,validateWalkRows,routeMapPoints} from '../src/editor.js'
+import {parseGoogleMapsLocation,applyWalkLocation,newWalkRow,validateWalkRows,routeMapPoints} from '../src/editor.js'
 
 test('coordinate pair copied from a map pin retains latitude/longitude order and precision',()=>{
   assert.deepEqual(parseGoogleMapsLocation('12.9430, 77.5700'),{kind:'point',lat:12.943,lng:77.57})
@@ -32,14 +32,28 @@ test('short links require explicit expansion; viewport, multi-pin, place-ID and 
 test('URL input rejects bad schemes, untrusted hosts, userinfo, non-map paths and malformed values',()=>{
   for(const u of ['javascript:alert(1)','https://google.com.evil.test/maps?q=12,77','https://google.com@evil.test/maps?q=12,77','https://foo@www.google.com/maps?q=12,77','http://www.google.com/maps?q=12,77','https://www.google.com:8080/maps?q=12,77','https://www.google.com/url?q=12,77','not a link','https://www.google.com/maps/place/%GG','https://maps.app.goo.gl/','https://www.google.com/maps?q=12,181']) assert.throws(()=>parseGoogleMapsLocation(u),undefined,u)
 })
-test('unapplied link cannot silently submit a previous location; applied pin matches existing API payload',()=>{
+test('manual-only coordinates and an optional unresolved link both save without requiring a Google Maps URL',()=>{
   const row=newWalkRow('new-1')
-  Object.assign(row.form,{name:'First',lat:'12.9',lng:'77.6'})
-  row.locationPending=true
-  assert.throws(()=>validateWalkRows([row]),/Stop 1: Use or clear/)
-  const p=parseGoogleMapsLocation('12.9430,77.5700')
-  Object.assign(row.form,{lat:String(p.lat),lng:String(p.lng)})
-  row.locationPending=false
+  Object.assign(row.form,{name:'First',lat:'12.9430',lng:'77.5700'})
+  const expected=[{name:'First',lat:12.943,lng:77.57,trigger_radius_m:30}]
+  assert.deepEqual(validateWalkRows([row]),expected)
+  assert.equal(applyWalkLocation(row,'https://maps.app.goo.gl/Abc123').kind,'short')
+  assert.deepEqual(validateWalkRows([row]),expected)
+  assert.throws(()=>applyWalkLocation(row,'not a link'))
+  assert.deepEqual(validateWalkRows([row]),expected)
+})
+test('a link alone fills both coordinates and validates without manual entry',()=>{
+  const row=newWalkRow('new-1')
+  row.form.name='First'
+  assert.throws(()=>validateWalkRows([row]),/Latitude/)
+  applyWalkLocation(row,'https://www.google.com/maps/search/?api=1&query=12.9430%2C77.5700')
+  assert.equal(row.form.lat,'12.943');assert.equal(row.form.lng,'77.57')
   assert.deepEqual(validateWalkRows([row]),[{name:'First',lat:12.943,lng:77.57,trigger_radius_m:30}])
   assert.deepEqual(routeMapPoints([row])[0].point,[77.57,12.943])
+})
+test('unresolved link alone does not save without a pin',()=>{
+  const row=newWalkRow('new-1')
+  row.form.name='First'
+  applyWalkLocation(row,'https://maps.app.goo.gl/Abc123')
+  assert.throws(()=>validateWalkRows([row]),/Latitude/)
 })

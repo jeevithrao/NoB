@@ -68,7 +68,7 @@ with sync_playwright() as p:
     btn('Walk route').click()
     field('Number of stops').fill('2');btn('Set stops').click()
     for i,(name,lat) in enumerate([('CI Market','12.9'),('CI Garden','12.91')],1):
-        field(f'Stop name {i}').fill(name);field(f'Google Maps location {i}').fill(f'{lat}, 77.6');btn(f'Use location {i}').click()
+        field(f'Stop name {i}').fill(name);field(f'Google Maps location {i}').fill(f'{lat}, 77.6')
     expect(pg.locator('[data-stop-marker]')).to_have_count(2)
     save();stop_order(['CI Market','CI Garden'])
     btn('Move CI Garden up').click();field('Stop name 1').fill('CI Park');save();stop_order(['CI Park','CI Market'])

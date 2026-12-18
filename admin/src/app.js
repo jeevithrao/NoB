@@ -1,6 +1,6 @@
 import { API_BASE, ADMIN_PEDESTRIAN_ROUTER_URL } from './config.js'
 import { createAdminApi } from './api.js'
-import { draftFields, validateDraft, stopFields, validateStop, activeOrder, moveStop, routePoint, validateRoute, routeLength, parseGpx, routeBounds, walkRouteRows, newWalkRow, validateMp3, validateWalkRows, walkRowMatches, routeMapPoints, mapViewport, parseGoogleMapsLocation } from './editor.js'
+import { draftFields, validateDraft, stopFields, validateStop, activeOrder, moveStop, routePoint, validateRoute, routeLength, parseGpx, routeBounds, walkRouteRows, newWalkRow, validateMp3, validateWalkRows, walkRowMatches, routeMapPoints, mapViewport, parseGoogleMapsLocation, applyWalkLocation } from './editor.js?v=dual-location-v2'
 
 const root = document.querySelector('#app')
 const state = { includeArchived:false, actionBusy:false, user: null, section: 'walks', status: 'all', query: '', offset: 0, rows: [], selected: null, editor: null, loading: false, error: '', notice: '' }
@@ -371,47 +371,45 @@ async function saveWalkRoute(e) {
     e.uncertain=true;e.error=ex.message+' '+confirmed+' changes confirmed. Close and reopen the walk to inspect saved changes before retrying.'
   }finally{if(alive()){e.busy=false;render();root.querySelector(e.error?'#walk-route-error':'#walk-route-heading')?.focus()}}
 }
-// A pasted URL is staged until the administrator explicitly applies its pin.
+// Both methods are visible. The displayed coordinates are the saved pin.
 function walkLocationField(e,row,i,blocked){
   const number=i+1
-  const input=el('input',{type:'text',value:row.locationInput||'',placeholder:'Paste Google Maps link',maxlength:4096,autocomplete:'off',spellcheck:'false',disabled:blocked,'aria-label':'Google Maps location '+number})
   const feedback=el('p',{class:'fine location-feedback','aria-live':'polite'})
   const open=el('a',{class:'location-link',target:'_blank',rel:'noopener noreferrer',hidden:true},'Open Maps link')
-  let candidate=null
-  const use=button('Use pin',()=>{
-    if(routeBlocked(e)||candidate?.kind!=='point')return
-    row.form.lat=String(candidate.lat);row.form.lng=String(candidate.lng)
-    row.locationInput='';row.locationPending=false
-    routeTouched(e);render();root.querySelector('[aria-label="Google Maps location '+number+'"]')?.focus()
-  },{class:'secondary','aria-label':'Use location '+number,disabled:true})
-  function sync(){
-    candidate=null;open.hidden=true;open.removeAttribute('href');use.disabled=true
-    if(!input.value.trim()){
-      feedback.textContent=row.form.lat!==''&&row.form.lng!==''?'Pin: '+row.form.lat+', '+row.form.lng+' · check the map below.':'Paste a location link or a coordinate pair.'
-      return
-    }
-    try{
-      candidate=parseGoogleMapsLocation(input.value)
-      if(candidate.url){open.href=candidate.url;open.hidden=false}
-      if(candidate.kind==='point'){
-        feedback.textContent='Found pin: '+candidate.lat+', '+candidate.lng+'. Select Use pin to apply.'
-        use.disabled=blocked
-      }else if(candidate.kind==='short'){
-        feedback.textContent='Short share link: open it and paste the full address-bar URL, or copy the pin’s coordinates.'
-      }else{
-        feedback.textContent='No single pin found. Open Maps, select the exact stop and copy its coordinates.'
-      }
-    }catch(ex){feedback.textContent=ex.message}
+  const input=el('input',{type:'text',value:row.locationInput||'',placeholder:'Paste Google Maps link',maxlength:4096,autocomplete:'off',spellcheck:'false',disabled:blocked,'aria-label':'Google Maps location '+number})
+  const lat=el('input',{type:'text',value:row.form.lat,placeholder:'12.9430',disabled:blocked,'aria-label':'Latitude '+number,inputmode:'decimal',maxlength:15})
+  const lng=el('input',{type:'text',value:row.form.lng,placeholder:'77.5700',disabled:blocked,'aria-label':'Longitude '+number,inputmode:'decimal',maxlength:15})
+  function sync(result=null,error=''){
+    open.hidden=true;open.removeAttribute('href')
+    if(result?.url){open.href=result.url;open.hidden=false}
+    if(error){feedback.textContent=error+' Link not applied. Save uses the displayed coordinates.';return}
+    if(result?.kind==='short'){feedback.textContent='Short share link: open it and paste the full address-bar URL or copy the exact pin’s coordinates. Save uses the displayed coordinates.';return}
+    if(result?.kind==='unresolved'){feedback.textContent='No single pin found. Select the exact stop in Maps or enter its coordinates above. Save uses the displayed coordinates.';return}
+    if(result?.kind==='point'){feedback.textContent='Pin applied from link. Check it on the map below.';return}
+    feedback.textContent=row.form.lat!==''&&row.form.lng!==''?'Using the displayed coordinates. Check the map below.':'Enter both coordinates OR paste a link with an exact pin.'
   }
-  input.addEventListener('input',()=>{row.locationInput=input.value;row.locationPending=Boolean(input.value.trim());routeTouched(e);sync()})
-  const manual=(key,label)=>el('label',{class:'fine'},label,el('input',{value:row.form[key],disabled:blocked,'aria-label':label+' '+number,inputmode:'decimal',maxlength:15,on:{input:ev=>{
-    row.form[key]=ev.target.value;row.locationInput='';row.locationPending=false;input.value=''
+  input.addEventListener('input',()=>{
+    if(routeBlocked(e))return
+    try{
+      const result=applyWalkLocation(row,input.value)
+      lat.value=row.form.lat;lng.value=row.form.lng
+      sync(result)
+    }catch(ex){sync(null,ex.message)}
+    routeTouched(e);refreshWalkMap(e)
+  })
+  const manual=(field,key)=>field.addEventListener('input',()=>{
+    if(routeBlocked(e))return
+    row.form[key]=field.value;row.locationInput='';input.value=''
     routeTouched(e);sync();refreshWalkMap(e)
-  }}}))
-  const details=el('details',{class:'manual-location',open:Boolean(row.manualOpen)},el('summary',{},'Manual coordinates'),el('div',{class:'manual-location-fields'},manual('lat','Latitude'),manual('lng','Longitude')))
-  details.addEventListener('toggle',()=>{row.manualOpen=details.open})
-  sync()
-  return el('div',{class:'row-location'},input,el('div',{class:'row-actions'},use,open),feedback,details)
+  })
+  manual(lat,'lat');manual(lng,'lng')
+  // Restoring/rendering an existing row never re-applies or changes its pin.
+  try{sync(input.value.trim()?parseGoogleMapsLocation(input.value):null)}catch(ex){sync(null,ex.message)}
+  return el('div',{class:'row-location'},
+    el('div',{class:'manual-location-fields'},el('label',{class:'fine'},'Latitude',lat),el('label',{class:'fine'},'Longitude',lng)),
+    el('span',{class:'location-or'},'OR'),
+    el('label',{class:'fine location-map-label'},'Google Maps link',input),
+    open,feedback)
 }
 function renderWalkRoute(e){
   const blocked=routeBlocked(e),readOnly=!routeEditable(e)
@@ -420,6 +418,7 @@ function renderWalkRoute(e){
     readOnly?notice('This version is read-only. Create a separate draft to edit it.'):null,
     e.error?el('p',{id:'walk-route-error',tabindex:'-1',role:'alert',class:'notice error'},e.error):null,
     notice(e.message))
+  panel.append(el('p',{class:'fine location-editor-help'},'Location editor v2 · Enter latitude and longitude OR paste a Google Maps link. Only one method is needed.'))
   const count=el('input',{id:'stop-count',type:'number',min:0,max:200,step:1,value:e.rows.length,disabled:blocked})
   panel.append(el('div',{class:'route-toolbar'},el('label',{for:'stop-count'},'Number of stops'),count,
     button('Set stops',()=>setStopCount(e,count.value),{class:'secondary',disabled:blocked}),button('+ Add stop',()=>setStopCount(e,String(e.rows.length+1)),{class:'secondary',disabled:blocked||e.rows.length>=200})))
@@ -443,7 +442,7 @@ function renderWalkRoute(e){
       el('td',{},field('name','Stop name')),el('td',{},walkLocationField(e,row,i,blocked)),el('td',{},audio),
       el('td',{},button('Remove',()=>removeRouteRow(e,row),{class:'secondary danger','aria-label':'Remove stop '+(i+1),disabled:blocked}))))
   }
-  panel.append(el('div',{class:'table-wrap route-table-wrap',tabindex:'0',role:'region','aria-label':'Walk stops table'},el('table',{class:'route-stop-table'},el('thead',{},el('tr',{},['No.','Stop name','Google Maps location','Audio',''].map(h=>el('th',{scope:'col'},h)))),rows)))
+  panel.append(el('div',{class:'table-wrap route-table-wrap',tabindex:'0',role:'region','aria-label':'Walk stops table'},el('table',{class:'route-stop-table'},el('thead',{},el('tr',{},['No.','Stop name','Location — coordinates or Google Maps','Audio',''].map(h=>el('th',{scope:'col'},h)))),rows)))
   if(!e.rows.length)panel.append(el('p',{class:'empty'},'Choose a stop count or add your first stop.'))
   if(!readOnly){
     panel.append(el('div',{class:'route-batch'},el('label',{for:'bulk-audio'},'Upload multiple MP3s'),el('input',{id:'bulk-audio',type:'file',accept:'.mp3,audio/mpeg',multiple:true,disabled:blocked||!e.rows.length,on:{change:ev=>chooseBatch(e,Array.from(ev.target.files))}}),

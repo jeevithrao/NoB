@@ -148,6 +148,19 @@ export function parseGoogleMapsLocation(input) {
   return {kind:'unresolved',url:url.href}
 }
 
+// Only a resolved pin changes coordinates. An optional invalid/short link
+// never invalidates a manually entered coordinate pair.
+export function applyWalkLocation(row,input){
+  row.locationInput=String(input??'')
+  if(!row.locationInput.trim())return null
+  const candidate=parseGoogleMapsLocation(row.locationInput)
+  if(candidate.kind==='point'){
+    row.form.lat=String(candidate.lat)
+    row.form.lng=String(candidate.lng)
+  }
+  return candidate
+}
+
 export function validateRoute(points){
   if(!Array.isArray(points)||points.length<2||points.length>5000)throw Error('A route needs 2–5000 points.')
   const coordinates=points.map(p=>{if(!Array.isArray(p)||p.length!==2||p.some(n=>typeof n!=='number'))throw Error('Use longitude and latitude pairs.');return routePoint(...p)})
@@ -209,7 +222,6 @@ export function validateWalkRows(rows) {
   if(new Set(rows.map(r=>r.key)).size!==rows.length)throw Error('Duplicate stop row.')
   return rows.map((row,i)=>{
     try {
-      if(row.locationPending)throw Error('Use or clear the pasted location before saving.')
       const body=walkRowBody(row)
       if(row.file)validateMp3(row.file)
       if(row.removeAudio&&row.file)throw Error('Choose either remove or replace audio.')

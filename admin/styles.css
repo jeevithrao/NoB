@@ -89,3 +89,11 @@ button.status:focus-visible{outline:2px solid var(--rust)}
 .manual-location summary{cursor:pointer;font-size:.78rem;color:var(--brown)}
 .manual-location-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.35rem;margin-top:.35rem}
 .manual-location-fields label{display:grid;gap:.15rem}
+
+
+/* Both location entry methods are always visible and share one pin. */
+.location-editor-help{margin:.65rem 0;color:var(--stone)}
+.row-location .manual-location-fields{margin:0}
+.location-or{display:block;color:var(--stone);font-size:.72rem;font-weight:600;letter-spacing:.04em}
+.location-map-label{display:grid;gap:.15rem}
+.location-map-label input{font-size:.85rem}

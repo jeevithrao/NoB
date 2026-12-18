@@ -29,13 +29,15 @@ persistent backend on http://localhost:8000.
 
 ## Walk route
 
-1. Select a stop count from 0 to 200 and press Set stops. Fill the name and paste a Google Maps location link or a latitude, longitude
-   pair in each row. Select Use pin and check the numbered map. Standard
+1. Select a stop count from 0 to 200 and press Set stops. Fill the name and choose either the visible latitude and longitude fields
+   or the Google Maps link field. Valid pin links automatically fill both
+   coordinates; check the numbered map before saving. The URL is optional,
+   and an unresolved URL does not block valid displayed coordinates. Standard
    coordinate search URLs and expanded place links with a single encoded pin
    are supported. Short share links must be opened manually; paste their full
    address-bar URL or copy the exact pin’s coordinates. Map viewport centers
-   and ambiguous locations are never guessed. Manual coordinates remain
-   available in each row. Pasted URLs are not sent to a server or saved; only
+   and ambiguous locations are never guessed. Both location methods remain visible in each row; changing a manual field
+   clears the pasted URL so the displayed coordinates are authoritative. Pasted URLs are not sent to a server or saved; only
    the confirmed coordinates are stored. New stops use the existing 30 m default trigger
    radius; existing hidden radius, icon, blurb and narration text are preserved.
 2. Reorder using the drag handle or arrow buttons. Remove stages archival.
