@@ -17,3 +17,5 @@ from app.models.notification import Notification
 from app.models.rate_limit_hit import RateLimitHit
 from app.models.consent_event import ConsentEvent
 from app.models.admin_audit_log import AdminAuditLog
+
+from app.models.tour_content_version import TourContentVersion

@@ -1,7 +1,7 @@
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,6 +11,9 @@ from app.dependencies import get_current_user, get_current_user_optional
 from app.models import Neighbourhood, Purchase, Stop, Tour, TourLike, TourRating, TourSession, User
 from app.schemas.tour import StopPreview, StopWithAudio, TourDetail, TourListItem, TourPackage
 from app.services.catalog import rating_stats, to_list_items
+from app.services.images import catalog_photo_url
+from app.services.content_versions import capture_current, get_manifest
+from app.routers.media import resolve_media_file
 
 router = APIRouter(prefix="/tours", tags=["tours"])
 
@@ -86,7 +89,7 @@ async def list_tours(
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_current_user_optional),
 ):
-    stmt = select(Tour).where(Tour.city == city, Tour.is_published.is_(True))
+    stmt = select(Tour).where(Tour.city == city, Tour.archived_at.is_(None), or_(Tour.is_published.is_(True), Tour.coming_soon.is_(True)))
 
     if q and q.strip():
         like = f"%{_escape_like(q.strip())}%"
@@ -152,11 +155,44 @@ async def featured_tours(
     """The "Featured walks" carousel on Explore."""
     result = await db.execute(
         select(Tour)
-        .where(Tour.city == city, Tour.is_published.is_(True), Tour.is_featured.is_(True))
+        .where(Tour.city == city, Tour.archived_at.is_(None), or_(Tour.is_published.is_(True), Tour.coming_soon.is_(True)), Tour.is_featured.is_(True))
         .order_by(Tour.created_at.desc(), Tour.id)
         .limit(limit)
     )
     return await to_list_items(db, current_user, result.scalars().unique().all())
+
+
+@router.get("/local-rehearsal", include_in_schema=False)
+async def local_rehearsal(response: Response, db: AsyncSession = Depends(get_db)):
+    """Explicitly opted-in development rehearsal; never purchases or writes history."""
+    name = settings.DEV_WALK_PREVIEW.strip()
+    if settings.ENVIRONMENT != "development" or not settings.MOCK_PAYMENTS or not name:
+        raise _api_error(404, "TOUR_NOT_FOUND", "Walk rehearsal is disabled.")
+    response.headers["Cache-Control"] = "no-store"
+    result = await db.execute(select(Tour).where(
+        func.lower(Tour.name) == name.lower(), Tour.archived_at.is_(None)
+    ).order_by(Tour.created_at.desc(), Tour.id))
+    tours = result.scalars().unique().all()
+    rehearsals = []
+    for tour in tours:
+        stops = (await db.execute(select(Stop).where(
+            Stop.tour_id == tour.id, Stop.archived_at.is_(None)
+        ).order_by(Stop.order_index))).scalars().all()
+        detail = TourDetail.model_validate(tour)
+        detail.cover_image = catalog_photo_url(tour.cover_image)
+        detail.gallery_images = [catalog_photo_url(photo) for photo in tour.gallery_images]
+        detail.stop_count = len(stops)
+        detail.stops_preview = [StopPreview.model_validate(stop) for stop in stops]
+        # Only expose saved locations and available audio, never draft narration text.
+        payload = []
+        for stop in stops:
+            filename = stop.audio_filename
+            audio = _signed_audio_url(filename) if filename and resolve_media_file(f"audio/{filename}") else None
+            payload.append({"id": stop.id, "name": stop.name, "lat": float(stop.lat),
+                            "lng": float(stop.lng), "trigger_radius_m": stop.trigger_radius_m,
+                            "audio_url": audio, "icon": stop.icon})
+        rehearsals.append({"detail": detail, "stops": payload, "route": tour.route_geojson})
+    return rehearsals
 
 
 @router.get("/{tour_id}", response_model=TourDetail)
@@ -166,14 +202,25 @@ async def get_tour(
     current_user: User | None = Depends(get_current_user_optional),
 ):
     tour = await db.get(Tour, tour_id)
-    if tour is None or not tour.is_published:
-        raise _api_error(status.HTTP_404_NOT_FOUND, "TOUR_NOT_FOUND", "Tour not found.")
-
+    if tour is None:
+        raise _api_error(404, "TOUR_NOT_FOUND", "Tour not found.")
+    if tour.archived_at is not None:
+        if current_user is None or not await _archive_entitled(db, tour.id, current_user.id):
+            raise _api_error(404, "TOUR_NOT_FOUND", "Tour not found.")
+    if not tour.is_published:
+        if tour.archived_at is not None or not tour.coming_soon:
+            raise _api_error(404, "TOUR_NOT_FOUND", "Tour not found.")
+        # An advertised draft exposes only catalogue metadata.
+        return TourDetail.model_validate(tour).model_copy(update={"status": "not_purchased", "start_point": None, "preview_audio_title": None,
+            "cover_image": catalog_photo_url(tour.cover_image),
+            "gallery_images": [catalog_photo_url(photo) for photo in tour.gallery_images]})
     status_ = await _user_status_for_tour(db, current_user, tour)
     like_count = await _like_count(db, tour.id)
     stops = (await db.execute(select(Stop).where(Stop.tour_id == tour.id, Stop.archived_at.is_(None)).order_by(Stop.order_index))).scalars().all()
 
     detail = TourDetail.model_validate(tour)
+    detail.cover_image = catalog_photo_url(tour.cover_image)
+    detail.gallery_images = [catalog_photo_url(photo) for photo in tour.gallery_images]
     detail.status = status_
     detail.like_count = like_count
     detail.stop_count = len(stops)
@@ -202,6 +249,15 @@ async def get_tour(
     return detail
 
 
+async def _archive_entitled(db, tour_id, user_id) -> bool:
+    purchased = await db.scalar(select(Purchase.id).where(Purchase.tour_id == tour_id,
+        Purchase.user_id == user_id, Purchase.status == "completed").limit(1))
+    if purchased is not None:
+        return True
+    return await db.scalar(select(TourSession.id).where(TourSession.tour_id == tour_id,
+        TourSession.user_id == user_id).limit(1)) is not None
+
+
 @router.get("/{tour_id}/package", response_model=TourPackage)
 async def get_tour_package(
     tour_id: uuid.UUID,
@@ -213,9 +269,15 @@ async def get_tour_package(
     Requires a completed purchase unless the tour is free. The device header
     is compared against the bound device_id to enforce the one-device-at-a-time
     business rule (Business Rules §3a)."""
-    tour = await db.get(Tour, tour_id)
+    result = await db.execute(select(Tour).where(Tour.id == tour_id)
+                              .with_for_update(read=True, of=Tour)
+                              .execution_options(populate_existing=True))
+    tour = result.unique().scalar_one_or_none()
     if tour is None or not tour.is_published:
         raise _api_error(status.HTTP_404_NOT_FOUND, "TOUR_NOT_FOUND", "Tour not found.")
+
+    if tour.archived_at is not None and not await _archive_entitled(db, tour.id, current_user.id):
+        raise _api_error(404, "TOUR_NOT_FOUND", "Tour not found.")
 
     if not tour.is_free:
         result = await db.execute(
@@ -240,30 +302,24 @@ async def get_tour_package(
                 _BOUND_TO_OTHER_DEVICE_MSG,
             )
 
-    stops_result = await db.execute(select(Stop).where(Stop.tour_id == tour.id, Stop.archived_at.is_(None)).order_by(Stop.order_index))
-    stops = stops_result.scalars().all()
-
+    # An opted-in in-progress session must keep its exact route and stop order.
+    # Legacy clients/sessions continue to use the current catalogue version.
+    pinned = (await db.execute(select(TourSession.content_version).where(
+        TourSession.user_id == current_user.id, TourSession.tour_id == tour.id,
+        TourSession.completed.is_(False),
+    ).order_by(TourSession.started_at.desc(), TourSession.id.desc()).limit(1))).scalar_one_or_none()
+    version = pinned if pinned is not None else tour.content_version
+    manifest = await get_manifest(db, tour.id, pinned) if pinned is not None else await capture_current(db, tour)
     stop_payload = [
-        StopWithAudio(
-            id=stop.id,
-            order_index=stop.order_index,
-            name=stop.name,
-            narrative_text=stop.narrative_text,
-            blurb=stop.blurb,
-            icon=stop.icon,
-            lat=float(stop.lat),
-            lng=float(stop.lng),
-            trigger_radius_m=stop.trigger_radius_m,
-            audio_url=_signed_audio_url(stop.audio_filename),
-        )
-        for stop in stops
+        StopWithAudio(**{k: v for k, v in stop.items() if k != "audio_filename"},
+                      audio_url=_signed_audio_url(stop["audio_filename"]))
+        for stop in manifest["stops"]
     ]
-
     return TourPackage(
-        content_version=tour.content_version,
-        route=tour.route_geojson,
+        content_version=version,
+        route=manifest["route"],
         tour_id=tour.id,
-        name=tour.name,
+        name=manifest["name"],
         stops=stop_payload,
         signed_url_expires_in=settings.SIGNED_URL_EXPIRE_SECONDS,
     )

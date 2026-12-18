@@ -18,8 +18,11 @@ def fake_router(route):
     route.fulfill(status=200, content_type='application/json', headers={'access-control-allow-origin': '*'},
                   body=json.dumps({'routes': [{'distance': 1500, 'geometry': {'coordinates': line}}]}))
 def sessions():
-    # DB login is configurable so the test runs on any machine; defaults are the original dev values.
-    env = {'PGPASSWORD': os.environ.get('E2E_PGPASSWORD', 'ethnodb26'), 'PATH': '/usr/bin:/bin'}
+    # Supply test database credentials explicitly via E2E_PGPASSWORD,
+    # PGPASSWORD, or the local PostgreSQL password file; no embedded password.
+    env = os.environ.copy()
+    if os.environ.get('E2E_PGPASSWORD'):
+        env['PGPASSWORD'] = os.environ['E2E_PGPASSWORD']
     out = subprocess.run(['psql', '-h', os.environ.get('E2E_PGHOST', 'localhost'), '-p', os.environ.get('E2E_PGPORT', '5433'),
         '-U', os.environ.get('E2E_PGUSER', 'ethnowalk_user'), os.environ.get('E2E_PGDB', 'nob_dev'), '-At', '-c',
         f"select count(*) from tour_sessions s join users u on u.id=s.user_id where u.email='{email}'"],
@@ -33,17 +36,17 @@ with sync_playwright() as p:
     pg = ctx.new_page(); pg.on('pageerror', lambda e: print('PAGEERR', str(e)[:200]))
     pg.route('https://routing.openstreetmap.de/**', fake_router)
     pg.goto('http://localhost:5173/'); pg.wait_for_selector('text=Loading walks…', state='detached', timeout=15000)
-    pg.wait_for_timeout(6000); pg.click("text=Yes, I've got 'em all!"); pg.wait_for_timeout(2200)
+    pg.get_by_role("button", name="Next", exact=True).click(timeout=15000); pg.get_by_role("button", name="Yes, I've got 'em all!", exact=True).click()
     ok('first visit: intro leads to the Welcome screen with a Sign in option', pg.is_visible('text=I already have an account'))
     pg.click('text=Create an account'); pg.wait_for_timeout(900)
     pg.fill('input[autocomplete=name]', 'Gate Tester'); pg.fill('input[type=email]', email)
     pw = pg.query_selector_all('input[autocomplete=new-password]'); pw[0].fill('correct-horse-1'); pw[1].fill('correct-horse-1')
-    pg.check('#consentTos'); pg.click('text=Create account → Enable location'); pg.wait_for_timeout(1500); pg.click('text=Not now'); pg.wait_for_timeout(1000)
-    pg.click('text=Search walks'); pg.wait_for_timeout(1200); pg.click('text=Gandhi Bazaar Book Lanes'); pg.wait_for_timeout(1000)
+    pg.check('#consentTos'); pg.get_by_role('button', name='Create account', exact=True).click(); pg.wait_for_timeout(1500); pg.click('text=Not now'); pg.wait_for_timeout(1000)
+    pg.click('text=Search walks'); pg.wait_for_timeout(1200); pg.locator('.explore-card').filter(has_text='Basavanagudi').click(); pg.wait_for_timeout(1000)
     pg.evaluate("document.querySelector('.screen').scrollTo(0, 400)"); pg.wait_for_timeout(500)
     pg.click('.detail-sticky-bar .bookbtn'); pg.wait_for_timeout(900); pg.click('.sheet .bookbtn'); pg.wait_for_timeout(700)
     pg.click('.pay-btn'); pg.wait_for_timeout(2500)
-    pg.click('text=Take me to the start'); pg.wait_for_timeout(600); pg.click('text=Begin walk')
+    pg.click('text=Take me to the start')
     pg.wait_for_selector('text=HEAD TO THE STARTING POINT', timeout=20000)
     ok('far away: shows the way to the start', True)
     ok('far away: no Start walk button', not pg.is_visible('button:has-text("Start walk")'))
@@ -65,10 +68,12 @@ with sync_playwright() as p:
     pg.wait_for_timeout(2500)
     ok('whole-tour route requested for the walk map', len(hits) >= 2)
     pg.screenshot(path='/tmp/gate_walk.png')
-    # returning visitor: logged out device lands on Welcome, not on the intro
+    # returning signed-out visitor can replay the introduction and reach both account options
     ctx2 = br.new_context(**p.devices['Pixel 7']); pg2 = ctx2.new_page()
     pg2.goto('http://localhost:5173/'); pg2.evaluate("localStorage.setItem('nob.seenIntro','1')"); pg2.reload()
-    pg2.wait_for_selector('text=Loading walks…', state='detached', timeout=15000); pg2.wait_for_timeout(1500)
+    pg2.get_by_role('button', name='Next', exact=True).click(timeout=15000)
+    pg2.get_by_role('button', name="Yes, I've got 'em all!", exact=True).click()
+    pg2.get_by_role('button', name='Create an account', exact=True).wait_for()
     ok('returning visitor sees Welcome with Sign in', pg2.is_visible('text=I already have an account'))
     pg2.click('text=I already have an account'); pg2.wait_for_timeout(800)
     ok('Sign in page opens', pg2.is_visible('text=Welcome back.'))

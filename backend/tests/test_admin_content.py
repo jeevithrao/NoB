@@ -35,25 +35,45 @@ def _mp3(name="n.mp3", data=FAKE_MP3):
 # ------------------------------------------------------------------ the guard covers every admin route
 
 
-def _admin_routes():
-    from app.main import app
+def _admin_route_templates():
+    # The router's own registrations remain inspectable even in FastAPI versions
+    # that lazily include routers in app.routes. Do not use private internals.
+    from app.routers.admin import router
 
-    out = []
-    for route in app.routes:
-        path = getattr(route, "path", "")
-        if path.startswith("/admin"):
-            for method in route.methods - {"HEAD", "OPTIONS"}:
-                out.append((method, re.sub(r"\{[^}]+\}", str(uuid.uuid4()), path)))
-    return sorted(out)
+    return {
+        (method, route.path)
+        for route in router.routes
+        for method in (getattr(route, "methods", set()) or set()) - {"HEAD", "OPTIONS"}
+        if getattr(route, "path", "").startswith("/admin/")
+    }
+
+
+def _admin_routes():
+    return sorted(
+        (method, re.sub(r"\{[^}]+\}", str(uuid.uuid4()), path))
+        for method, path in _admin_route_templates()
+    )
 
 
 def test_route_discovery_finds_the_admin_surface():
-    assert len(_admin_routes()) >= 15  # guards against the discovery silently matching nothing
+    from app.main import app
+
+    registered = _admin_route_templates()
+    documented = {
+        (method.upper(), path)
+        for path, operations in app.openapi()["paths"].items()
+        if path.startswith("/admin/")
+        for method in operations
+        if method in {"get", "post", "put", "patch", "delete", "trace"}
+    }
+    assert len(registered) >= 20
+    assert registered == documented, (registered - documented, documented - registered)
+    assert len(_admin_routes()) == len(registered)
 
 
 @pytest.mark.parametrize("method,path", _admin_routes())
 async def test_every_admin_route_rejects_anonymous_and_normal_users(client, method, path):
-    """New routes are covered automatically: this walks the real route table."""
+    """Exercise each registered admin operation through the actual HTTP app."""
     assert (await client.request(method, path)).status_code == 401
     user = await signup(client)
     resp = await client.request(method, path, headers=auth(user["access_token"]))

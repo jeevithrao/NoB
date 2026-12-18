@@ -34,7 +34,7 @@ with sync_playwright() as p:
     ok('after accepting, the app opens Home', True)
     me = json.load(urllib.request.urlopen(urllib.request.Request(API + '/me', headers={'authorization': 'Bearer ' + tokens['access_token']})))
     ok('server recorded it (consent_required is now false)', me['consent_required'] is False and me['privacy_version'])
-    pg.reload(); pg.wait_for_selector('text=Loading walks…', state='detached', timeout=15000); pg.wait_for_timeout(1500)
+    pg.reload(); pg.wait_for_selector('text=Search walks', timeout=15000)
     ok('reload: not asked again', pg.is_visible('text=Search walks') and not pg.is_visible('text=One last step'))
     br.close()
 

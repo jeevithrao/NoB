@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Purchase, Tour, TourLike, TourRating, TourSession, User
 from app.schemas.tour import TourListItem
+from app.services.images import catalog_photo_url
 
 
 async def rating_stats(db: AsyncSession, tour_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, tuple[float, int]]:
@@ -26,7 +27,7 @@ async def rating_stats(db: AsyncSession, tour_ids: Sequence[uuid.UUID]) -> dict[
 
 def status_for(tour: Tour, *, owned: bool, latest_session: TourSession | None, signed_in: bool) -> str:
     """not_purchased | purchased | in_progress | completed_locked (Feature Spec 1)."""
-    if not tour.is_free and not (signed_in and owned):
+    if not tour.is_published or (not tour.is_free and not (signed_in and owned)):
         return "not_purchased"
     if latest_session is None:
         return "purchased"
@@ -75,6 +76,7 @@ async def to_list_items(db: AsyncSession, user: User | None, tours: Sequence[Tou
     items = []
     for tour in tours:
         item = TourListItem.model_validate(tour)
+        item.cover_image = catalog_photo_url(tour.cover_image)
         item.status = status_for(
             tour, owned=tour.id in owned, latest_session=latest.get(tour.id), signed_in=user is not None
         )

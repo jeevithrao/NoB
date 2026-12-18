@@ -1,0 +1,120 @@
+name: bengaluru-map-candidate
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/bengaluru-map-candidate.yml'
+      - 'scripts/build_bengaluru_map.py'
+      - 'scripts/test_build_bengaluru_map.py'
+      - 'frontend/src/offline-map-*.js'
+      - 'frontend/tests/offline-map-*.test.js'
+      - 'frontend/e2e/offline_map_storage.py'
+      - 'frontend/e2e/offline_map_renderer.py'
+      - 'frontend/e2e/offline_map_settings.py'
+      - 'frontend/src/OfflineMapSettings.jsx'
+      - 'frontend/package*.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bengaluru-map-candidate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate map-build logic
+        run: python scripts/test_build_bengaluru_map.py
+      - name: Extract licensed pilot and verify real vector tiles
+        run: python scripts/build_bengaluru_map.py --output map-release
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify generated manifest against actual frontend contract
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs'
+          import {createHash} from 'node:crypto'
+          import {validateMapManifest} from './frontend/src/offline-map-contract.js'
+          const manifest=validateMapManifest(JSON.parse(readFileSync('map-release/maps/bengaluru/manifest.json','utf8')))
+          const blob=readFileSync('map-release'+manifest.path)
+          if(blob.length!==manifest.bytes||createHash('sha256').update(blob).digest('hex')!==manifest.sha256)throw Error('Archive integrity mismatch')
+          console.log('PASS: actual archive and frontend manifest contract')
+          JS
+      - name: Actual archive browser storage regression
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+          mkdir -p map-release/src
+          cp frontend/src/offline-map-contract.js frontend/src/offline-map-store.js map-release/src/
+          printf '<!doctype html><title>NoB offline map storage test</title>' > map-release/index.html
+          python -m http.server 4179 --bind 127.0.0.1 --directory map-release > /tmp/map-storage-server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; rm -rf map-release/src map-release/index.html' EXIT
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:4179/ >/dev/null && break; sleep 1; done
+          python frontend/e2e/offline_map_storage.py
+      - name: Build and render the actual local vector archive
+        run: |
+          npm ci --prefix frontend
+          cd frontend
+          cat > map-renderer-test.html <<'HTML'
+          <!doctype html><html><head><meta charset="utf-8"></head><body><div id="map" style="width:360px;height:480px"></div><script type="module" src="/src/map-renderer-test.js"></script></body></html>
+          HTML
+          cat > src/map-renderer-test.js <<'JS'
+          import {downloadOfflineMap,getOfflineMap} from './offline-map-store.js'
+          import {createOfflineRenderer} from './offline-map-renderer.js'
+          const stops=[{coords:[12.9774,77.5951]},{coords:[12.9788,77.594]}]
+          const route={type:'LineString',coordinates:[[77.5951,12.9774],[77.5946,12.9781],[77.594,12.9788]]}
+          try {
+            await downloadOfflineMap()
+            const release=await getOfflineMap({points:stops.map(s=>s.coords)})
+            window.renderer=createOfflineRenderer({container:document.getElementById('map'),release,stops,route,cur:0,user:stops[0].coords,reduced:true,onReady:()=>window.ready=true,onFailure:e=>{window.failureReason=String(e?.message||e);window.failed=true;console.error(e)}})
+          } catch(e) { window.initError=String(e?.stack||e);console.error(e);throw e }
+          JS
+          cat > map-renderer-test.config.mjs <<'JS'
+          import {defineConfig} from 'vite'
+          export default defineConfig({build:{outDir:'map-renderer-dist',target:'esnext',rollupOptions:{input:'map-renderer-test.html'}}})
+          JS
+          npx --no-install vite build --config map-renderer-test.config.mjs
+          cp -r ../map-release/maps map-renderer-dist/
+          python -m http.server 4180 --bind 127.0.0.1 --directory map-renderer-dist > /tmp/map-renderer-server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:4180/map-renderer-test.html >/dev/null && break; sleep 1; done
+          python e2e/offline_map_renderer.py
+      - name: Test offline map Settings with actual archive
+        run: |
+          cd frontend
+          cat > map-settings-test.html <<'HTML'
+          <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div><script type="module" src="/src/map-settings-test.jsx"></script></body></html>
+          HTML
+          cat > src/map-settings-test.jsx <<'JS'
+          import React from 'react'
+          import {createRoot} from 'react-dom/client'
+          import OfflineMapSettings from './OfflineMapSettings.jsx'
+          import './styles.css'
+          createRoot(document.getElementById('root')).render(<OfflineMapSettings/>)
+          JS
+          cat > map-settings-test.config.mjs <<'JS'
+          import {defineConfig} from 'vite'
+          import react from '@vitejs/plugin-react'
+          export default defineConfig({plugins:[react()],build:{outDir:'map-settings-dist',rollupOptions:{input:'map-settings-test.html'}}})
+          JS
+          npx --no-install vite build --config map-settings-test.config.mjs
+          cp -r ../map-release/maps map-settings-dist/
+          python -m http.server 4181 --bind 127.0.0.1 --directory map-settings-dist > /tmp/map-settings-server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:4181/map-settings-test.html >/dev/null && break; sleep 1; done
+          python e2e/offline_map_settings.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bengaluru-pilot-map
+          path: map-release/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0

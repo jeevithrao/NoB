@@ -6,6 +6,7 @@ from decimal import Decimal
 from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.common import ORMBase
+from app.schemas.tour import Difficulty
 
 MAX_ROUTE_POINTS = 5000
 
@@ -72,10 +73,26 @@ class AdminTourSummary(ORMBase):
     price_paise: int
     updated_at: datetime | None = None
     stop_count: int = 0
+    archived_at: datetime | None = None
+    coming_soon: bool = False
 
 
 class AdminTourFull(AdminTourSummary):
     description: str | None = None
+    neighbourhood_id: uuid.UUID | None = None
+    duration_min: int | None = None
+    distance_km: float | None = None
+    is_free: bool = False
+    is_featured: bool = False
+    theme: str | None = None
+    difficulty: Difficulty | None = None
+    start_point: str | None = None
+    cover_image: str | None = None
+    gallery_images: list[str] = []
+    draft_editable: bool = False
+    recommended_windows: list[str] = []
+    timing_note: str | None = None
+    languages: list[str] = []
     route: dict | None = None
     stops: list[AdminStopOut] = []
     problems: list[str] = []  # what still blocks publishing

@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import re
 import uuid
 
 import httpx
@@ -52,7 +53,7 @@ def _hmac_hex(secret: str, message: bytes) -> str:
 
 def verify_checkout_signature(order_id: str, payment_id: str, signature: str) -> bool:
     """Razorpay Checkout returns signature = HMAC_SHA256(order_id|payment_id, key_secret)."""
-    if not settings.RAZORPAY_KEY_SECRET or not signature:
+    if not settings.RAZORPAY_KEY_SECRET or not isinstance(signature, str) or not re.fullmatch(r'[0-9a-f]{64}', signature):
         return False
     expected = _hmac_hex(settings.RAZORPAY_KEY_SECRET, f"{order_id}|{payment_id}".encode())
     return hmac.compare_digest(expected, signature)
@@ -60,7 +61,7 @@ def verify_checkout_signature(order_id: str, payment_id: str, signature: str) ->
 
 def verify_webhook_signature(raw_body: bytes, signature: str | None) -> bool:
     """Webhooks carry X-Razorpay-Signature = HMAC_SHA256(raw body, webhook secret)."""
-    if not settings.RAZORPAY_WEBHOOK_SECRET or not signature:
+    if not settings.RAZORPAY_WEBHOOK_SECRET or not isinstance(signature, str) or not re.fullmatch(r'[0-9a-f]{64}', signature):
         return False
     expected = _hmac_hex(settings.RAZORPAY_WEBHOOK_SECRET, raw_body)
     return hmac.compare_digest(expected, signature)
@@ -82,7 +83,10 @@ async def create_order(purchase: Purchase) -> str:
                 },
             )
         resp.raise_for_status()
-        return resp.json()["id"]
+        order = resp.json()
+        if not isinstance(order, dict) or not isinstance(order.get("id"), str) or not order["id"]:
+            raise ValueError("Invalid order response")
+        return order["id"]
     except (httpx.HTTPError, KeyError, ValueError) as exc:
         logger.error("Razorpay order creation failed for purchase %s: %s", purchase.id, exc)
         raise GatewayError("Could not create the payment order.") from exc
@@ -94,7 +98,12 @@ async def fetch_captured_payment(order_id: str) -> dict | None:
         async with _client() as client:
             resp = await client.get(f"/orders/{order_id}/payments")
         resp.raise_for_status()
-        for item in resp.json().get("items", []):
+        body = resp.json()
+        if not isinstance(body, dict) or not isinstance(body.get("items"), list):
+            raise ValueError("Invalid payment response")
+        for item in body["items"]:
+            if not isinstance(item, dict):
+                raise ValueError("Invalid payment entity")
             if item.get("status") == "captured":
                 return item
         return None
@@ -103,15 +112,50 @@ async def fetch_captured_payment(order_id: str) -> dict | None:
         raise GatewayError("Could not check the payment status.") from exc
 
 
-async def refund_payment(payment_id: str, amount_paise: int) -> None:
+async def refund_payment(payment_id: str, amount_paise: int) -> str:
     """Issue a full refund of a captured payment."""
     try:
         async with _client() as client:
             resp = await client.post(f"/payments/{payment_id}/refund", json={"amount": amount_paise})
         resp.raise_for_status()
-    except httpx.HTTPError as exc:
+        refund = resp.json()
+        if (
+            not isinstance(refund, dict)
+            or not isinstance(refund.get("id"), str)
+            or not refund["id"]
+            or refund.get("payment_id") != payment_id
+            or type(refund.get("amount")) is not int
+            or refund["amount"] != amount_paise
+            or refund.get("status") != "processed"
+        ):
+            raise ValueError("Refund not confirmed as processed")
+        return refund["id"]
+    except (httpx.HTTPError, ValueError) as exc:
         logger.error("Razorpay refund failed for payment %s: %s", payment_id, exc)
-        raise GatewayError("The refund could not be processed. Please try again.") from exc
+        raise GatewayError("Refund outcome could not be confirmed. Contact support before retrying.") from exc
+
+
+async def find_processed_refund(payment_id: str, amount_paise: int) -> str | None:
+    """Read provider evidence without issuing another refund."""
+    try:
+        async with _client() as client:
+            resp = await client.get(f"/payments/{payment_id}/refunds")
+        resp.raise_for_status()
+        body = resp.json()
+        if not isinstance(body, dict) or not isinstance(body.get("items"), list):
+            raise ValueError("Invalid refund collection")
+        matches = [
+            item["id"] for item in body["items"]
+            if isinstance(item, dict)
+            and isinstance(item.get("id"), str) and item["id"]
+            and item.get("payment_id") == payment_id
+            and type(item.get("amount")) is int
+            and item["amount"] == amount_paise
+            and item.get("status") == "processed"
+        ]
+        return matches[0] if len(matches) == 1 else None
+    except (httpx.HTTPError, ValueError) as exc:
+        raise GatewayError("Refund outcome could not be confirmed.") from exc
 
 
 def checkout_config(purchase: Purchase) -> dict:
@@ -155,7 +199,7 @@ async def apply_payment_result(
         return "ignored"  # a late event must not resurrect a refunded purchase
 
     if succeeded:
-        if amount_paise is not None and amount_paise != purchase.amount_paise:
+        if type(amount_paise) is not int or amount_paise != purchase.amount_paise:
             logger.error(
                 "Amount mismatch on purchase %s: paid %s, expected %s; NOT completing",
                 purchase.id, amount_paise, purchase.amount_paise,

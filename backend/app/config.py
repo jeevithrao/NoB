@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     # real gateway — lets us build/test the whole purchase -> download -> walk
     # flow before Razorpay/Stripe keys exist.
     MOCK_PAYMENTS: bool = True
+    # Exact local rehearsal walk name; empty disables the endpoint entirely.
+    DEV_WALK_PREVIEW: str = ""
     RAZORPAY_KEY_ID: str | None = None
     RAZORPAY_KEY_SECRET: str | None = None
     RAZORPAY_WEBHOOK_SECRET: str | None = None
@@ -122,6 +124,8 @@ class Settings(BaseSettings):
             raise ValueError(
                 "MOCK_PAYMENTS=false requires RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET"
             )
+        if self.DEV_WALK_PREVIEW and (self.ENVIRONMENT != "development" or not self.MOCK_PAYMENTS):
+            raise ValueError("DEV_WALK_PREVIEW requires development and mock payments")
         if self.ENVIRONMENT == "development":
             return self
         problems: list[str] = []

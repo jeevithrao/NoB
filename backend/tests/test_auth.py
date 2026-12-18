@@ -135,3 +135,53 @@ async def test_expired_access_token_is_reported_as_expired(client, monkeypatch):
     user = await signup(client)
     resp = await client.get("/auth/me", headers=auth(user["access_token"]))
     assert resp.status_code == 401 and resp.json()["error"]["code"] == "TOKEN_EXPIRED"
+
+
+async def test_admin_login_rejects_walker_without_invalidating_session(client):
+    walker = await signup(client)
+    denied = await client.post(
+        "/auth/admin/login",
+        json={"email": walker["email"], "password": walker["password"], "device_identifier": new_device()},
+    )
+    assert denied.status_code == 403
+    assert denied.json()["error"]["code"] == "ADMIN_REQUIRED"
+    assert (await client.get("/auth/me", headers=auth(walker["access_token"]))).status_code == 200
+    from sqlalchemy import select
+    from app.models import UserLoginSession
+
+    async with client.session_factory() as db:
+        sessions = (await db.execute(select(UserLoginSession))).scalars().all()
+        assert len(sessions) == 1 and sessions[0].is_active
+
+
+async def test_admin_login_invalid_credentials_match_unknown_account(client):
+    walker = await signup(client)
+    async def attempt(email):
+        return await client.post("/auth/admin/login", json={
+            "email": email, "password": "wrong-password", "device_identifier": new_device()
+        })
+    wrong = await attempt(walker["email"])
+    unknown = await attempt(new_email())
+    assert wrong.status_code == unknown.status_code == 401
+    assert wrong.json() == unknown.json()
+
+
+async def test_admin_login_success_and_server_role_guard(client):
+    import uuid
+    from app.models import User
+
+    account = await signup(client)
+    async with client.session_factory() as db:
+        user = await db.get(User, uuid.UUID(account["user"]["id"]))
+        user.role = "admin"
+        await db.commit()
+    result = await client.post("/auth/admin/login", json={
+        "email": account["email"], "password": account["password"], "device_identifier": new_device()
+    })
+    assert result.status_code == 200, result.text
+    assert result.json()["user"]["role"] == "admin"
+    headers = auth(result.json()["access_token"])
+    assert (await client.get("/admin/tours", headers=headers)).status_code == 200
+    assert (await client.get("/auth/me", headers=auth(account["access_token"]))).status_code == 401
+    assert (await client.post("/auth/logout", headers=headers)).status_code == 204
+    assert (await client.get("/admin/tours", headers=headers)).status_code == 401

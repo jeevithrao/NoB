@@ -3,6 +3,7 @@
 Endpoints:
   POST /auth/signup          — email/password registration
   POST /auth/login           — email/password login
+  POST /auth/admin/login     — admin-only email/password login
   POST /auth/google          — Google Sign-In (Phase 2)
   POST /auth/request-otp     — request a 6-digit email OTP (Phase 2)
   POST /auth/verify-otp      — verify OTP and get tokens (Phase 2)
@@ -47,7 +48,7 @@ from app.schemas.auth import (
 )
 from app.schemas.user import UserOut
 from app.services import otp as otp_service
-from app.services.email import send_otp_email, send_password_reset_email
+from app.services.email import EmailDeliveryError, send_otp_email, send_password_reset_email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -135,6 +136,22 @@ async def login(body: LoginRequest, request: Request, db: AsyncSession = Depends
     if user is None or not verify_password(body.password, user.password_hash):
         raise _api_error(status.HTTP_401_UNAUTHORIZED, "INVALID_CREDENTIALS", "Incorrect email or password.")
 
+    return await _issue_tokens(db, user, body.device_identifier)
+
+
+
+@router.post("/admin/login", response_model=TokenResponse)
+async def admin_login(body: LoginRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    """Reject non-admin accounts before issuing tokens or invalidating sessions."""
+    email = body.email.strip().lower()
+    # Share the normal login throttle: the new route must not double the guess budget.
+    await _throttle(request, "login", email)
+    result = await db.execute(select(User).where(func.lower(User.email) == email))
+    user = result.scalar_one_or_none()
+    if user is None or not verify_password(body.password, user.password_hash):
+        raise _api_error(status.HTTP_401_UNAUTHORIZED, "INVALID_CREDENTIALS", "Incorrect email or password.")
+    if user.role != "admin":
+        raise _api_error(status.HTTP_403_FORBIDDEN, "ADMIN_REQUIRED", "Admin role required.")
     return await _issue_tokens(db, user, body.device_identifier)
 
 
@@ -228,7 +245,10 @@ async def request_otp(body: OtpRequestBody, request: Request, db: AsyncSession =
     except otp_service.OtpError as exc:
         raise _otp_http_error(exc)
 
-    await send_otp_email(email, raw_otp, settings.OTP_TTL_SECONDS // 60)
+    try:
+        await send_otp_email(email, raw_otp, settings.OTP_TTL_SECONDS // 60)
+    except EmailDeliveryError:
+        logger.warning("Sign-in email delivery unavailable")
 
     response: dict[str, str] = {"message": "If that email can receive codes, a code is on its way."}
     if settings.ENVIRONMENT == "development" and settings.EXPOSE_DEV_OTP:
@@ -286,7 +306,11 @@ async def forgot_password(body: ForgotPasswordRequest, request: Request, db: Asy
         await db.execute(select(User.id).where(func.lower(User.email) == email, User.deleted_at.is_(None)))
     ).first()
     if exists is not None:
-        await send_password_reset_email(email, raw_code, settings.OTP_TTL_SECONDS // 60)
+        try:
+            await send_password_reset_email(email, raw_code, settings.OTP_TTL_SECONDS // 60)
+        except EmailDeliveryError:
+            # Keep the public response identical for known and unknown accounts.
+            logger.warning("Password reset email delivery unavailable")
 
     response: dict[str, str] = {"message": "If that email has an account, a reset code is on its way."}
     if settings.ENVIRONMENT == "development" and settings.EXPOSE_DEV_OTP:

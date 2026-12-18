@@ -73,6 +73,7 @@ async def test_real_payment_confirms_once_even_if_verified_twice(client, razorpa
         "razorpay_payment_id": "pay_1",
         "razorpay_signature": checkout_signature(body["gateway_order_id"], "pay_1"),
     }
+    razorpay.payments_by_order[body["gateway_order_id"]] = [{"id": "pay_1", "order_id": body["gateway_order_id"], "status": "captured", "currency": "INR", "amount": 19900}]
     for _ in range(2):
         assert (await client.post(f"/purchases/{body['purchase_id']}/verify", json=payload, headers=auth(tok))).status_code == 200
     assert len((await _list(client, tok))["items"]) == 1

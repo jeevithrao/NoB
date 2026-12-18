@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import Integer, Boolean, CheckConstraint, DateTime, ForeignKey, Index, func
+from sqlalchemy import Integer, Boolean, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.dialects.postgresql import UUID
 from app.database import Base
@@ -20,6 +20,9 @@ class TourSession(Base):
             postgresql_where="completed = true",
         ),
         CheckConstraint("stops_visited >= 0", name="ck_tour_sessions_stops_visited_non_negative"),
+        ForeignKeyConstraint(["tour_id", "content_version"],
+                             ["tour_content_versions.tour_id", "tour_content_versions.content_version"],
+                             name="fk_tour_sessions_content_version"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -34,6 +37,8 @@ class TourSession(Base):
     purchase_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("purchases.id", ondelete="SET NULL"), index=True
     )
+    # Null means a pre-versioning/legacy session: do not guess its original manifest.
+    content_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     stops_visited: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     completed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_resumable: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

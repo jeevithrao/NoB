@@ -1,0 +1,6 @@
+# Local rehearsal only. Add to the EXISTING local compose project.
+# Never use on a public/cloud deployment or an unprotected tunnel.
+services:
+  backend:
+    environment:
+      DEV_WALK_PREVIEW: Basavanagudi
