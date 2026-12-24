@@ -1866,6 +1866,112 @@
         "title": "PurchaseOut",
         "type": "object"
       },
+      "QuestAttempt": {
+        "additionalProperties": false,
+        "properties": {
+          "acknowledged": {
+            "default": false,
+            "title": "Acknowledged",
+            "type": "boolean"
+          },
+          "action": {
+            "enum": [
+              "complete",
+              "skip"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "choice_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choice Index"
+          },
+          "content_version": {
+            "minimum": 1.0,
+            "title": "Content Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action",
+          "content_version"
+        ],
+        "title": "QuestAttempt",
+        "type": "object"
+      },
+      "QuestAttemptResult": {
+        "properties": {
+          "outcome": {
+            "enum": [
+              "completed",
+              "skipped",
+              "incorrect"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/QuestStampProgress"
+          },
+          "quest_id": {
+            "format": "uuid",
+            "title": "Quest Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "quest_id",
+          "outcome",
+          "progress"
+        ],
+        "title": "QuestAttemptResult",
+        "type": "object"
+      },
+      "QuestStampProgress": {
+        "properties": {
+          "completed": {
+            "title": "Completed",
+            "type": "integer"
+          },
+          "revealed_quest_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Revealed Quest Ids",
+            "type": "array"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "stamp_unlocked": {
+            "title": "Stamp Unlocked",
+            "type": "boolean"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "completed",
+          "skipped",
+          "revealed_quest_ids",
+          "stamp_unlocked"
+        ],
+        "title": "QuestStampProgress",
+        "type": "object"
+      },
       "RatingIn": {
         "properties": {
           "rating": {
@@ -2203,6 +2309,49 @@
           "occurred_at"
         ],
         "title": "SessionEventIn",
+        "type": "object"
+      },
+      "SessionQuests": {
+        "properties": {
+          "content_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Version"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/QuestStampProgress"
+          },
+          "quests": {
+            "items": {
+              "$ref": "#/components/schemas/WalkerQuest"
+            },
+            "title": "Quests",
+            "type": "array"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "content_version",
+          "locked",
+          "quests",
+          "progress"
+        ],
+        "title": "SessionQuests",
         "type": "object"
       },
       "SessionSummary": {
@@ -4088,6 +4237,89 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "WalkerQuest": {
+        "properties": {
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "completion_supported": {
+            "title": "Completion Supported",
+            "type": "boolean"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "quiz",
+              "observation",
+              "reflection",
+              "photo",
+              "historical_photo"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "completed",
+                  "skipped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "stop_id": {
+            "format": "uuid",
+            "title": "Stop Id",
+            "type": "string"
+          },
+          "stop_visited": {
+            "title": "Stop Visited",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "stop_id",
+          "kind",
+          "prompt",
+          "hint",
+          "choices",
+          "outcome",
+          "stop_visited",
+          "completion_supported"
+        ],
+        "title": "WalkerQuest",
         "type": "object"
       }
     },
@@ -7708,6 +7940,124 @@
         "summary": "Submit Events Batch",
         "tags": [
           "sessions"
+        ]
+      }
+    },
+    "/sessions/{session_id}/quests": {
+      "get": {
+        "description": "Read a session's safe quest definitions and current stamp progress.",
+        "operationId": "get_session_quests_sessions__session_id__quests_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionQuests"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Session Quests",
+        "tags": [
+          "quests"
+        ]
+      }
+    },
+    "/sessions/{session_id}/quests/{quest_id}/attempt": {
+      "post": {
+        "description": "Validate one quest attempt; completed pieces never regress on retries.",
+        "operationId": "attempt_session_quest_sessions__session_id__quests__quest_id__attempt_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "quest_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quest Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestAttempt"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestAttemptResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Attempt Session Quest",
+        "tags": [
+          "quests"
         ]
       }
     },

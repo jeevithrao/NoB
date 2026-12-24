@@ -8,12 +8,12 @@
 - Quiz answers are checked server-side. Observation/reflection are self-attested; they do not prove physical presence.
 - Skipping is permitted and does not reveal a piece. An empty quest list never unlocks a stamp.
 - Photo and historical-photo definitions are supported, but submissions fail closed until private uploads are implemented.
-- No public endpoints, admin editor, user interface, photo uploads, or changes to the existing passport are activated yet.
+- Authenticated walker quest endpoints are implemented. Admin editor, walker UI, photo uploads and existing passport integration remain pending.
 
 ## Next slices
 
 1. Admin draft editor: tour-row lock, draft version guard, active-stop validation, audit log, publication checks; stop archives must resolve attached quests explicitly.
-2. Authenticated walker API: session ownership, entitlement/device binding, pinned-version check, stop eligibility, idempotent outcome writes under session lock. Return only safe quest projections. Wrong answers retry; skipped quests can be completed later; never downgrade completion.
+2. Authenticated walker API (implemented; CI verification pending): session ownership, entitlement/device binding, pinned-version check, stop eligibility and idempotent outcome writes under session lock. Only safe quest projections are returned. Wrong answers retry; skipped quests can be completed before walk closure; completion never downgrades.
 3. Walker UI and offline queue: completion independent of tour playback, accessible skip/hints, per-quest stamp pieces and resume after reload. Quiz validation happens on sync, not by exposing answer keys offline.
 4. Stamp art and postcard export: original commissioned/licensed assets, actual or clearly estimated distance and duration, preview and explicit share confirmation.
 5. Photo upload: separate private storage, explicit upload/share consent, EXIF removal, size/type validation, ownership checks and deletion. Historical references need provenance and display/reuse rights.
@@ -28,3 +28,14 @@ Old tours have zero quests and existing manifests are never rewritten. Legacy se
 Local pure rules: from repository root, run
 `PYTHONPATH=backend python -m unittest discover -s backend/tests -p test_quest_rules.py -v`
 (Pydantic 2 required). The PostgreSQL suite additionally tests immutable quest pinning, private answers, and outcome uniqueness using the existing disposable DB harness. Never run that suite against a live database.
+
+## Walker API
+
+- `GET /sessions/{session_id}/quests`: bearer-authenticated list of safe quest prompts, stop visit flags, outcomes, support flags and aggregate stamp progress. Legacy unpinned sessions return an empty locked list.
+- `POST /sessions/{session_id}/quests/{quest_id}/attempt`: requires the pinned `content_version`, `action` ("complete" or "skip"), and either `choice_index` for a quiz or `acknowledged: true` for self-attested observation/reflection. Successful responses report completed, skipped or incorrect.
+- Sync arrival events before completion attempts. The existing client-reported arrival event is an eligibility signal, not independently verified GPS proof. Skip works without arrival and never reveals a piece. Queued attempts must be synchronized before closing the session.
+- Closed walks permit only harmless retries of recorded outcomes. A completed quest cannot regress. No new progress can be created after closure.
+- Paid walks require a valid completed purchase; active device mismatch and pending refunds block access. Completed history remains readable by the owner on another device when the purchase is valid.
+- Photo completion is blocked until uploads exist. No image or answer text is persisted; no correct answer key appears in responses.
+
+The API snapshot includes the two new endpoints. Five real PostgreSQL/ASGI regression tests cover access controls, answer privacy, version pins, concurrency, closure, photo gating and paid entitlement. 

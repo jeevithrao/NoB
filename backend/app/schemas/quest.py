@@ -1,0 +1,45 @@
+"""Walker-facing quest contracts. Server-only answer keys are never included."""
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+from app.services.quests import QuestKind, QuestOutcome, QuestSubmission
+
+
+class QuestAttempt(QuestSubmission):
+    content_version: int = Field(ge=1, strict=True)
+
+
+class QuestStampProgress(BaseModel):
+    total: int
+    completed: int
+    skipped: int
+    revealed_quest_ids: list[UUID]
+    stamp_unlocked: bool
+
+
+class WalkerQuest(BaseModel):
+    id: UUID
+    stop_id: UUID
+    kind: QuestKind
+    prompt: str
+    hint: str | None
+    choices: list[str]
+    outcome: QuestOutcome | None
+    stop_visited: bool
+    completion_supported: bool
+
+
+class SessionQuests(BaseModel):
+    session_id: UUID
+    content_version: int | None
+    locked: bool
+    quests: list[WalkerQuest]
+    progress: QuestStampProgress
+
+
+class QuestAttemptResult(BaseModel):
+    quest_id: UUID
+    outcome: Literal["completed", "skipped", "incorrect"]
+    progress: QuestStampProgress
