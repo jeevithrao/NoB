@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Stop, Tour, TourContentVersion
 from app.schemas.tour import StopOut
+from app.services.quests import QuestDefinition, validate_quest_set
 
 
 async def get_manifest(db: AsyncSession, tour_id, version: int) -> dict:
@@ -38,6 +39,11 @@ async def capture_current(db: AsyncSession, tour: Tour) -> dict:
         "stops": [dict(StopOut.model_validate(s).model_dump(mode="json"),
                        audio_filename=s.audio_filename) for s in stops],
     }
+    # Only new snapshots include quest definitions. Never alter existing pins.
+    if tour.quest_definitions:
+        quests = [QuestDefinition.model_validate(q) for q in tour.quest_definitions]
+        validate_quest_set(quests, {stop.id for stop in stops})
+        manifest["quests"] = [q.model_dump(mode="json") for q in quests]
     await db.execute(insert(TourContentVersion).values(
         tour_id=tour.id, content_version=version, manifest=manifest,
     ).on_conflict_do_nothing(index_elements=["tour_id", "content_version"]))
