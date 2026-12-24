@@ -123,5 +123,7 @@ async def attempt_session_quest(
     else:
         row.outcome = outcome
     outcomes[quest_id] = outcome
-    await db.flush()
-    return QuestAttemptResult(quest_id=quest_id, outcome=outcome, progress=stamp_progress(quests, outcomes))
+    result = QuestAttemptResult(quest_id=quest_id, outcome=outcome, progress=stamp_progress(quests, outcomes))
+    # Commit before reporting success; a failed transaction must not reveal a piece.
+    await db.commit()
+    return result
