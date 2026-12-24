@@ -1108,7 +1108,7 @@ function WalkDetail({ walk: w, onBack, onStart, onSignIn, onBookings, onPassport
             </div>
           ))}</div>
         </section>}
-        {!!w.stops?.length && <section className="detail-section">
+        {w.testWalk && !!w.stops?.length && <section className="detail-section">
           <h2>All {w.stops.length} stops</h2>
           <ol className="walk-stop-list">{w.stops.map((stop,i)=><li key={i}><span className="walk-stop-number">{String(i+1).padStart(2,'0')}</span><span>{stop.n}{stop.d && <small>{stop.d}</small>}</span>{w.testWalk && !w.testStops[i]?.audioUrl && <small>No audio yet</small>}</li>)}</ol>
         </section>}
