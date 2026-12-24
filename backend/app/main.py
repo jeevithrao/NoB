@@ -44,7 +44,10 @@ async def security_headers(request: Request, call_next):
         return response  # Swagger UI needs its own scripts
     response.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
     if request.url.path.startswith("/admin"):
-        response.headers["Cache-Control"] = "no-store"  # admin responses are never cached by browsers or proxies
+        # Preserve an explicitly private, non-cacheable media response; force
+        # no-store on every other admin response, regardless of route headers.
+        if response.headers.get("Cache-Control") != "private, no-store":
+            response.headers["Cache-Control"] = "no-store"
     return response
 
 
