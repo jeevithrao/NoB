@@ -12,6 +12,8 @@ fixture=r'''
 Object.defineProperty(crypto,'randomUUID',{configurable:true,value:()=> 'stop-fixture-device'});
 const tid='00000000-0000-0000-0000-000000000001',aid='00000000-0000-0000-0000-000000000002',bid='00000000-0000-0000-0000-000000000003',cid='00000000-0000-0000-0000-000000000004';
 const row={id:tid,name:'Draft walk',city:'Bangalore',is_published:false,draft_editable:true,content_version:1,price_paise:10000,stops:[{id:aid,name:'Market',narrative_text:'Preserve old story',blurb:'Old blurb',order_index:1,lat:12.9,lng:77.6,trigger_radius_m:30,archived_at:null,audio_filename:null},{id:bid,name:'Temple',order_index:2,lat:12.91,lng:77.61,trigger_radius_m:30,archived_at:null,audio_filename:null}],problems:['Audio missing'],stop_count:2};
+// The fixture lives in an IIFE; expose only the test state read by page.evaluate.
+window.row=row;window.aid=aid;
 window.mutations=[];window.conflict=false;window.audioReads=0;
 const response=(x,status=200)=>new Response(status===204?null:JSON.stringify(x),{status});
 window.fetch=async(url,opt)=>{
