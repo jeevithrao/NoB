@@ -19,3 +19,4 @@ from app.models.consent_event import ConsentEvent
 from app.models.admin_audit_log import AdminAuditLog
 
 from app.models.tour_content_version import TourContentVersion
+from app.models.quest_progress import QuestProgress
