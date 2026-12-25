@@ -30,11 +30,30 @@ const uuid = () =>
         return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16)
       })
 
-export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImpl, onSessionEnded } = {}) {
+export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImpl, onSessionEnded, timeoutMs = 20000 } = {}) {
   const store = storage || (typeof localStorage !== 'undefined' ? localStorage : memoryStorage())
   const doFetch = fetchImpl || ((...a) => globalThis.fetch(...a))
   const base = baseUrl.replace(/\/$/, '')
   const K = { access: 'nob.access', refresh: 'nob.refresh', device: 'nob.device' }
+
+  // Bound both connection and response-body reads. A timeout is ambiguous for
+  // mutations: surface it as a network failure, never retry a write automatically.
+  async function bounded(task, signal) {
+    if (signal) return task(signal)
+    const controller = new AbortController()
+    let timer
+    const expiration = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort()
+        reject(Object.assign(new TypeError('Request timed out. Check your connection before retrying.'), {network:true}))
+      }, timeoutMs)
+    })
+    try { return await Promise.race([Promise.resolve().then(() => task(controller.signal)), expiration]) }
+    catch (e) {
+      if (controller.signal.aborted) throw Object.assign(new TypeError('Request timed out. Check your connection before retrying.'), {network:true})
+      throw e
+    } finally { clearTimeout(timer) }
+  }
 
   // ---- device id: stable per browser. Clearing site data makes a NEW device
   // (the user then moves their walks over with purchases.rebindDevice).
@@ -78,24 +97,28 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
       refreshing = (async () => {
         const token = store.getItem(K.refresh)
         if (!token) throw new ApiError(401, 'NO_REFRESH_TOKEN', 'Signed out')
-        const res = await doFetch(base + '/auth/refresh', {
+        const data = await bounded(async signal => {
+          const res = await doFetch(base + '/auth/refresh', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refresh_token: token, device_identifier: deviceId() }),
+          body: JSON.stringify({ refresh_token: token, device_identifier: deviceId() }), signal,
+          })
+          if (!res.ok) throw await toError(res)
+          return res.json()
         })
-        if (!res.ok) throw await toError(res)
-        setTokens(await res.json())
+        setTokens(data)
       })().finally(() => (refreshing = null))
     }
     return refreshing
   }
 
   async function request(method, path, { query, body, auth = true, headers = {}, retry = true, cache, signal } = {}) {
+    return bounded(async (requestSignal) => {
     const h = { Accept: 'application/json', ...headers }
     if (body !== undefined) h['Content-Type'] = 'application/json'
     const token = store.getItem(K.access)
     if (auth && token) h.Authorization = 'Bearer ' + token
-    const res = await doFetch(base + path + qs(query), { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), ...(cache ? {cache} : {}), ...(signal ? {signal} : {}) })
+    const res = await doFetch(base + path + qs(query), { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), ...(cache ? {cache} : {}), signal: requestSignal })
 
     if (res.status === 401 && auth && token) {
       const err = await toError(res)
@@ -103,8 +126,9 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
         try {
           await refresh()
           return request(method, path, { query, body, auth, headers, retry: false, cache, signal })
-        } catch (_) {
-          /* fall through to sign-out */
+        } catch (refreshError) {
+          if (!(refreshError instanceof ApiError) || ![401,403].includes(refreshError.status)) throw refreshError
+          /* confirmed auth failure falls through to sign-out */
         }
       }
       // SESSION_INVALIDATED = signed in on another device; anything else = bad/expired login
@@ -116,6 +140,7 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
     if (res.status === 204) return null
     const type = res.headers.get('content-type') || ''
     return type.includes('json') ? res.json() : res
+    }, signal)
   }
 
   const get = (p, o) => request('GET', p, o)

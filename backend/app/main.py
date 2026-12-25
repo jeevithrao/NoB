@@ -1,3 +1,8 @@
+import json
+import logging
+import time
+import uuid
+
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -32,6 +37,32 @@ app.add_middleware(
 )
 
 
+_request_log = logging.getLogger("uvicorn.error")
+
+
+@app.middleware("http")
+async def request_metrics(request: Request, call_next):
+    """Low-cardinality, privacy-preserving structured request timings for p95 aggregation."""
+    request_id = uuid.uuid4().hex
+    started = time.perf_counter()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        response.headers["X-Request-Id"] = request_id
+        if (request.headers.get("Authorization") and request.method == "GET"
+                and not request.url.path.startswith(("/admin", "/media/"))):
+            response.headers["Cache-Control"] = "private, no-store"
+        return response
+    finally:
+        route = getattr(request.scope.get("route"), "path", None) or "unmatched"
+        _request_log.info(json.dumps({
+            "event": "http_request", "request_id": request_id,
+            "method": request.method, "route": route, "status": status_code,
+            "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+        }, separators=(",", ":")))
+
+
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     """Defence in depth for responses (nginx adds HSTS). The API only returns JSON, audio and images, so a
@@ -63,7 +94,7 @@ async def http_exception_handler(request: Request, exc: HTTPException):
         body = detail
     else:
         body = {"error": {"code": "HTTP_ERROR", "message": str(detail)}}
-    return JSONResponse(status_code=exc.status_code, content=body)
+    return JSONResponse(status_code=exc.status_code, content=body, headers=exc.headers)
 
 
 @app.exception_handler(RequestValidationError)

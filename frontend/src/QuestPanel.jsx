@@ -4,6 +4,8 @@ import {validateQuestState, questAttemptBody, stampSegments} from './quest-progr
 import './quest-panel.css'
 
 const networkMessage = 'Reconnect to refresh quests. Your walk and audio can continue offline.'
+const cacheKey=live=>live?.owner&&live.session?.id&&Number.isSafeInteger(live.sessionVersion)?'nob.quest.'+live.owner+'.'+live.session.id+'.'+live.sessionVersion:null
+function cachedState(live,storage){try{const key=cacheKey(live);if(key&&storage){return validateQuestState(JSON.parse(storage.getItem(key)),live.session.id,live.sessionVersion,live.stops.map(s=>s.id))}}catch{}return null}
 function deadline(task, ms=15000) {
   const controller = new AbortController()
   let timer
@@ -15,17 +17,19 @@ function deadline(task, ms=15000) {
 
 // No local answer keys or optimistic awards. The live session and owner must
 // still match before each network operation, including after the arrival sync.
-export function useQuestProgress({live,api,flush,isCurrent,online,sealed}) {
+export function useQuestProgress({live,api,flush,isCurrent,online,sealed,storage,queueOffline,getPending}) {
   const enabled=Boolean(live && !live.test && live.session?.id && Number.isSafeInteger(live.sessionVersion) && live.sessionVersion>0)
-  const [data,setData]=useState(null), [busy,setBusy]=useState(''), [error,setError]=useState(''), [feedback,setFeedback]=useState('')
-  const operation=useRef(''), mounted=useRef(false), confirmed=useRef(null)
+  const [data,setData]=useState(()=>cachedState(live,storage)), [busy,setBusy]=useState(''), [error,setError]=useState(''), [feedback,setFeedback]=useState('')
+  const operation=useRef(''), mounted=useRef(false), confirmed=useRef(data)
+  const pendingFor=()=>{try{const p=getPending?.();return p?.sessionId===live?.session?.id&&p?.contentVersion===live?.sessionVersion?p.questAttempts||[]:[]}catch{return []}}
+  const [pending,setPending]=useState(pendingFor)
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[])
   const current=()=>mounted.current && enabled && isCurrent()
   const read=async()=>{
     const raw=await deadline(signal=>api.sessions.quests(live.session.id,signal))
     return validateQuestState(raw,live.session.id,live.sessionVersion,live.stops.map(s=>s.id))
   }
-  const save=data=>{if(current()){confirmed.current=data;setData(data)}}
+  const save=data=>{if(current()){confirmed.current=data;setData(data);try{const key=cacheKey(live);if(key&&storage)storage.setItem(key,JSON.stringify(data))}catch{}setPending(pendingFor())}}
   const canStart=()=>current() && !sealed.current && !operation.current && online
   async function refresh(){
     if(!canStart())return
@@ -34,10 +38,26 @@ export function useQuestProgress({live,api,flush,isCurrent,online,sealed}) {
       await deadline(()=>flush())
       if(!current()||sealed.current)return
       save(await read())
+      if(pending.length&&!pendingFor().length)setFeedback('Queued answers checked. Review any unrevealed stamp pieces.')
     }catch(e){if(current())setError(e.message||networkMessage)}
     finally{operation.current='';if(current())setBusy('')}
   }
   async function attempt(id,action,selected){
+    if(!online&&current()&&!sealed.current&&!operation.current&&queueOffline){
+      setError('');setFeedback('')
+      try{
+        const saved=confirmed.current
+        const quest=saved?.quests.find(q=>q.id===id)
+        if(!quest||saved.locked)throw new Error('Connect once to download these quests.')
+        const local=getPending?.()
+        const visited=quest.stop_visited||Boolean(local?.sessionId===live.session.id&&local.events.some(e=>e.stopId===quest.stop_id&&e.type==='arrived'))
+        const body=questAttemptBody({...quest,stop_visited:visited},live.sessionVersion,action,selected)
+        const record=queueOffline(id,body)
+        setPending(record.questAttempts)
+        setFeedback('Answer saved on this device. Stamp pieces unlock only after synchronization.')
+      }catch(e){setError(e.message||networkMessage)}
+      return
+    }
     if(!canStart())return
     operation.current='submit';setBusy('submit');setError('');setFeedback('')
     try{
@@ -66,7 +86,7 @@ export function useQuestProgress({live,api,flush,isCurrent,online,sealed}) {
       if(current())setError((e.message||networkMessage)+' Refresh to check before retrying.')
     }finally{operation.current='';if(current())setBusy('')}
   }
-  return {enabled,data,busy,error,feedback,refresh,attempt,operation,confirmed}
+  return {enabled,data,busy,error,feedback,refresh,attempt,operation,confirmed,pending,offlineEnabled:Boolean(queueOffline),localVisited:stopId=>{try{const local=getPending?.();return Boolean(local?.sessionId===live?.session.id&&local.events.some(e=>e.stopId===stopId&&e.type==='arrived'))}catch{return false}}}
 }
 
 export function QuestStamp({data,slug,label}) {
@@ -113,18 +133,19 @@ export default function QuestPanel({controller:q,live,walk,cur,online,finishing}
   // Existing walks with no quests keep the original audio experience.
   if(q.data?.quests.length===0&&!q.error)return null
   if(!q.data&&!q.error&&online)return null
-  const disabled=!online||Boolean(q.busy)||finishing||q.data?.locked||Boolean(q.error)
+  const disabled=(!online&&!q.offlineEnabled)||Boolean(q.busy)||finishing||q.data?.locked||(online&&Boolean(q.error))
   const current=live.stops[cur]?.id
   const ordered=q.data?[...q.data.quests.filter(x=>x.stop_id===current),...q.data.quests.filter(x=>x.stop_id!==current)]:[]
   return <section className="quest-panel" aria-label="Walk quests">
     {q.data&&<QuestStamp data={q.data} slug={walk.neighbourhood}/>}
-    {!online&&<p className="quest-caption" role="status">{networkMessage}</p>}
+    {!online&&<p className="quest-caption" role="status">{q.offlineEnabled&&q.data?'Offline · Answers are saved for verification on reconnect.':networkMessage}</p>}
+    {q.pending.length>0&&<p role="status" className="quest-caption">{q.pending.length} quest {q.pending.length===1?'attempt':'attempts'} waiting to sync</p>}
     {q.error&&<p role="alert" className="quest-caption">{q.error}</p>}
     {q.feedback&&<p role="status" className="quest-feedback">{q.feedback}</p>}
     <div className="quest-actions">
       {ordered.length>0&&<button className="btn-ghost" type="button" aria-expanded={show} onClick={()=>setShow(x=>!x)}>{show?'Hide quests':'View quests'}</button>}
       <button type="button" className="quest-text-btn" disabled={!online||Boolean(q.busy)||finishing} onClick={q.refresh}>{q.busy?'Syncing…':'Refresh quests'}</button>
     </div>
-    {show&&ordered.map(quest=><QuestCard key={quest.id} quest={quest} stop={live.stops.find(s=>s.id===quest.stop_id)} disabled={disabled} onAttempt={q.attempt}/>)}
+    {show&&ordered.map(quest=><QuestCard key={quest.id} quest={{...quest,stop_visited:quest.stop_visited||(!online&&q.localVisited(quest.stop_id))}} stop={live.stops.find(s=>s.id===quest.stop_id)} disabled={disabled||q.pending.some(p=>p.questId===quest.id)} onAttempt={q.attempt}/>)}
   </section>
 }

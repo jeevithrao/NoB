@@ -39,13 +39,15 @@ with subprocess.Popen(["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port
             page.get_by_role("radio", name="Banyan").check()
             button("Check answer").click()
             expect(page.locator(".quest-stamp-layer")).to_have_count(1)
-            button("Toggle network").click()
-            expect(page.get_by_text("Reconnect to refresh quests.", exact=False)).to_be_visible()
-            expect(button("Skip quest")).to_be_disabled()
             page.evaluate("fixture.visit()")
             button("Toggle network").click()
-            expect(button("Mark complete")).to_be_enabled()
+            expect(page.get_by_text("Offline · Answers are saved", exact=False)).to_be_visible()
             button("Mark complete").click()
+            expect(page.get_by_text("1 quest attempt waiting to sync")).to_be_visible()
+            expect(button("Mark complete")).to_be_disabled()
+            expect(page.locator(".quest-stamp-layer")).to_have_count(1)
+            assert page.evaluate("fixture.writes") == 2
+            button("Toggle network").click()
             expect(page.get_by_text("Stamp unlocked", exact=True)).to_be_visible()
             expect(page.locator(".quest-stamp-layer")).to_have_count(2)
             assert page.evaluate("fixture.writes") == 3
@@ -55,6 +57,11 @@ with subprocess.Popen(["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port
             assert page.evaluate("fixture.writes") == 3
             button("Finish fixture").click()
             expect(page.get_by_text("Stamp unlocked", exact=True)).to_be_visible()
+            button("Preview achievement postcard").click()
+            expect(page.locator(".quest-postcard-image")).to_be_visible()
+            with page.expect_download() as download:
+                button("Download image").click()
+            assert download.value.path().read_bytes().startswith(bytes.fromhex("89504e470d0a1a0a"))
             assert not errors, errors
             browser.close()
     finally:
