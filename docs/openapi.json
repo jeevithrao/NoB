@@ -1,6 +1,88 @@
 {
   "components": {
     "schemas": {
+      "AdminQuestReplace": {
+        "additionalProperties": false,
+        "properties": {
+          "quests": {
+            "items": {
+              "$ref": "#/components/schemas/QuestDefinition"
+            },
+            "maxItems": 100,
+            "title": "Quests",
+            "type": "array"
+          }
+        },
+        "required": [
+          "quests"
+        ],
+        "title": "AdminQuestReplace",
+        "type": "object"
+      },
+      "AdminQuestSet": {
+        "properties": {
+          "content_version": {
+            "title": "Content Version",
+            "type": "integer"
+          },
+          "draft_editable": {
+            "title": "Draft Editable",
+            "type": "boolean"
+          },
+          "quests": {
+            "items": {
+              "$ref": "#/components/schemas/QuestDefinition"
+            },
+            "title": "Quests",
+            "type": "array"
+          },
+          "stops": {
+            "items": {
+              "$ref": "#/components/schemas/AdminQuestStop"
+            },
+            "title": "Stops",
+            "type": "array"
+          },
+          "tour_id": {
+            "format": "uuid",
+            "title": "Tour Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tour_id",
+          "content_version",
+          "draft_editable",
+          "stops",
+          "quests"
+        ],
+        "title": "AdminQuestSet",
+        "type": "object"
+      },
+      "AdminQuestStop": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "order_index": {
+            "title": "Order Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "order_index"
+        ],
+        "title": "AdminQuestStop",
+        "type": "object"
+      },
       "AdminStopOut": {
         "properties": {
           "archived_at": {
@@ -1933,6 +2015,81 @@
           "progress"
         ],
         "title": "QuestAttemptResult",
+        "type": "object"
+      },
+      "QuestDefinition": {
+        "additionalProperties": false,
+        "properties": {
+          "choices": {
+            "default": [],
+            "items": {
+              "maxLength": 180,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 6,
+            "title": "Choices",
+            "type": "array"
+          },
+          "correct_option_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correct Option Index"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "quiz",
+              "observation",
+              "reflection",
+              "photo",
+              "historical_photo"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "prompt": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "stop_id": {
+            "format": "uuid",
+            "title": "Stop Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "stop_id",
+          "kind",
+          "prompt"
+        ],
+        "title": "QuestDefinition",
         "type": "object"
       },
       "QuestStampProgress": {
@@ -5334,6 +5491,122 @@
           }
         ],
         "summary": "Publish Tour",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/tours/{tour_id}/quests": {
+      "get": {
+        "description": "Read saved quests and active stops from a single draft version.",
+        "operationId": "get_admin_quests_admin_tours__tour_id__quests_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminQuestSet"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Admin Quests",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Replace the entire ordered quest list in a never-published draft.",
+        "operationId": "replace_admin_quests_admin_tours__tour_id__quests_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "draft_version",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Draft Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminQuestReplace"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminQuestSet"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Replace Admin Quests",
         "tags": [
           "admin"
         ]

@@ -42,6 +42,7 @@ from app.schemas.purchase import PurchaseOut
 from app.schemas.tour import StopCreate, StopOut, TourCreate, TourDetail, TourUpdate
 from app.services import audit, notifications
 from app.services.images import managed_photo, save_photo
+from app.services.quests import QuestDefinition, validate_quest_set
 from app.services.uploads import UploadRejected, save_mp3
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(get_current_admin)])
@@ -169,6 +170,14 @@ def publish_problems(tour: Tour, stops: list[Stop]) -> list[str]:
             problems.append(f"{label}: the audio file is missing on the server.")
         if not (-90 <= float(stop.lat) <= 90 and -180 <= float(stop.lng) <= 180):
             problems.append(f"{label} has an invalid location.")
+    if tour.quest_definitions:
+        try:
+            quests = [QuestDefinition.model_validate(q) for q in tour.quest_definitions]
+            validate_quest_set(quests, {s.id for s in stops})
+            if any(q.kind in ("photo", "historical_photo") for q in quests):
+                problems.append("Photo quests require private photo uploads before publishing.")
+        except ValueError:
+            problems.append("Review quest definitions and their active checkpoints.")
     if tour.preview_audio_filename and resolve_media_file(f"audio/{tour.preview_audio_filename}") is None:
         problems.append("The preview audio file is missing on the server.")
     return problems
@@ -502,9 +511,21 @@ async def copy_tour_draft(tour_id: uuid.UUID, request: Request,
     draft = Tour(**{key: deepcopy(getattr(source, key)) for key in fields}, is_published=False, coming_soon=False)
     db.add(draft)
     await db.flush()
-    for stop in await _active_stops(db, source.id):
+    source_stops = await _active_stops(db, source.id)
+    try:
+        source_quests = [QuestDefinition.model_validate(q) for q in source.quest_definitions]
+        validate_quest_set(source_quests, {s.id for s in source_stops})
+    except ValueError as exc:
+        raise _api_error(409, "INVALID_QUEST_SET", "Resolve invalid source quests before copying.") from exc
+    stop_map = {}
+    for stop in source_stops:
+        stop_map[stop.id] = uuid.uuid4()
         keys = ("order_index", "name", "narrative_text", "lat", "lng", "trigger_radius_m", "audio_filename", "blurb", "icon")
-        db.add(Stop(tour_id=draft.id, **{key: getattr(stop, key) for key in keys}))
+        db.add(Stop(id=stop_map[stop.id], tour_id=draft.id, **{key: getattr(stop, key) for key in keys}))
+    draft.quest_definitions = [
+        q.model_dump(mode="json") | {"id": str(uuid.uuid4()), "stop_id": str(stop_map[q.stop_id])}
+        for q in source_quests
+    ]
     audit.record(db, admin, request, "tour.copy_draft", "tour", draft.id, source_tour_id=str(source.id))
     await db.commit()
     await db.refresh(draft)
@@ -622,6 +643,8 @@ async def archive_stop(
     if draft_version is not None and stop.archived_at is not None:
         raise _api_error(409, "STOP_ARCHIVED", "This stop is already archived.")
     if stop.archived_at is None:
+        if any(quest.get("stop_id") == str(stop_id) for quest in tour.quest_definitions):
+            raise _api_error(409, "STOP_HAS_QUESTS", "Move or remove this checkpoint's quests before archiving it.")
         stop.archived_at = func.now()
         await db.flush()
         # close the gap so positions stay 1..n

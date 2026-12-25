@@ -1,6 +1,6 @@
 import { API_BASE, ADMIN_PEDESTRIAN_ROUTER_URL } from './config.js'
 import { createAdminApi } from './api.js'
-import { draftFields, validateDraft, stopFields, validateStop, activeOrder, moveStop, routePoint, validateRoute, routeLength, parseGpx, routeBounds, walkRouteRows, newWalkRow, validateMp3, validateWalkRows, walkRowMatches, routeMapPoints, mapViewport, parseGoogleMapsLocation, applyWalkLocation } from './editor.js?v=dual-location-v2'
+import { draftFields, validateDraft, stopFields, validateStop, activeOrder, moveStop, routePoint, validateRoute, routeLength, parseGpx, routeBounds, walkRouteRows, newWalkRow, validateMp3, validateWalkRows, walkRowMatches, routeMapPoints, mapViewport, parseGoogleMapsLocation, applyWalkLocation, QUEST_KINDS, questForm, validateQuestDraft } from './editor.js?v=dual-location-v2'
 
 const root = document.querySelector('#app')
 const state = { includeArchived:false, actionBusy:false, user: null, section: 'walks', status: 'all', query: '', offset: 0, rows: [], selected: null, editor: null, loading: false, error: '', notice: '' }
@@ -602,6 +602,93 @@ function renderPhotoEditor(e) {
   panel.append(cards,button('Close photo editor',()=>{const id=e.tour.id;if(leaveEditor())openTour(id)},{class:'secondary',disabled:e.busy}))
   return panel
 }
+
+async function openQuestEditor(tour) {
+  if(!state.user||state.editor||state.actionBusy)return
+  const e={kind:'quests',tour,data:null,rows:[],busy:true,dirty:false,uncertain:false,error:'',message:''}
+  state.editor=e;render()
+  try{
+    const data=await api.getQuests(tour.id)
+    if(state.editor!==e||!state.user)return
+    e.data=data;e.rows=data.quests.map(q=>questForm(q))
+  }catch(error){if(state.editor===e)e.error=error.message}
+  finally{if(state.editor===e){e.busy=false;render();root.querySelector('#quests-heading')?.focus()}}
+}
+function questsBlocked(e){return e.busy||e.uncertain||!e.data?.draft_editable}
+function questTouched(e){
+  e.dirty=true;e.error='';e.message=''
+  const save=root.querySelector('#save-quests');if(save&&!questsBlocked(e))save.disabled=false
+}
+function closeQuests(e){const id=e.tour.id;if(leaveEditor())openTour(id)}
+async function saveQuests(e){
+  if(state.editor!==e||questsBlocked(e)||!e.dirty)return
+  let body
+  try{body=validateQuestDraft(e.rows,e.data.stops)}
+  catch(err){e.error=err.message;render();root.querySelector('#quest-error')?.focus();return}
+  if(!window.confirm('Save these quests and their stamp-piece order?'))return
+  e.busy=true;e.error='';e.message='';render()
+  try{
+    const saved=await api.replaceQuests(e.tour.id,e.data.content_version,body)
+    if(state.editor!==e||!state.user)return
+    e.data=saved;e.rows=saved.quests.map(q=>questForm(q));e.dirty=false
+    state.rows=state.rows.map(r=>r.id===saved.tour_id?{...r,content_version:saved.content_version}:r)
+    e.message='Quests saved. '+saved.quests.length+' stamp pieces.'
+  }catch(error){
+    if(state.editor!==e)return
+    e.error=error.message
+    if(!error.status||(error.status>=200&&error.status<300)||error.status===409||error.status>=500){e.uncertain=true;e.error+=' Close and reopen this walk before retrying.'}
+  }finally{if(state.editor===e){e.busy=false;render();root.querySelector(e.error?'#quest-error':'#quests-heading')?.focus()}}
+}
+function moveQuest(e,i,delta){
+  if(questsBlocked(e)||i+delta<0||i+delta>=e.rows.length)return
+  ;[e.rows[i],e.rows[i+delta]]=[e.rows[i+delta],e.rows[i]]
+  questTouched(e);render()
+}
+function renderQuestEditor(e){
+  const blocked=questsBlocked(e)
+  const panel=el('section',{class:'panel editor-panel','aria-labelledby':'quests-heading'},
+    el('div',{class:'panel-title'},el('div',{},el('h2',{id:'quests-heading',tabindex:'-1'},'Walk quests'),el('p',{class:'muted'},e.tour.name)),
+      e.data?el('span',{class:'status '+(e.data.draft_editable?'draft':'live')},'v'+e.data.content_version):null),
+    e.error?el('p',{id:'quest-error',tabindex:'-1',class:'notice error',role:'alert'},e.error):null,notice(e.message),
+    e.busy&&!e.data?notice('Loading quests…'):null)
+  if(e.data){
+    panel.append(el('p',{class:'muted'},'Each completed quest reveals one stamp piece. Reorder quests to define the artwork sequence. Photo quests are draft-only until secure uploads are ready.'))
+    if(!e.data.draft_editable)panel.append(notice('Read-only: copy this walk to a new draft to edit its quests.'))
+    if(!e.data.stops.length)panel.append(notice('Add and save a checkpoint in Walk route before creating quests.'))
+    const list=el('div',{class:'quest-list'})
+    e.rows.forEach((q,i)=>{
+      const prefix='quest-'+i+'-'
+      const value=(key,val)=>{q[key]=val;questTouched(e)}
+      const field=(key,label,attrs={})=>el('div',{class:'edit-field'},el('label',{for:prefix+key},label),
+        el('input',{id:prefix+key,value:q[key],disabled:blocked,...attrs,on:{input:ev=>value(key,ev.target.value)}}))
+      const textarea=(key,label,attrs={})=>el('div',{class:'edit-field'},el('label',{for:prefix+key},label),
+        el('textarea',{id:prefix+key,disabled:blocked,...attrs,on:{input:ev=>value(key,ev.target.value)}},q[key]))
+      const stops=[['','Select checkpoint'],...e.data.stops.map(s=>[s.id,s.order_index+'. '+s.name])]
+      if(q.stop_id&&!stops.some(([id])=>id===q.stop_id))stops.push([q.stop_id,'Archived or missing checkpoint — reassign'])
+      const select=(key,label,options,onchange=false)=>el('div',{class:'edit-field'},el('label',{for:prefix+key},label),
+        el('select',{id:prefix+key,disabled:blocked,on:{change:ev=>{value(key,ev.target.value);if(onchange)render()}}},
+          options.map(([v,label])=>el('option',{value:v,selected:q[key]===v},label))))
+      list.append(el('fieldset',{class:'quest-card'},
+        el('legend',{},'Quest '+(i+1)+' · stamp piece '+(i+1)),
+        el('div',{class:'edit-grid'},select('stop_id','Checkpoint '+(i+1),stops),select('kind','Quest type '+(i+1),QUEST_KINDS,true)),
+        textarea('prompt','Prompt '+(i+1),{rows:3,maxlength:1000,required:true}),
+        textarea('hint','Hint '+(i+1)+' (optional)',{rows:2,maxlength:500}),
+        q.kind==='quiz'?el('div',{},textarea('choicesText','Answer options '+(i+1)+' (one per line)',{rows:4,maxlength:1090}),
+          field('correctNumber','Correct option number '+(i+1),{type:'number',min:1,max:6,step:1,inputmode:'numeric'})):null,
+        ['photo','historical_photo'].includes(q.kind)?el('p',{class:'fine'},'This quest blocks publication until secure photography support is available.'):null,
+        el('div',{class:'editor-actions'},button('Move up',()=>moveQuest(e,i,-1),{class:'secondary',disabled:blocked||i===0,'aria-label':'Move quest '+(i+1)+' up'}),
+          button('Move down',()=>moveQuest(e,i,1),{class:'secondary',disabled:blocked||i===e.rows.length-1,'aria-label':'Move quest '+(i+1)+' down'}),
+          button('Remove',()=>{if(window.confirm('Remove this quest from the draft?')){e.rows.splice(i,1);questTouched(e);render()}},{class:'secondary danger',disabled:blocked,'aria-label':'Remove quest '+(i+1)}))))
+    })
+    if(!e.rows.length)list.append(el('p',{class:'empty'},'No quests yet. A walk without quests continues to work normally.'))
+    panel.append(list,el('div',{class:'editor-actions'},
+      button('+ Add quest',()=>{if(questsBlocked(e)||e.rows.length>=100||!e.data.stops.length)return;e.rows.push(questForm({},e.data.stops[0].id));questTouched(e);render();root.querySelector('#quest-'+(e.rows.length-1)+'-prompt')?.focus()},{class:'secondary',disabled:blocked||e.rows.length>=100||!e.data.stops.length}),
+      button(e.busy?'Saving…':'Save quests',()=>saveQuests(e),{id:'save-quests',class:'primary',disabled:blocked||!e.dirty})))
+  }
+  panel.append(button('Back to walk',()=>closeQuests(e),{class:'secondary',disabled:e.busy}))
+  return panel
+}
+
 function renderDetail() {
   const d = state.selected
   if (!d) return null
@@ -612,7 +699,7 @@ function renderDetail() {
   panel.append(el('p',{class:'muted'},[d.coming_soon&&!d.is_published?'Not on sale':formatMoney(d.price_paise),d.duration_min?d.duration_min+' min':null,d.distance_km?d.distance_km+' km':null].filter(Boolean).join(' · ')),el('p',{class:'muted'},(d.recommended_windows||[]).join(' · ')))
   if(d.timing_note)panel.append(el('p',{class:'fine'},d.timing_note))
   panel.append(el('div',{class:'editor-actions catalogue-actions'},button(d.archived_at?'Restore walk':'Remove walk (archive)',()=>catalogueAction(d,d.archived_at?'restore':'archive'),{class:d.archived_at?'secondary':'secondary danger',disabled:state.actionBusy}),!d.draft_editable?button('Create editable draft',()=>catalogueAction(d,'copy'),{class:'secondary',disabled:state.actionBusy}):null))
-  panel.append(el('div',{class:'walk-detail-tabs'},d.draft_editable === true && d.is_published === false ? button('Walk details', () => openEditor(d), { class: 'primary',disabled:state.actionBusy }) : el('p', { class: 'fine' }, 'Read-only: live, previously published or previously purchased walks are protected.'), button('Walk route', () => openWalkRoute(d), {class:'secondary stop-entry'}),button('Preview', () => openWalkerPreview(d), {class:'secondary stop-entry',disabled:state.actionBusy||Boolean(d.archived_at)})), d.problems.length ? el('ul', { class: 'blockers' }, d.problems.map(p => el('li', {}, p))) : notice('No publishing blockers reported by the server.'),el('h3', {}, 'Stops'))
+  panel.append(el('div',{class:'walk-detail-tabs'},d.draft_editable === true && d.is_published === false ? button('Walk details', () => openEditor(d), { class: 'primary',disabled:state.actionBusy }) : el('p', { class: 'fine' }, 'Read-only: live, previously published or previously purchased walks are protected.'), button('Walk route', () => openWalkRoute(d), {class:'secondary stop-entry'}),button('Quests', () => openQuestEditor(d), {class:'secondary stop-entry',disabled:state.actionBusy}),button('Preview', () => openWalkerPreview(d), {class:'secondary stop-entry',disabled:state.actionBusy||Boolean(d.archived_at)})), d.problems.length ? el('ul', { class: 'blockers' }, d.problems.map(p => el('li', {}, p))) : notice('No publishing blockers reported by the server.'),el('h3', {}, 'Stops'))
   panel.append(d.stops.length ? table(['Order', 'Stop', 'Audio', 'State'], d.stops.map(s => el('tr', {}, cell(s.order_index), cell(s.name), cell(s.audio_filename ? 'Attached' : 'Missing'), cell(s.archived_at ? 'Archived' : 'Active')))) : el('p', { class: 'empty' }, 'No stops yet.'))
   panel.append(el('h3', {}, 'Saved route'), el('p', { class: 'muted' }, Array.isArray(d.route?.coordinates) ? `${d.route.coordinates.length} recorded points` : 'No stored route.'))
   return panel
@@ -623,7 +710,7 @@ function renderDashboard() {
   const sidebar = el('aside', { class: 'sidebar' }, el('div', { class: 'brand' }, el('img',{src:'./assets/footnotes-wordmark.png',alt:'Footnotes of Bangalore'}), el('span', {}, 'Admin studio')), el('nav', { 'aria-label': 'Admin navigation' }, menu.map(([k, label]) => button(label, () => { if (!leaveEditor()) return; state.status = 'all'; state.query = ''; loadSection(k, 0) }, { class: 'nav-button', disabled: state.editor?.busy || state.actionBusy, 'aria-current': state.section === k ? 'page' : null }))), el('div', { class: 'account' }, el('p', {}, state.user.full_name || state.user.email || 'Administrator'), button('Sign out', signOut, { class: 'secondary', disabled: state.editor?.busy || state.actionBusy })))
   const main = el('div', { class: 'workspace' }, el('header', { class: 'topline' }, el('div', {}, el('h1', {}, name)), null))
   if(state.notice)main.append(notice(state.notice));
-  if (state.editor) { main.append(state.editor.kind === 'walk-route' ? renderWalkRoute(state.editor) : state.editor.kind === 'preview' ? renderWalkerPreview(state.editor) : state.editor.kind === 'photos' ? renderPhotoEditor(state.editor) : renderEditor(state.editor)); return el('div', { class: 'dashboard' }, sidebar, main) }
+  if (state.editor) { main.append(state.editor.kind === 'walk-route' ? renderWalkRoute(state.editor) : state.editor.kind === 'preview' ? renderWalkerPreview(state.editor) : state.editor.kind === 'photos' ? renderPhotoEditor(state.editor) : state.editor.kind === 'quests' ? renderQuestEditor(state.editor) : renderEditor(state.editor)); return el('div', { class: 'dashboard' }, sidebar, main) }
   const results = el('div', { id: 'results' })
   const showWalkResults = () => { results.replaceChildren(walkTable()); root.querySelector('#result-count').textContent = `${filteredRows().length} of ${state.rows.length} on this page` }
   if (state.section === 'walks' && !state.loading && !state.error) {

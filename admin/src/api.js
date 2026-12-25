@@ -40,7 +40,7 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
       let data
       try { data = await res.json() } catch { throw new AdminError(res.ok ? 'Invalid API response.' : 'Server request failed.', res.status) }
       if (!res.ok) {
-        const conflict = res.status === 413 ? (photo || image ? 'Photo exceeds 8 MB.' : 'Audio exceeds the upload limit.') : res.status === 415 ? (photo ? 'Choose a valid still JPEG, PNG or WebP (up to 16 megapixels).' : 'The selected file is not a valid MP3.') : res.status === 409 ? 'Draft changed, is live, or has existing purchases. Reload the walk before editing.' : null
+        const conflict = res.status === 413 ? (photo || image ? 'Photo exceeds 8 MB.' : 'Audio exceeds the upload limit.') : res.status === 415 ? (photo ? 'Choose a valid still JPEG, PNG or WebP (up to 16 megapixels).' : 'The selected file is not a valid MP3.') : res.status === 409 ? (data?.error?.code === 'STOP_HAS_QUESTS' ? 'Move or remove the checkpoint’s quests before archiving it.' : 'Draft changed, is live, or has existing purchases. Reload the walk before editing.') : null
         const message = conflict || (res.status === 401 ? 'Sign-in failed or your session expired.' : res.status === 403 ? 'Administrator access is required.' : res.status === 429 ? 'Too many requests. Try again shortly.' : res.status === 422 ? 'Check the draft fields and try again.' : 'Server request failed. Please try again.')
         throw new AdminError(message, res.status)
       }
@@ -195,5 +195,22 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
     return data
   })
   const copyDraft = (id,version) => protectedGet(guard(`/admin/tours/${checkedId(id)}/copy-draft`,version),{method:'POST'}).then(data=>draftResult(data))
-  return Object.freeze({ login, logout, uploadPhoto, removePhoto, previewPhoto, changeArchive, copyDraft, setPublication, updateRoute, createDraft, updateDraft, neighbourhoods, createStop, updateStop, reorderStops, setArchived, uploadAudio, removeAudio, previewAudio, isSignedIn: () => Boolean(token), tours: (limit = 25, offset = 0, includeArchived = false) => page('/admin/tours', limit, offset, includeArchived?'&include_archived=true':''), tour, purchases: (limit = 25, offset = 0) => page('/admin/purchases', limit, offset), audit: (limit = 25, offset = 0) => page('/admin/audit', limit, offset) })
+  const questPath = id => `/admin/tours/${checkedId(id)}/quests`
+  const questResult = (data,id) => {
+    if(!data||data.tour_id!==id||!Number.isSafeInteger(data.content_version)||data.content_version<1||typeof data.draft_editable!=='boolean'||!Array.isArray(data.stops)||!Array.isArray(data.quests))
+      throw new AdminError('Invalid quest response. Reload the walk.')
+    return data
+  }
+  const getQuests = id => protectedGet(questPath(id)).then(data=>questResult(data,id))
+  const replaceQuests = (id,version,quests) => {
+    if(!Array.isArray(quests)||quests.length>100)throw new AdminError('Invalid quest list.')
+    return protectedGet(guard(questPath(id),version),{method:'PUT',body:{quests}}).then(data=>{
+      const saved=questResult(data,id)
+      const fields=q=>[q.id,q.stop_id,q.kind,q.prompt,q.hint,q.choices,q.correct_option_index]
+      if(saved.content_version!==version+1||!saved.draft_editable||JSON.stringify(saved.quests.map(fields))!==JSON.stringify(quests.map(fields)))
+        throw new AdminError('Quest save could not be confirmed. Reload before retrying.')
+      return saved
+    })
+  }
+  return Object.freeze({ login, logout, getQuests, replaceQuests, uploadPhoto, removePhoto, previewPhoto, changeArchive, copyDraft, setPublication, updateRoute, createDraft, updateDraft, neighbourhoods, createStop, updateStop, reorderStops, setArchived, uploadAudio, removeAudio, previewAudio, isSignedIn: () => Boolean(token), tours: (limit = 25, offset = 0, includeArchived = false) => page('/admin/tours', limit, offset, includeArchived?'&include_archived=true':''), tour, purchases: (limit = 25, offset = 0) => page('/admin/purchases', limit, offset), audit: (limit = 25, offset = 0) => page('/admin/audit', limit, offset) })
 }

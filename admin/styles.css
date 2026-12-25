@@ -97,3 +97,10 @@ button.status:focus-visible{outline:2px solid var(--rust)}
 .location-or{display:block;color:var(--stone);font-size:.72rem;font-weight:600;letter-spacing:.04em}
 .location-map-label{display:grid;gap:.15rem}
 .location-map-label input{font-size:.85rem}
+/* Quest editor follows existing Studio form and panel styles. */
+.quest-list{display:grid;gap:1rem;margin:1rem 0}
+.quest-card{min-width:0;border:1px solid var(--line,#d9d3c9);padding:1rem;border-radius:12px;background:var(--paper,#fff)}
+.quest-card legend{font-weight:600;padding:0 .4rem}
+.quest-card .edit-field{min-width:0}
+.quest-card textarea{width:100%;resize:vertical}
+.quest-card .editor-actions{flex-wrap:wrap}

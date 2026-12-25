@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import get_db
-from app.routers import admin, auth, legal, me, media, neighbourhoods, notifications, purchases, quests, sessions, social, tours
+from app.routers import admin, admin_quests, auth, legal, me, media, neighbourhoods, notifications, purchases, quests, sessions, social, tours
 
 # The interactive docs list every admin route, so they exist only in development.
 _docs = settings.ENVIRONMENT == "development"
@@ -98,6 +98,7 @@ app.include_router(sessions.router)
 app.include_router(quests.router)
 app.include_router(social.router)
 app.include_router(admin.router)
+app.include_router(admin_quests.router)
 # Signed media serving \u2014 replaces the open StaticFiles mount.
 # Every /media/** request is validated against an HMAC-SHA256 signature
 # before the file is returned (see app/routers/media.py).

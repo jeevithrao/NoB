@@ -258,3 +258,36 @@ export function mapViewport(points,width=800,height=400) {
   }
   return {project,tiles,z,width,height}
 }
+
+export const QUEST_KINDS = [
+  ['quiz','Multiple-choice quiz'], ['observation','Observation'], ['reflection','Reflection'],
+  ['photo','Photo (draft only)'], ['historical_photo','Historical photo (draft only)'],
+]
+export function questForm(q = {}, stopId = '') {
+  return { id:q.id || globalThis.crypto.randomUUID(), stop_id:q.stop_id || stopId,
+    kind:q.kind || 'quiz', prompt:q.prompt ?? '', hint:q.hint ?? '',
+    choicesText:Array.isArray(q.choices) ? q.choices.join('\n') : '',
+    correctNumber:Number.isInteger(q.correct_option_index) ? String(q.correct_option_index+1) : '' }
+}
+export function validateQuestDraft(rows, stops) {
+  if(!Array.isArray(rows)||rows.length>100)throw Error('A walk may contain at most 100 quests.')
+  const validStops=new Set(stops.map(s=>s.id)), seen=new Set()
+  return rows.map((q,i)=>{
+    const label='Quest '+(i+1)
+    if(!UUID.test(q.id)||seen.has(q.id))throw Error(label+': invalid or duplicate quest ID.')
+    seen.add(q.id)
+    if(!validStops.has(q.stop_id))throw Error(label+': choose an active checkpoint.')
+    if(!QUEST_KINDS.some(([kind])=>kind===q.kind))throw Error(label+': choose a quest type.')
+    const prompt=bounded(q.prompt,label+' prompt',1000,true),hint=bounded(q.hint,label+' hint',500)
+    let choices=[],correct_option_index=null
+    if(q.kind==='quiz'){
+      choices=String(q.choicesText||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean)
+      if(choices.length<2||choices.length>6||choices.some(c=>c.length>180)||new Set(choices.map(c=>c.toLowerCase())).size!==choices.length)
+        throw Error(label+': enter two to six distinct choices (180 characters each).')
+      const answer=String(q.correctNumber||'').trim()
+      if(!/^[1-6]$/.test(answer)||Number(answer)>choices.length)throw Error(label+': select a valid correct option number.')
+      correct_option_index=Number(answer)-1
+    }
+    return {id:q.id,stop_id:q.stop_id,kind:q.kind,prompt,hint,choices,correct_option_index}
+  })
+}

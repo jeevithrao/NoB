@@ -8,11 +8,11 @@
 - Quiz answers are checked server-side. Observation/reflection are self-attested; they do not prove physical presence.
 - Skipping is permitted and does not reveal a piece. An empty quest list never unlocks a stamp.
 - Photo and historical-photo definitions are supported, but submissions fail closed until private uploads are implemented.
-- Authenticated walker quest endpoints are implemented. Admin editor, walker UI, photo uploads and existing passport integration remain pending.
+- Authenticated walker quest endpoints are implemented. Admin draft editor is implemented; walker UI, photo uploads and existing passport integration remain pending.
 
 ## Next slices
 
-1. Admin draft editor: tour-row lock, draft version guard, active-stop validation, audit log, publication checks; stop archives must resolve attached quests explicitly.
+1. Admin draft editor (implemented): tour-row lock, draft version guard, active-stop validation, audit log, publication checks; stop archives must resolve attached quests explicitly.
 2. Authenticated walker API (implemented; CI verification pending): session ownership, entitlement/device binding, pinned-version check, stop eligibility and idempotent outcome writes under session lock. Only safe quest projections are returned. Wrong answers retry; skipped quests can be completed before walk closure; completion never downgrades.
 3. Walker UI and offline queue: completion independent of tour playback, accessible skip/hints, per-quest stamp pieces and resume after reload. Quiz validation happens on sync, not by exposing answer keys offline.
 4. Stamp art and postcard export: original commissioned/licensed assets, actual or clearly estimated distance and duration, preview and explicit share confirmation.
@@ -39,3 +39,9 @@ Local pure rules: from repository root, run
 - Photo completion is blocked until uploads exist. No image or answer text is persisted; no correct answer key appears in responses.
 
 The API snapshot includes the two new endpoints. Five real PostgreSQL/ASGI regression tests cover access controls, answer privacy, version pins, concurrency, closure, photo gating and paid entitlement. 
+
+## Admin Studio authoring
+
+Open a walk in the Admin Studio and select **Quests**. Add quiz, observation or reflection prompts, choose an active checkpoint, optionally set a hint, and reorder the list to define stamp-piece order. Quiz answer keys are visible only in the authenticated admin interface. Save explicitly; concurrent writes and unconfirmed saves require reopening the walk. Photo and historical-photo drafts can be authored but block publishing until verified private uploads are implemented. Live, archived and historical drafts are read-only; copying creates new quest and checkpoint IDs. A stop with quests cannot be archived until the quests are moved or removed. The audit trail records counts rather than prompts or answers.
+
+The admin API uses GET and PUT /admin/tours/{tour_id}/quests; replacement requires the exact draft_version query parameter. New tests cover admin permissions, invalid definitions, concurrent saves, copy/publish/history guards, UI form validation and a mocked browser workflow.

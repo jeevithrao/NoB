@@ -62,6 +62,7 @@ jobs:
           python admin/tests/inline_browser_test.py
           python admin/tests/draft_browser_test.py
           python admin/tests/stop_browser_test.py
+          python admin/tests/quest_browser_test.py
           python admin/tests/route_browser_test.py
           python admin/tests/publication_browser_test.py
       - name: Walker download storage unit tests
