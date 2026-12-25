@@ -1,0 +1,66 @@
+"""Mocked browser test of the real walker quest controller and stamp UI."""
+import os
+import subprocess
+import time
+import urllib.request
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVER = "http://127.0.0.1:4188"
+with subprocess.Popen(["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", "4188", "--strictPort"], cwd=ROOT) as proc:
+    try:
+        for _ in range(60):
+            try:
+                with urllib.request.urlopen(SERVER + "/tests/quest-harness.html", timeout=1) as response:
+                    if response.status == 200:
+                        break
+            except OSError:
+                time.sleep(0.5)
+        else:
+            raise RuntimeError("Quest harness did not start")
+        with sync_playwright() as p:
+            exe = os.getenv("NOB_CHROMIUM")
+            browser = p.chromium.launch(**({"executable_path": exe} if exe else {}))
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(SERVER + "/tests/quest-harness.html")
+            button = lambda name: page.get_by_role("button", name=name, exact=True)
+            button("View quests").click()
+            expect(page.get_by_text("Not visited", exact=False)).to_be_visible()
+            expect(page.get_by_role("button", name="Mark complete")).to_have_count(0)
+            button("Show hint").click()
+            expect(page.get_by_text("Look around")).to_be_visible()
+            page.get_by_role("radio", name="Neem").check()
+            button("Check answer").click()
+            expect(page.get_by_text("Not quite. Try another answer.")).to_be_visible()
+            expect(page.locator(".quest-stamp-layer")).to_have_count(0)
+            page.get_by_role("radio", name="Banyan").check()
+            button("Check answer").click()
+            expect(page.locator(".quest-stamp-layer")).to_have_count(1)
+            button("Toggle network").click()
+            expect(page.get_by_text("Reconnect to refresh quests.", exact=False)).to_be_visible()
+            expect(button("Skip quest")).to_be_disabled()
+            page.evaluate("fixture.visit()")
+            button("Toggle network").click()
+            expect(button("Mark complete")).to_be_enabled()
+            button("Mark complete").click()
+            expect(page.get_by_text("Stamp unlocked", exact=True)).to_be_visible()
+            expect(page.locator(".quest-stamp-layer")).to_have_count(2)
+            assert page.evaluate("fixture.writes") == 3
+            page.evaluate("fixture.valid=false")
+            button("Refresh quests").click()
+            expect(page.get_by_role("alert")).to_contain_text("could not be verified")
+            assert page.evaluate("fixture.writes") == 3
+            button("Finish fixture").click()
+            expect(page.get_by_text("Stamp unlocked", exact=True)).to_be_visible()
+            assert not errors, errors
+            browser.close()
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+print("PASS walker quest eligibility, incorrect answers, offline state and confirmed stamp reveal")

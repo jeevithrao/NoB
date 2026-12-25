@@ -90,19 +90,19 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
     return refreshing
   }
 
-  async function request(method, path, { query, body, auth = true, headers = {}, retry = true } = {}) {
+  async function request(method, path, { query, body, auth = true, headers = {}, retry = true, cache, signal } = {}) {
     const h = { Accept: 'application/json', ...headers }
     if (body !== undefined) h['Content-Type'] = 'application/json'
     const token = store.getItem(K.access)
     if (auth && token) h.Authorization = 'Bearer ' + token
-    const res = await doFetch(base + path + qs(query), { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) })
+    const res = await doFetch(base + path + qs(query), { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), ...(cache ? {cache} : {}), ...(signal ? {signal} : {}) })
 
     if (res.status === 401 && auth && token) {
       const err = await toError(res)
       if (err.code === 'TOKEN_EXPIRED' && retry) {
         try {
           await refresh()
-          return request(method, path, { query, body, auth, headers, retry: false })
+          return request(method, path, { query, body, auth, headers, retry: false, cache, signal })
         } catch (_) {
           /* fall through to sign-out */
         }
@@ -190,6 +190,8 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
         }),
       complete: sessionId => post(`/sessions/${sessionId}/complete`),
       summary: sessionId => get(`/sessions/${sessionId}/summary`), // the "Walk complete" screen
+      quests: (sessionId, signal) => get(`/sessions/${encodeURIComponent(sessionId)}/quests`, {cache:'no-store', signal}),
+      attemptQuest: (sessionId, questId, body, signal) => post(`/sessions/${encodeURIComponent(sessionId)}/quests/${encodeURIComponent(questId)}/attempt`, body, {cache:'no-store', signal}),
     },
 
     // ---------- reactions (only after completing the walk) ----------

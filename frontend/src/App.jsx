@@ -6,6 +6,7 @@ import { getOfflineMap } from './offline-map-store.js'
 import OfflineMapSettings from './OfflineMapSettings.jsx'
 import AudioWaveform from './AudioWaveform.jsx'
 import StampMark from './StampMark.jsx'
+import QuestPanel, {useQuestProgress, QuestStamp} from './QuestPanel.jsx'
 import { afterSplash, afterIntro } from './entry-flow.js'
 import { purchaseLabel, walkEntryAction } from './walk-entry.js'
 import 'leaflet/dist/leaflet.css'
@@ -1616,6 +1617,9 @@ function WalkPlayer({ walk: w, go, live }) {
     if(profile.user?.id!==live.owner)return
     return syncPending()
   }
+  const {online:questOnline}=useOnline()
+  const quests=useQuestProgress({live,api,flush,isCurrent:()=>profile.user?.id===live?.owner,online:questOnline,sealed})
+  const questStamp=()=>{const data=quests.confirmed.current;return data?.progress.total?{progress:data.progress,quests:data.quests.map(q=>({id:q.id}))}:null}
   const [user, setUser] = useState(null)
   const [loc, setLoc] = useState('pending')   // pending | ok | denied | unavailable
   const [t, setT] = useState(0)
@@ -1641,6 +1645,8 @@ function WalkPlayer({ walk: w, go, live }) {
     queue('arrived', stop.id)
     a.play().catch(() => setPlaying(false))
   }, [cur])
+  // Arrivals are queued above; sync before reading quest eligibility.
+  useEffect(()=>{if(questOnline)quests.refresh()},[cur,questOnline])
   useEffect(() => {
     if (!live) return
     const tick = setInterval(() => { flush().catch(() => {}) }, 10000)
@@ -1703,10 +1709,12 @@ function WalkPlayer({ walk: w, go, live }) {
     if (ended) { setT(0); setPlaying(true) } else setPlaying(p => !p)
   }
   const cycleSpeed = () => setSpeed(v => { const n = SPEEDS[(SPEEDS.indexOf(v) + 1) % SPEEDS.length]; if (live && audioRef.current) audioRef.current.playbackRate = n; return n })
-  const finish = async () => {
+  const finish = async (early = false) => {
     if (testing) return go('preview-complete')
     if (!live) return go('complete')
-    if (finishing)return
+    if (finishing||quests.operation.current==='submit')return
+    const confirmed=quests.confirmed.current
+    if(!sealed.current&&!early&&confirmed?.progress.total&&!confirmed.progress.stamp_unlocked && !window.confirm('Some quest stamp pieces are still locked. Finish the walk anyway?'))return
     sealed.current=true
     audioRef.current?.pause()
     setFinishing(true);setFinErr('')
@@ -1716,13 +1724,13 @@ function WalkPlayer({ walk: w, go, live }) {
       const summary=await syncPending()
       if(profile.user?.id!==live.owner)return
       if(!summary?.completed)throw Object.assign(new Error('Completion is not confirmed. Retry synchronization.'),{nob:true})
-      lastWalk.summary=summary
+      lastWalk.summary={...summary,quest_stamp:questStamp()}
       go('complete')
     } catch(e) {
       if(isNetworkError(e)){
         const p=getPending()
         if(p?.completed&&p.tourId===w.id){
-          lastWalk.summary={stops_visited:Math.min(stops.length,Math.max(live.session.stops_visited||0,curRef.current+1)),stop_count:stops.length,distance_km:String(w.distance||'').replace(/[^\d.]/g,'')||'–',duration_min:String(w.duration||'').replace(/[^\d]/g,'')||'–',avg_rating:null,liked:false,my_rating:null,offline:true}
+          lastWalk.summary={stops_visited:Math.min(stops.length,Math.max(live.session.stops_visited||0,curRef.current+1)),stop_count:stops.length,distance_km:String(w.distance||'').replace(/[^\d.]/g,'')||'–',duration_min:String(w.duration||'').replace(/[^\d]/g,'')||'–',avg_rating:null,liked:false,my_rating:null,offline:true,quest_stamp:questStamp()}
           go('complete');return
         }
       }
@@ -1730,8 +1738,9 @@ function WalkPlayer({ walk: w, go, live }) {
     }
   }
   const endEarly = () => {
-    if (live && !testing && !window.confirm('End the walk now? It will be marked complete and cannot be walked again.')) return
-    finish()
+    if(quests.operation.current==='submit')return
+    if (live && !testing && !window.confirm('End the walk now? It will be marked complete and cannot be walked again. Unfinished quests will remain locked.')) return
+    finish(true)
   }
   const toNext = next ? metres(user || stop.coords, next.coords) : 0
 
@@ -1773,12 +1782,13 @@ function WalkPlayer({ walk: w, go, live }) {
             <button type="button" className="pl-btn" aria-label="Forward 15 seconds" onClick={() => skip(15)}><Ic i={RotateCw} size={26} /><b>15</b></button>
           </div>
         </div>
+        {live&&!testing&&<QuestPanel controller={quests} live={live} walk={w} cur={cur} online={questOnline} finishing={finishing||sealed.current}/>}
         <div className="next-stop-hint">
           {last ? (
             <>
               <div className="nsh-label">Last stop</div>
               <div className="nsh-name">You've reached the end of the route</div>
-              <button type="button" className="next-btn" onClick={finish} disabled={finishing}>{finishing ? 'Finishing…' : 'Finish walk'} <Ic i={ChevronRight} size={18} /></button>
+              <button type="button" className="next-btn" onClick={()=>finish()} disabled={finishing||quests.busy==='submit'}>{finishing ? 'Finishing…' : 'Finish walk'} <Ic i={ChevronRight} size={18} /></button>
             </>
           ) : (
             <>
@@ -1791,7 +1801,7 @@ function WalkPlayer({ walk: w, go, live }) {
         </div>
         {finErr && <div className="pay-error" role="alert" style={{ margin: '0 16px 8px' }}><span>{finErr}</span></div>}
         {!live && <button className="gps-demo-btn" onClick={() => setGps(g => !g)}>⚡ Demo: Toggle GPS lost banner</button>}
-        <button className="end-walk-btn" onClick={endEarly} disabled={finishing}>End walk early</button>
+        <button className="end-walk-btn" onClick={endEarly} disabled={finishing||quests.busy==='submit'}>End walk early</button>
       </div>
     </Phone>
   )
@@ -2020,6 +2030,7 @@ function Complete({ walk: w, go, toPassport }) {
             {w.t}<br />
             <span style={{ ...mono, fontSize: 11 }}>{sm?.offline ? 'Saved on this device · sync pending' : 'Tour locked · purchased once'}</span>
           </div>
+          {sm?.quest_stamp&&<QuestStamp data={sm.quest_stamp} slug={w.neighbourhood} label="Last confirmed quest stamp"/>}
           <div className="complete-stats">
             {(sm ? [[`${sm.stops_visited}/${sm.stop_count}`, 'Stops'], [`${sm.distance_km}km`, 'Walked'], [`${sm.duration_min}m`, 'Duration'], [sm.avg_rating == null ? '–' : Number(sm.avg_rating).toFixed(1) + ' ★', 'Avg rating']] : [[String(w.stops.length), 'Stops'], [w.distance.replace(' ', ''), 'Walked'], [w.duration.replace(' min', 'm'), 'Duration'], [w.rating + ' ★', 'Avg rating']]).map(([v, k]) => <div className="cstat" key={k}><div className="cv">{v}</div><div className="ck">{k}</div></div>)}
           </div>
