@@ -174,8 +174,8 @@ def publish_problems(tour: Tour, stops: list[Stop]) -> list[str]:
         try:
             quests = [QuestDefinition.model_validate(q) for q in tour.quest_definitions]
             validate_quest_set(quests, {s.id for s in stops})
-            if any(q.kind in ("photo", "historical_photo") for q in quests):
-                problems.append("Photo quests require private photo uploads before publishing.")
+            if any(q.kind == "historical_photo" for q in quests):
+                problems.append("Historical photo quests require licensed reference images before publishing.")
         except ValueError:
             problems.append("Review quest definitions and their active checkpoints.")
     if tour.preview_audio_filename and resolve_media_file(f"audio/{tour.preview_audio_filename}") is None:

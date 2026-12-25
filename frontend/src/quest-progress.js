@@ -13,11 +13,12 @@ export function validateQuestState(data, sessionId, version, stopIds) {
         !Array.isArray(q.choices) || !q.choices.every(c => typeof c === 'string') ||
         (q.kind === 'quiz' ? q.choices.length < 2 || q.choices.length > 6 : q.choices.length !== 0) ||
         typeof q.stop_visited !== 'boolean' || typeof q.completion_supported !== 'boolean' ||
+        (q.photo_saved !== undefined && (typeof q.photo_saved !== 'boolean' || q.photo_saved && (q.kind !== 'photo' || q.outcome !== 'completed'))) ||
         Object.hasOwn(q,'correct_option_index')) fail()
     ids.add(q.id)
     return {id:q.id, stop_id:q.stop_id, kind:q.kind, prompt:q.prompt, hint:q.hint,
       choices:q.choices.slice(), outcome:q.outcome, stop_visited:q.stop_visited,
-      completion_supported:q.completion_supported}
+      completion_supported:q.completion_supported,photo_saved:q.photo_saved===true}
   })
   const revealed = quests.filter(q => q.outcome === 'completed').map(q => q.id)
   const skipped = quests.filter(q => q.outcome === 'skipped').length

@@ -8,6 +8,7 @@ import AudioWaveform from './AudioWaveform.jsx'
 import StampMark from './StampMark.jsx'
 import QuestPanel, {useQuestProgress, QuestStamp} from './QuestPanel.jsx'
 import AchievementPostcard from './AchievementPostcard.jsx'
+import MyQuestPhotos from './MyQuestPhotos.jsx'
 import { afterSplash, afterIntro } from './entry-flow.js'
 import { purchaseLabel, walkEntryAction } from './walk-entry.js'
 import 'leaflet/dist/leaflet.css'
@@ -2149,6 +2150,7 @@ const Row = ({ icon, title, sub, danger, right, onClick, expanded }) => (
 )
 function Settings({ go }) {
   const [credits, setCredits] = useState(false)
+  const [photos,setPhotos]=useState(false)
   const [msg, setMsg] = useState('')
   const pref = patch => { if (LIVE) api.me.preferences(patch).then(u => { profile.user = u }).catch(e => setMsg(friendlyError(e))) }
   const signOut = async () => { try { if (LIVE) await api.auth.logout() } catch (_) {} clearUserData(); go('splash') }
@@ -2173,6 +2175,8 @@ function Settings({ go }) {
           <h2>Privacy &amp; Preferences</h2>
           <Row icon={<Ic i={BarChart3} />} title="Analytics sharing" sub="Help improve the app (opt-in)" right={<Toggle label="Analytics sharing" on={LIVE ? !!(profile.user && profile.user.analytics_opt_in) : false} onChange={n => pref({ analyticsOptIn: n })} />} />
           <Row icon={<Ic i={Download} />} title="Download my data" onClick={exportData} />
+          {LIVE&&<Row icon={<Ic i={Lock}/>} title="My quest photos" sub="View or delete private keepsakes" expanded={photos} onClick={()=>setPhotos(x=>!x)} right={<span className="sarrow" aria-hidden="true">{photos?"⌄":"›"}</span>}/>}
+          {LIVE&&photos&&<MyQuestPhotos api={api}/>}
           <Row icon={<Ic i={Trash2} />} title="Delete my account" sub="Permanent. Cannot be undone" danger onClick={deleteAccount} />
         </div>
         <div className="settings-section" style={{ marginTop: 12 }}>

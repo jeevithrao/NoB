@@ -591,6 +591,32 @@
         "title": "Body_upload_audio_admin_audio_upload_post",
         "type": "object"
       },
+      "Body_upload_quest_photo_sessions__session_id__quests__quest_id__photo_post": {
+        "properties": {
+          "consent": {
+            "const": "true",
+            "title": "Consent",
+            "type": "string"
+          },
+          "content_version": {
+            "minimum": 1.0,
+            "title": "Content Version",
+            "type": "integer"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content_version",
+          "consent",
+          "file"
+        ],
+        "title": "Body_upload_quest_photo_sessions__session_id__quests__quest_id__photo_post",
+        "type": "object"
+      },
       "Body_upload_stop_audio_admin_tours__tour_id__stops__stop_id__audio_post": {
         "properties": {
           "file": {
@@ -2090,6 +2116,42 @@
           "prompt"
         ],
         "title": "QuestDefinition",
+        "type": "object"
+      },
+      "QuestPhotoItem": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "quest_id": {
+            "format": "uuid",
+            "title": "Quest Id",
+            "type": "string"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "tour_name": {
+            "title": "Tour Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "quest_id",
+          "tour_name",
+          "created_at",
+          "size_bytes"
+        ],
+        "title": "QuestPhotoItem",
         "type": "object"
       },
       "QuestStampProgress": {
@@ -4450,6 +4512,11 @@
               }
             ],
             "title": "Outcome"
+          },
+          "photo_saved": {
+            "default": false,
+            "title": "Photo Saved",
+            "type": "boolean"
           },
           "prompt": {
             "title": "Prompt",
@@ -7313,6 +7380,37 @@
         ]
       }
     },
+    "/me/quest-photos": {
+      "get": {
+        "description": "List metadata only; bytes are retrieved via the authenticated photo endpoint.",
+        "operationId": "my_quest_photos_me_quest_photos_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/QuestPhotoItem"
+                  },
+                  "title": "Response My Quest Photos Me Quest Photos Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "My Quest Photos",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/me/stats": {
       "get": {
         "description": "The three numbers on the Profile screen (plus a couple of extras).",
@@ -8329,6 +8427,178 @@
           }
         ],
         "summary": "Attempt Session Quest",
+        "tags": [
+          "quests"
+        ]
+      }
+    },
+    "/sessions/{session_id}/quests/{quest_id}/photo": {
+      "delete": {
+        "description": "Remove the image permanently from active storage; leave earned pieces intact.",
+        "operationId": "delete_quest_photo_sessions__session_id__quests__quest_id__photo_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "quest_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quest Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Quest Photo",
+        "tags": [
+          "quests"
+        ]
+      },
+      "get": {
+        "description": "Owner-only retrieval of their own image, even after a purchase expires.",
+        "operationId": "get_quest_photo_sessions__session_id__quests__quest_id__photo_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "quest_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quest Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Quest Photo",
+        "tags": [
+          "quests"
+        ]
+      },
+      "post": {
+        "description": "Accept one private, normalized photo and award a piece in the same transaction.\n\nA valid image is self-attested evidence, not AI or location verification.",
+        "operationId": "upload_quest_photo_sessions__session_id__quests__quest_id__photo_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "quest_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quest Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_quest_photo_sessions__session_id__quests__quest_id__photo_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestAttemptResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upload Quest Photo",
         "tags": [
           "quests"
         ]

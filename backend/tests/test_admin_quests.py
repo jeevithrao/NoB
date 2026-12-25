@@ -51,10 +51,10 @@ async def test_quest_authoring_validation_and_stale_write(client):
 
 async def test_copy_publish_and_history_protection(client):
     h, tid, path, state, q = await setup(client)
-    photo = q | {"kind": "photo", "choices": [], "correct_option_index": None}
+    photo = q | {"kind": "historical_photo", "choices": [], "correct_option_index": None}
     saved = await client.put(f"{path}?draft_version={state['content_version']}", headers=h, json={"quests": [photo]})
     assert saved.status_code == 200, saved.text
-    assert any("Photo quests" in p for p in (await detail(client, h, tid))["problems"])
+    assert any("Historical photo quests" in p for p in (await detail(client, h, tid))["problems"])
     blocked = await client.post(f"/admin/tours/{tid}/publish", headers=h)
     assert blocked.status_code >= 400, blocked.text
     saved = await client.put(f"{path}?draft_version={saved.json()['content_version']}", headers=h, json={"quests": [q]})
@@ -89,3 +89,11 @@ async def test_concurrent_quest_replacements(client):
     )
     assert sorted(r.status_code for r in results) == [200, 409]
     assert (await client.get(path, headers=h)).json() == next(r.json() for r in results if r.status_code == 200)
+
+async def test_private_photo_quest_can_publish(client):
+    h, tid, path, state, q = await setup(client)
+    photo = q | {"kind": "photo", "choices": [], "correct_option_index": None}
+    r = await client.put(f"{path}?draft_version={state['content_version']}", headers=h, json={"quests": [photo]})
+    assert r.status_code == 200, r.text
+    r = await client.post(f"/admin/tours/{tid}/publish", headers=h)
+    assert r.status_code == 200, r.text

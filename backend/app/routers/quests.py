@@ -1,17 +1,20 @@
 """Session-owned, version-pinned quest progress; independent of walk playback."""
+from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rate_limit import throttle
 from app.database import get_db
 from app.dependencies import get_current_user, get_login_device
-from app.models import Purchase, QuestProgress, SessionEvent, Tour, TourSession, User
+from app.models import Purchase, QuestPhoto, QuestProgress, SessionEvent, Tour, TourSession, User
 from app.schemas.quest import QuestAttempt, QuestAttemptResult, SessionQuests, WalkerQuest
 from app.services.content_versions import get_manifest
-from app.services.quests import QuestDefinition, evaluate_submission, stamp_progress
+from app.services.quests import MAX_PHOTO_QUESTS, QuestDefinition, evaluate_submission, stamp_progress
+from app.services.quest_photos import MAX_ACCOUNT_PHOTOS, read_quest_photo
+from app.services.uploads import UploadRejected
 
 router = APIRouter(prefix="/sessions", tags=["quests"])
 
@@ -72,11 +75,14 @@ async def get_session_quests(
     """Read a session's safe quest definitions and current stamp progress."""
     session = await _owned_session(db, session_id, current_user, login_device, write=False)
     quests, outcomes, visited = await _state(db, session)
+    photo_ids = set()
+    if any(q.kind == 'photo' for q in quests):
+        photo_ids = set((await db.execute(select(QuestPhoto.quest_id).where(QuestPhoto.session_id == session.id))).scalars())
     return SessionQuests(
         session_id=session.id, content_version=session.content_version,
         locked=session.completed or not session.is_resumable or session.content_version is None,
         quests=[WalkerQuest(**q.walker_data(), outcome=outcomes.get(q.id), stop_visited=q.stop_id in visited,
-                            completion_supported=q.kind not in ("photo", "historical_photo")) for q in quests],
+                            completion_supported=q.kind != "historical_photo", photo_saved=q.id in photo_ids) for q in quests],
         progress=stamp_progress(quests, outcomes),
     )
 
@@ -108,8 +114,10 @@ async def attempt_session_quest(
         raise _error(409, "SESSION_LOCKED", "This walk is already closed.")
     if body.action == "complete" and quest.stop_id not in visited:
         raise _error(409, "STOP_NOT_VISITED", "Visit this checkpoint before attempting the quest.")
-    if body.action == "complete" and quest.kind in ("photo", "historical_photo"):
-        raise _error(409, "PHOTO_QUEST_UNAVAILABLE", "Photo uploads are not available yet. You may skip this quest.")
+    if body.action == "complete" and quest.kind == "historical_photo":
+        raise _error(409, "PHOTO_QUEST_UNAVAILABLE", "Historical reference images are not available yet.")
+    if body.action == "complete" and quest.kind == "photo":
+        raise _error(409, "PHOTO_UPLOAD_REQUIRED", "Complete this quest by uploading a private photo.")
     try:
         outcome = evaluate_submission(quest, body)
     except ValueError as exc:
@@ -127,3 +135,103 @@ async def attempt_session_quest(
     # Commit before reporting success; a failed transaction must not reveal a piece.
     await db.commit()
     return result
+
+
+async def _lock_photo_owner(db: AsyncSession, user_id: UUID):
+    """Serialize photo writes with account deletion and per-account quotas."""
+    user = (await db.execute(select(User).where(User.id == user_id)
+                             .with_for_update(of=User).execution_options(populate_existing=True))).scalar_one_or_none()
+    if user is None or user.deleted_at is not None:
+        raise _error(401, "ACCOUNT_UNAVAILABLE", "Sign in to continue.")
+    return user
+
+
+@router.post("/{session_id}/quests/{quest_id}/photo", response_model=QuestAttemptResult)
+async def upload_quest_photo(
+    session_id: UUID, quest_id: UUID,
+    content_version: int = Form(ge=1),
+    consent: Literal["true"] = Form(),
+    file: UploadFile = File(),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    login_device: str = Depends(get_login_device),
+):
+    """Accept one private, normalized photo and award a piece in the same transaction.
+
+    A valid image is self-attested evidence, not AI or location verification.
+    """
+    await throttle(f"quest-photo:{current_user.id}", 12)
+    user = await _lock_photo_owner(db, current_user.id)
+    session = await _owned_session(db, session_id, user, login_device, write=True)
+    if session.content_version != content_version:
+        raise _error(409, "WALK_VERSION_MISMATCH", "Reload the authorized walk before uploading.")
+    quests, outcomes, visited = await _state(db, session)
+    quest = next((q for q in quests if q.id == quest_id), None)
+    if quest is None or quest.kind != "photo":
+        raise _error(404, "PHOTO_QUEST_NOT_FOUND", "Photo quest not found.")
+    # An acknowledged reward never downgrades. A deleted photo is not restored
+    # by an ambiguous retry, even if the original file is still selected.
+    if outcomes.get(quest_id) == "completed":
+        return QuestAttemptResult(quest_id=quest_id, outcome="completed", progress=stamp_progress(quests, outcomes))
+    if session.completed or not session.is_resumable:
+        raise _error(409, "SESSION_LOCKED", "This walk is already closed.")
+    if quest.stop_id not in visited:
+        raise _error(409, "STOP_NOT_VISITED", "Visit this checkpoint before uploading.")
+    account_count = await db.scalar(select(func.count()).select_from(QuestPhoto)
+                                    .join(TourSession, TourSession.id == QuestPhoto.session_id)
+                                    .where(TourSession.user_id == user.id))
+    session_count = await db.scalar(select(func.count()).select_from(QuestPhoto)
+                                    .where(QuestPhoto.session_id == session.id))
+    if account_count >= MAX_ACCOUNT_PHOTOS or session_count >= MAX_PHOTO_QUESTS:
+        raise _error(409, "PHOTO_QUOTA", "Your private photo limit is reached. Delete an old photo in Settings first.")
+    try:
+        image = await read_quest_photo(file)
+    except UploadRejected as exc:
+        raise _error(exc.status_code, exc.code, exc.message) from exc
+    row = await db.get(QuestProgress, (session.id, quest_id))
+    if row is None:
+        db.add(QuestProgress(session_id=session.id, quest_id=quest_id, outcome="completed"))
+    else:
+        row.outcome = "completed"
+    await db.flush()
+    db.add(QuestPhoto(session_id=session.id, quest_id=quest_id, image_data=image))
+    outcomes[quest_id] = "completed"
+    result = QuestAttemptResult(quest_id=quest_id, outcome="completed", progress=stamp_progress(quests, outcomes))
+    await db.commit()
+    return result
+
+
+@router.get("/{session_id}/quests/{quest_id}/photo", response_class=Response,
+            responses={200: {"content": {"image/webp": {}}}})
+async def get_quest_photo(
+    session_id: UUID, quest_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Owner-only retrieval of their own image, even after a purchase expires."""
+    raw = await db.scalar(select(QuestPhoto.image_data)
+                          .join(TourSession, TourSession.id == QuestPhoto.session_id)
+                          .where(QuestPhoto.session_id == session_id, QuestPhoto.quest_id == quest_id,
+                                 TourSession.user_id == current_user.id))
+    if raw is None:
+        raise _error(404, "PHOTO_NOT_FOUND", "Private photo not found.")
+    return Response(content=raw, media_type="image/webp",
+                    headers={"Cache-Control": "private, no-store",
+                             "Content-Disposition": 'inline; filename="quest-photo.webp"'})
+
+
+@router.delete("/{session_id}/quests/{quest_id}/photo", status_code=204, response_class=Response)
+async def delete_quest_photo(
+    session_id: UUID, quest_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Remove the image permanently from active storage; leave earned pieces intact."""
+    await _lock_photo_owner(db, current_user.id)
+    owned = await db.scalar(select(TourSession.id).where(TourSession.id == session_id,
+                                                        TourSession.user_id == current_user.id))
+    if owned is None:
+        raise _error(404, "PHOTO_NOT_FOUND", "Private photo not found.")
+    await db.execute(delete(QuestPhoto).where(QuestPhoto.session_id == session_id, QuestPhoto.quest_id == quest_id))
+    await db.commit()
+    return Response(status_code=204, headers={"Cache-Control": "private, no-store"})

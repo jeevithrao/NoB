@@ -1,7 +1,6 @@
 """Versioned quest rules. Pure functions; never trust client completion claims.
 
-Quest answers stay server-side. Photography is deliberately not awardable until
-a private, session-owned upload has been verified by the future media service.
+Quest answers stay server-side. Photo awards use the separate authenticated upload endpoint.
 """
 from typing import Annotated, Literal, Mapping, Sequence
 from uuid import UUID
@@ -12,6 +11,7 @@ QuestKind = Literal["quiz", "observation", "reflection", "photo", "historical_ph
 QuestOutcome = Literal["completed", "skipped"]
 Choice = Annotated[str, Field(min_length=1, max_length=180)]
 MAX_QUESTS = 100
+MAX_PHOTO_QUESTS = 10
 
 
 class QuestDefinition(BaseModel):
@@ -59,6 +59,8 @@ def validate_quest_set(quests: Sequence[QuestDefinition], active_stop_ids: set[U
     """Call with the active stops of this exact content version before publish."""
     if len(quests) > MAX_QUESTS:
         raise ValueError(f"A walk may contain at most {MAX_QUESTS} quests.")
+    if sum(q.kind in ("photo", "historical_photo") for q in quests) > MAX_PHOTO_QUESTS:
+        raise ValueError(f"A walk may contain at most {MAX_PHOTO_QUESTS} photo quests.")
     if len({q.id for q in quests}) != len(quests):
         raise ValueError("Quest IDs must be unique within a walk.")
     if any(q.stop_id not in active_stop_ids for q in quests):
@@ -81,7 +83,7 @@ def evaluate_submission(quest: QuestDefinition, submission: QuestSubmission) -> 
             raise ValueError("Invalid quiz option.")
         return "completed" if submission.choice_index == quest.correct_option_index else None
     if quest.kind in ("photo", "historical_photo"):
-        raise ValueError("Photography requires a verified private upload; not enabled yet.")
+        raise ValueError("Photography requires a verified private upload.")
     if not submission.acknowledged or submission.choice_index is not None:
         raise ValueError("Confirm the observation or reflection.")
     return "completed"

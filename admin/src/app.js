@@ -652,7 +652,7 @@ function renderQuestEditor(e){
     e.error?el('p',{id:'quest-error',tabindex:'-1',class:'notice error',role:'alert'},e.error):null,notice(e.message),
     e.busy&&!e.data?notice('Loading quests…'):null)
   if(e.data){
-    panel.append(el('p',{class:'muted'},'Each completed quest reveals one stamp piece. Reorder quests to define the artwork sequence. Photo quests are draft-only until secure uploads are ready.'))
+    panel.append(el('p',{class:'muted'},'Each completed quest reveals one stamp piece. Reorder quests to define the artwork sequence. Private photo quests are available; historical-photo quests require licensed reference images.'))
     if(!e.data.draft_editable)panel.append(notice('Read-only: copy this walk to a new draft to edit its quests.'))
     if(!e.data.stops.length)panel.append(notice('Add and save a checkpoint in Walk route before creating quests.'))
     const list=el('div',{class:'quest-list'})
@@ -675,7 +675,7 @@ function renderQuestEditor(e){
         textarea('hint','Hint '+(i+1)+' (optional)',{rows:2,maxlength:500}),
         q.kind==='quiz'?el('div',{},textarea('choicesText','Answer options '+(i+1)+' (one per line)',{rows:4,maxlength:1090}),
           field('correctNumber','Correct option number '+(i+1),{type:'number',min:1,max:6,step:1,inputmode:'numeric'})):null,
-        ['photo','historical_photo'].includes(q.kind)?el('p',{class:'fine'},'This quest blocks publication until secure photography support is available.'):null,
+        q.kind==='historical_photo'?el('p',{class:'fine'},'This quest blocks publication until licensed historical reference images are available.'):q.kind==='photo'?el('p',{class:'fine'},'The walker must explicitly confirm a private photo upload. Choose a safe, permitted landmark.'):null,
         el('div',{class:'editor-actions'},button('Move up',()=>moveQuest(e,i,-1),{class:'secondary',disabled:blocked||i===0,'aria-label':'Move quest '+(i+1)+' up'}),
           button('Move down',()=>moveQuest(e,i,1),{class:'secondary',disabled:blocked||i===e.rows.length-1,'aria-label':'Move quest '+(i+1)+' down'}),
           button('Remove',()=>{if(window.confirm('Remove this quest from the draft?')){e.rows.splice(i,1);questTouched(e);render()}},{class:'secondary danger',disabled:blocked,'aria-label':'Remove quest '+(i+1)}))))

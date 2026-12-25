@@ -261,7 +261,7 @@ export function mapViewport(points,width=800,height=400) {
 
 export const QUEST_KINDS = [
   ['quiz','Multiple-choice quiz'], ['observation','Observation'], ['reflection','Reflection'],
-  ['photo','Photo (draft only)'], ['historical_photo','Historical photo (draft only)'],
+  ['photo','Private photo'], ['historical_photo','Historical photo (draft only)'],
 ]
 export function questForm(q = {}, stopId = '') {
   return { id:q.id || globalThis.crypto.randomUUID(), stop_id:q.stop_id || stopId,
@@ -271,6 +271,7 @@ export function questForm(q = {}, stopId = '') {
 }
 export function validateQuestDraft(rows, stops) {
   if(!Array.isArray(rows)||rows.length>100)throw Error('A walk may contain at most 100 quests.')
+  if(rows.filter(q=>['photo','historical_photo'].includes(q.kind)).length>10)throw Error('A walk may contain at most 10 photo quests.')
   const validStops=new Set(stops.map(s=>s.id)), seen=new Set()
   return rows.map((q,i)=>{
     const label='Quest '+(i+1)

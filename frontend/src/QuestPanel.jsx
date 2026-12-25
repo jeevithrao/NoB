@@ -86,7 +86,29 @@ export function useQuestProgress({live,api,flush,isCurrent,online,sealed,storage
       if(current())setError((e.message||networkMessage)+' Refresh to check before retrying.')
     }finally{operation.current='';if(current())setBusy('')}
   }
-  return {enabled,data,busy,error,feedback,refresh,attempt,operation,confirmed,pending,offlineEnabled:Boolean(queueOffline),localVisited:stopId=>{try{const local=getPending?.();return Boolean(local?.sessionId===live?.session.id&&local.events.some(e=>e.stopId===stopId&&e.type==='arrived'))}catch{return false}}}
+  async function uploadPhoto(id,file){
+    if(!canStart()||!file||file.size<1||file.size>8*1024*1024)return
+    operation.current='submit';setBusy('submit');setError('');setFeedback('')
+    try{
+      await deadline(()=>flush())
+      if(!current()||sealed.current)return
+      const before=await read()
+      if(!current()||sealed.current)return
+      save(before)
+      const q=before.quests.find(q=>q.id===id)
+      if(!q||q.kind!=='photo'||before.locked||!q.stop_visited)throw new Error('Visit and sync this checkpoint first.')
+      if(q.outcome==='completed'){setFeedback('Quest already completed.');return}
+      const result=await deadline(signal=>api.sessions.uploadQuestPhoto(live.session.id,id,live.sessionVersion,file,signal),30000)
+      if(!current()||sealed.current)return
+      if(result?.quest_id!==id||result.outcome!=='completed')throw new Error('Photo upload could not be verified.')
+      const after=await read();if(!current()||sealed.current)return
+      save(after)
+      if(!after.quests.some(x=>x.id===id&&x.outcome==='completed'))throw new Error('Refresh to verify your photo quest reward.')
+      setFeedback('Photo quest completed. Manage your private photo in Settings.')
+    }catch(e){if(current())setError((e.message||networkMessage)+' Refresh to verify before trying again.')}
+    finally{operation.current='';if(current())setBusy('')}
+  }
+  return {enabled,data,busy,error,feedback,refresh,attempt,uploadPhoto,operation,confirmed,pending,offlineEnabled:Boolean(queueOffline),localVisited:stopId=>{try{const local=getPending?.();return Boolean(local?.sessionId===live?.session.id&&local.events.some(e=>e.stopId===stopId&&e.type==='arrived'))}catch{return false}}}
 }
 
 export function QuestStamp({data,slug,label}) {
@@ -107,20 +129,44 @@ export function QuestStamp({data,slug,label}) {
   </div>
 }
 
-function QuestCard({quest,stop,disabled,onAttempt}) {
+function PhotoQuestInput({disabled,onUpload,online}) {
+  const [file,setFile]=useState(null),[preview,setPreview]=useState(''),[consent,setConsent]=useState(false),[error,setError]=useState('')
+  const choose=e=>{
+    const next=e.target.files?.[0]
+    setConsent(false);setError('');setFile(null);setPreview('')
+    if(!next)return
+    if(next.size<1||next.size>8*1024*1024||!['image/jpeg','image/png','image/webp'].includes(next.type)){setError('Choose a JPEG, PNG or WebP photo up to 8 MB.');return}
+    setFile(next);setPreview(URL.createObjectURL(next))
+  }
+  useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview)},[preview])
+  return <div className="quest-photo-input">
+    <p className="quest-caption">Take or select a photo of the landmark. Avoid faces, private details and restricted photography.</p>
+    {!online?<p className="quest-caption">Connect to upload. Photos are not queued or stored locally by this app.</p>:<>
+      <label className="quest-photo-label">Choose photo<input type="file" accept="image/jpeg,image/png,image/webp" disabled={disabled} onChange={choose}/></label>
+      {preview&&<img className="quest-private-preview" src={preview} alt="Selected photo preview"/>}
+      {file&&<label className="quest-photo-consent"><input type="checkbox" checked={consent} disabled={disabled} onChange={e=>setConsent(e.target.checked)}/>I confirm I can upload this photo. Store a private, resized copy in my account. I can delete it in Settings.</label>}
+      {error&&<p role="alert">{error}</p>}
+      <button type="button" className="btn-primary" disabled={disabled||!file||!consent} onClick={()=>onUpload(file)}>Upload private photo</button>
+    </>}
+  </div>
+}
+
+function QuestCard({quest,stop,disabled,onAttempt,onUpload,online}) {
   const [selected,setSelected]=useState(null)
   const [hint,setHint]=useState(false)
   const done=quest.outcome==='completed', skipped=quest.outcome==='skipped'
   return <article className="quest-item">
     <p className="quest-caption">{stop?.n||'Checkpoint'} · {done?'Completed':skipped?'Skipped':!quest.stop_visited?'Not visited':'Ready'}</p>
     <h3>{quest.prompt}</h3>
+    {done&&quest.kind==='photo'&&<p className="quest-caption">{quest.photo_saved?'Private photo saved · Settings → My quest photos':'Photo removed · stamp piece retained'}</p>}
     {!done && <>
       {quest.hint&&<button type="button" className="quest-text-btn" aria-expanded={hint} onClick={()=>setHint(x=>!x)}>{hint?'Hide hint':'Show hint'}</button>}
       {hint&&<p className="quest-hint">{quest.hint}</p>}
       {!quest.completion_supported?<p className="quest-caption">Photo submissions are not available yet.</p>:!quest.stop_visited?<p className="quest-caption">Visit this checkpoint and sync your arrival first.</p>:quest.kind==='quiz'&&
         <fieldset className="quest-options"><legend>Choose one answer</legend>{quest.choices.map((choice,i)=><label key={i}><input type="radio" name={'quest-'+quest.id} checked={selected===i} disabled={disabled} onChange={()=>setSelected(i)}/><span>{choice}</span></label>)}</fieldset>}
+      {quest.kind==='photo'&&quest.completion_supported&&quest.stop_visited&&<PhotoQuestInput disabled={disabled} online={online} onUpload={file=>onUpload(quest.id,file)}/>}
       <div className="quest-actions">
-        {quest.completion_supported&&quest.stop_visited&&<button type="button" className="btn-primary" disabled={disabled||(quest.kind==='quiz'&&selected===null)} onClick={()=>onAttempt(quest.id,'complete',selected)}>{quest.kind==='quiz'?'Check answer':'Mark complete'}</button>}
+        {quest.kind!=='photo'&&quest.completion_supported&&quest.stop_visited&&<button type="button" className="btn-primary" disabled={disabled||(quest.kind==='quiz'&&selected===null)} onClick={()=>onAttempt(quest.id,'complete',selected)}>{quest.kind==='quiz'?'Check answer':'Mark complete'}</button>}
         {!skipped&&<button type="button" className="quest-text-btn" disabled={disabled} onClick={()=>onAttempt(quest.id,'skip')}>Skip quest</button>}
       </div>
     </>}
@@ -146,6 +192,6 @@ export default function QuestPanel({controller:q,live,walk,cur,online,finishing}
       {ordered.length>0&&<button className="btn-ghost" type="button" aria-expanded={show} onClick={()=>setShow(x=>!x)}>{show?'Hide quests':'View quests'}</button>}
       <button type="button" className="quest-text-btn" disabled={!online||Boolean(q.busy)||finishing} onClick={q.refresh}>{q.busy?'Syncing…':'Refresh quests'}</button>
     </div>
-    {show&&ordered.map(quest=><QuestCard key={quest.id} quest={{...quest,stop_visited:quest.stop_visited||(!online&&q.localVisited(quest.stop_id))}} stop={live.stops.find(s=>s.id===quest.stop_id)} disabled={disabled||q.pending.some(p=>p.questId===quest.id)} onAttempt={q.attempt}/>)}
+    {show&&ordered.map(quest=><QuestCard key={quest.id} quest={{...quest,stop_visited:quest.stop_visited||(!online&&q.localVisited(quest.stop_id))}} stop={live.stops.find(s=>s.id===quest.stop_id)} disabled={disabled||q.pending.some(p=>p.questId===quest.id)} onAttempt={q.attempt} onUpload={q.uploadPhoto} online={online}/>)}
   </section>
 }

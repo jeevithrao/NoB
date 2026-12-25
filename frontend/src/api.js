@@ -112,20 +112,21 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
     return refreshing
   }
 
-  async function request(method, path, { query, body, auth = true, headers = {}, retry = true, cache, signal } = {}) {
+  async function request(method, path, { query, body, auth = true, headers = {}, retry = true, cache, signal, binary = false } = {}) {
     return bounded(async (requestSignal) => {
     const h = { Accept: 'application/json', ...headers }
-    if (body !== undefined) h['Content-Type'] = 'application/json'
+    const multipart = typeof FormData !== 'undefined' && body instanceof FormData
+    if (body !== undefined && !multipart) h['Content-Type'] = 'application/json'
     const token = store.getItem(K.access)
     if (auth && token) h.Authorization = 'Bearer ' + token
-    const res = await doFetch(base + path + qs(query), { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), ...(cache ? {cache} : {}), signal: requestSignal })
+    const res = await doFetch(base + path + qs(query), { method, headers: h, body: body === undefined ? undefined : multipart ? body : JSON.stringify(body), ...(cache ? {cache} : {}), signal: requestSignal })
 
     if (res.status === 401 && auth && token) {
       const err = await toError(res)
       if (err.code === 'TOKEN_EXPIRED' && retry) {
         try {
           await refresh()
-          return request(method, path, { query, body, auth, headers, retry: false, cache, signal })
+          return request(method, path, { query, body, auth, headers, retry: false, cache, signal, binary })
         } catch (refreshError) {
           if (!(refreshError instanceof ApiError) || ![401,403].includes(refreshError.status)) throw refreshError
           /* confirmed auth failure falls through to sign-out */
@@ -139,6 +140,7 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
     if (!res.ok) throw await toError(res)
     if (res.status === 204) return null
     const type = res.headers.get('content-type') || ''
+    if(binary){if(!/^image\/webp(?:;|$)/i.test(type))throw new ApiError(502,'INVALID_PHOTO','Invalid private photo response.');const blob=await res.blob();if(!blob.size||blob.size>512*1024)throw new ApiError(502,'INVALID_PHOTO','Invalid private photo size.');return blob}
     return type.includes('json') ? res.json() : res
     }, signal)
   }
@@ -217,6 +219,13 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
       summary: sessionId => get(`/sessions/${sessionId}/summary`), // the "Walk complete" screen
       quests: (sessionId, signal) => get(`/sessions/${encodeURIComponent(sessionId)}/quests`, {cache:'no-store', signal}),
       attemptQuest: (sessionId, questId, body, signal) => post(`/sessions/${encodeURIComponent(sessionId)}/quests/${encodeURIComponent(questId)}/attempt`, body, {cache:'no-store', signal}),
+      uploadQuestPhoto: (sessionId, questId, version, file, signal) => {
+        const form=new FormData();form.append('file',file);form.append('content_version',String(version));form.append('consent','true')
+        return post(`/sessions/${encodeURIComponent(sessionId)}/quests/${encodeURIComponent(questId)}/photo`, form, {cache:'no-store',signal})
+      },
+      questPhoto: (sessionId, questId) => get(`/sessions/${encodeURIComponent(sessionId)}/quests/${encodeURIComponent(questId)}/photo`, {cache:'no-store',binary:true}),
+      deleteQuestPhoto: (sessionId, questId) => del(`/sessions/${encodeURIComponent(sessionId)}/quests/${encodeURIComponent(questId)}/photo`, {cache:'no-store'}),
+
     },
 
     // ---------- reactions (only after completing the walk) ----------
@@ -247,6 +256,7 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
       stats: () => get('/me/stats'),
       passport: ({ includeEmpty = true } = {}) => get('/me/passport', { query: { include_empty: includeEmpty } }),
       exportData: () => get('/me/export'),
+      questPhotos: () => get('/me/quest-photos',{cache:'no-store'}),
       deleteAccount: async () => {
         await request('DELETE', '/me', { body: { confirm: 'DELETE' } })
         clearTokens()

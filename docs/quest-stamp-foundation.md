@@ -7,8 +7,8 @@
 - The rules module validates checkpoint membership, question options, and unique quest IDs.
 - Quiz answers are checked server-side. Observation/reflection are self-attested; they do not prove physical presence.
 - Skipping is permitted and does not reveal a piece. An empty quest list never unlocks a stamp.
-- Photo and historical-photo definitions are supported, but submissions fail closed until private uploads are implemented.
-- Authenticated walker quest endpoints are implemented. Admin draft editor, connected walker quests, durable offline attempts, and achievement postcard export are implemented; photo uploads and existing passport integration remain pending.
+- Private photo quests accept consented, normalized uploads. Historical-photo definitions remain draft-only until licensed reference images are supported.
+- Authenticated walker quest endpoints are implemented. Admin draft editor, connected walker quests, durable offline attempts, and achievement postcard export are implemented; private photo uploads are implemented; historical comparison and existing passport integration remain pending.
 
 ## Next slices
 
@@ -16,7 +16,7 @@
 2. Authenticated walker API (implemented; CI verification pending): session ownership, entitlement/device binding, pinned-version check, stop eligibility and idempotent outcome writes under session lock. Only safe quest projections are returned. Wrong answers retry; skipped quests can be completed before walk closure; completion never downgrades.
 3. Walker UI and offline queue (implemented): completion independent of tour playback, accessible skip/hints, per-quest stamp pieces and resume after reload. Quiz validation happens on sync, not by exposing answer keys offline.
 4. Stamp art and postcard export (implemented for confirmed full quest stamps): original commissioned/licensed assets, actual or clearly estimated distance and duration, preview and explicit share confirmation.
-5. Photo upload: separate private storage, explicit upload/share consent, EXIF removal, size/type validation, ownership checks and deletion. Historical references need provenance and display/reuse rights.
+5. Photo upload (implemented, CI pending): database-backed private photo storage, explicit upload consent, EXIF removal, size/type validation, ownership checks and deletion. Historical references need provenance and display/reuse rights.
 6. Future: community memories, moderation, time capsules and curated support.
 
 ## Compatibility
@@ -36,13 +36,13 @@ Local pure rules: from repository root, run
 - Sync arrival events before completion attempts. The existing client-reported arrival event is an eligibility signal, not independently verified GPS proof. Skip works without arrival and never reveals a piece. Queued attempts must be synchronized before closing the session.
 - Closed walks permit only harmless retries of recorded outcomes. A completed quest cannot regress. No new progress can be created after closure.
 - Paid walks require a valid completed purchase; active device mismatch and pending refunds block access. Completed history remains readable by the owner on another device when the purchase is valid.
-- Photo completion is blocked until uploads exist. No image or answer text is persisted; no correct answer key appears in responses.
+- Ordinary photo completion requires the dedicated multipart upload endpoint. No original image, original filename, or correct answer key appears in responses. Historical photo completion remains blocked.
 
 The API snapshot includes the two new endpoints. Five real PostgreSQL/ASGI regression tests cover access controls, answer privacy, version pins, concurrency, closure, photo gating and paid entitlement. 
 
 ## Admin Studio authoring
 
-Open a walk in the Admin Studio and select **Quests**. Add quiz, observation or reflection prompts, choose an active checkpoint, optionally set a hint, and reorder the list to define stamp-piece order. Quiz answer keys are visible only in the authenticated admin interface. Save explicitly; concurrent writes and unconfirmed saves require reopening the walk. Photo and historical-photo drafts can be authored but block publishing until verified private uploads are implemented. Live, archived and historical drafts are read-only; copying creates new quest and checkpoint IDs. A stop with quests cannot be archived until the quests are moved or removed. The audit trail records counts rather than prompts or answers.
+Open a walk in the Admin Studio and select **Quests**. Add quiz, observation or reflection prompts, choose an active checkpoint, optionally set a hint, and reorder the list to define stamp-piece order. Quiz answer keys are visible only in the authenticated admin interface. Save explicitly; concurrent writes and unconfirmed saves require reopening the walk. Ordinary photo quests can be published (maximum ten per walk); historical-photo drafts block publication pending licensed references. Live, archived and historical drafts are read-only; copying creates new quest and checkpoint IDs. A stop with quests cannot be archived until the quests are moved or removed. The audit trail records counts rather than prompts or answers.
 
 The admin API uses GET and PUT /admin/tours/{tour_id}/quests; replacement requires the exact draft_version query parameter. New tests cover admin permissions, invalid definitions, concurrent saves, copy/publish/history guards, UI form validation and a mocked browser workflow.
 
@@ -53,3 +53,11 @@ For a pinned, authenticated walk, the player synchronizes existing arrival event
 Quest writes require connectivity to award pieces. After a successful session quest read, the browser caches the safe prompt/outcome projection scoped to the owner, session and version. Offline answers and skips can be queued in the existing durable walk outbox; arrivals drain first, then attempts, then completion intent. No answer key or unverified completion is saved locally. Reconnect or use Refresh quests to recover authoritative progress. A queued incorrect quiz is acknowledged without revealing a piece. A timeout or malformed response cannot reveal a stamp piece. Existing walks without quests and local rehearsal retain their normal experience. Before ending offline, users are warned that queued answers may be incorrect. Only a confirmed completed walk with all quest pieces unlocked can create a shareable PNG; it includes route distance and guide estimate, not falsely measured GPS distance or elapsed time. Preview, download and supported OS share are explicit user actions, with no upload or identity information in the postcard.
 
 Test coverage: pure session/piece validation, submission payloads, no-store API requests, and a mocked mobile Chromium harness exercising incorrect/correct answers, checkpoint eligibility, hints, offline recovery, and version mismatches. The real full-browser regression still requires a valid licensed pilot map archive.
+
+## Private quest photos
+
+- After a confirmed checkpoint arrival, the walker chooses/takes a JPEG, PNG or WebP, previews it, and explicitly consents to private storage. Uploads require connectivity; they are not queued offline. An image is self-attested evidence, not verified GPS, landmark recognition or anti-cheat proof.
+- The server rejects invalid or animated files, limits incoming photos to 8 MiB / 16 megapixels, and stores only a new WebP up to 1280 pixels and 512 KiB without original filenames or metadata. A fresh canvas strips GPS/EXIF; users should still avoid photographing faces, private information or sensitive locations.
+- The authenticated multipart POST /sessions/{session_id}/quests/{quest_id}/photo accepts content_version, consent=true and file. Completion and photo insertion commit together. Retries cannot create duplicate photos or restore deleted ones. Only the owner can retrieve or delete the image; no public URL or shared album is created.
+- Settings → My quest photos allows viewing, downloading and deleting saved photos. Deletion keeps earned stamp pieces. Account deletion erases live stored photo bytes; the export lists authenticated download paths. Production backup retention and erasure procedures must be confirmed before public launch.
+- Pilot storage uses PostgreSQL (up to 50 photos / about 25 MiB per user); no paid object storage is required. Before scaling, migrate to a private object bucket with per-user authorization, lifecycle and cleanup policies. Historical comparison awaits licensed images, provenance/credit, and safe display. Public galleries or AI recognition are not included.

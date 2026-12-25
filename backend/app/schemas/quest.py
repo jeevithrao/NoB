@@ -1,4 +1,5 @@
 """Walker-facing quest contracts. Server-only answer keys are never included."""
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -29,6 +30,7 @@ class WalkerQuest(BaseModel):
     outcome: QuestOutcome | None
     stop_visited: bool
     completion_supported: bool
+    photo_saved: bool = False
 
 
 class SessionQuests(BaseModel):
@@ -43,3 +45,11 @@ class QuestAttemptResult(BaseModel):
     quest_id: UUID
     outcome: Literal["completed", "skipped", "incorrect"]
     progress: QuestStampProgress
+
+
+class QuestPhotoItem(BaseModel):
+    session_id: UUID
+    quest_id: UUID
+    tour_name: str
+    created_at: datetime
+    size_bytes: int

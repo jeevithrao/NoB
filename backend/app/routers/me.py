@@ -19,6 +19,8 @@ from app.models import (
     Notification,
     OtpRequest,
     Purchase,
+    QuestPhoto,
+    QuestProgress,
     SavedTour,
     Tour,
     TourComment,
@@ -38,6 +40,8 @@ from app.schemas.me import (
     ProfileUpdate,
 )
 from app.schemas.user import UserOut
+from app.schemas.quest import QuestPhotoItem
+from app.routers.quests import _lock_photo_owner
 from app.services.consent import record_current_consent
 from app.schemas.tour import NeighbourhoodRef
 
@@ -206,6 +210,24 @@ async def update_preferences(
     return current_user
 
 
+async def _my_quest_photos(db: AsyncSession, uid: uuid.UUID) -> list[QuestPhotoItem]:
+    rows = (await db.execute(
+        select(QuestPhoto.session_id, QuestPhoto.quest_id, Tour.name.label("tour_name"),
+               QuestPhoto.created_at, func.octet_length(QuestPhoto.image_data).label("size_bytes"))
+        .join(TourSession, TourSession.id == QuestPhoto.session_id)
+        .join(Tour, Tour.id == TourSession.tour_id)
+        .where(TourSession.user_id == uid)
+        .order_by(QuestPhoto.created_at.desc(), QuestPhoto.quest_id)
+    )).mappings().all()
+    return [QuestPhotoItem.model_validate(dict(row)) for row in rows]
+
+
+@router.get("/quest-photos", response_model=list[QuestPhotoItem])
+async def my_quest_photos(db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """List metadata only; bytes are retrieved via the authenticated photo endpoint."""
+    return await _my_quest_photos(db, current_user.id)
+
+
 @router.get("/export")
 async def export_my_data(db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
     """"Download my data": everything we hold about the user, as JSON.
@@ -226,7 +248,15 @@ async def export_my_data(db: AsyncSession = Depends(get_db), current_user: User 
         await db.execute(select(ConsentEvent).where(ConsentEvent.user_id == uid).order_by(ConsentEvent.accepted_at))
     ).scalars().all()
 
+    quest_rows = (await db.execute(select(QuestProgress.session_id, QuestProgress.quest_id, QuestProgress.outcome,
+                                          QuestProgress.recorded_at)
+                                    .join(TourSession, TourSession.id == QuestProgress.session_id)
+                                    .where(TourSession.user_id == uid))).all()
+    photos = await _my_quest_photos(db, uid)
     payload = {
+        "quest_progress": [{"session_id": str(r.session_id), "quest_id": str(r.quest_id),
+                            "outcome": r.outcome, "recorded_at": iso(r.recorded_at)} for r in quest_rows],
+        "quest_photos": [p.model_dump(mode="json") | {"download_path": f"/sessions/{p.session_id}/quests/{p.quest_id}/photo"} for p in photos],
         "exported_at": iso(datetime.now(timezone.utc)),
         "profile": {
             "id": str(current_user.id),
@@ -291,7 +321,10 @@ async def delete_my_account(
     Admin accounts cannot be deleted this way."""
     if current_user.role == "admin":
         raise _api_error(status.HTTP_409_CONFLICT, "ADMIN_CANNOT_BE_DELETED", "Admin accounts can't be deleted here.")
+    current_user = await _lock_photo_owner(db, current_user.id)
     uid, old_email = current_user.id, current_user.email
+
+    await db.execute(delete(QuestPhoto).where(QuestPhoto.session_id.in_(select(TourSession.id).where(TourSession.user_id == uid))))
 
     await db.execute(delete(TourComment).where(TourComment.user_id == uid))
     await db.execute(delete(TourLike).where(TourLike.user_id == uid))
