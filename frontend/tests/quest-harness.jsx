@@ -12,10 +12,25 @@ const definitions=[
   {id:'q1',stop_id:'s1',kind:'quiz',prompt:'Which tree?',hint:'Look around',choices:['Neem','Banyan'],outcome:null,stop_visited:true,completion_supported:true},
   {id:'q2',stop_id:'s2',kind:'observation',prompt:'Find a doorway',hint:null,choices:[],outcome:null,stop_visited:false,completion_supported:true}
 ]
+if(new URLSearchParams(location.search).get('historical')==='1'){
+  definitions[0]={...definitions[0],kind:'historical_photo',choices:[],prompt:'Recreate this historic view',hint:null,historical_reference:{image_id:'archive',title:'Historic market',era:'c. 1920',credit:'Fixture creator',source_url:'https://example.test/archive',rights:'cc0',rights_note:'Synthetic test fixture'}}
+}
 window.fixture={writes:0,flushes:0,valid:true,visit:()=>appendOutbox(localStorage,owner,identity,[{id:'arrive2',stopId:'s2',type:'arrived',at:new Date()}])}
 const progress=()=>{const revealed=definitions.filter(q=>q.outcome==='completed').map(q=>q.id);return {total:2,completed:revealed.length,skipped:definitions.filter(q=>q.outcome==='skipped').length,revealed_quest_ids:revealed,stamp_unlocked:revealed.length===2}}
 const api={sessions:{
   quests:async()=>({session_id:'session',content_version:window.fixture.valid?3:4,locked:false,quests:structuredClone(definitions),progress:progress()}),
+  questReference:async(sid,id)=>{
+    if(sid!=='session'||id!=='q1')throw Error('Invalid reference request')
+    const canvas=document.createElement('canvas');canvas.width=20;canvas.height=20
+    canvas.getContext('2d').fillRect(0,0,20,20)
+    return new Promise(resolve=>canvas.toBlob(resolve,'image/webp'))
+  },
+  uploadQuestPhoto:async(sid,id,version,file)=>{
+    if(sid!=='session'||id!=='q1'||version!==3||!file.size||!window.fixture.flushes)throw Error('Invalid photo request')
+    window.fixture.writes++
+    definitions[0].outcome='completed';definitions[0].photo_saved=true
+    return {quest_id:id,outcome:'completed',progress:progress()}
+  },
   attemptQuest:async(sid,id,body)=>{
     if(sid!=='session'||body.content_version!==3||!window.fixture.flushes)throw Error('Invalid request')
     window.fixture.writes++

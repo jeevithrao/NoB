@@ -4,14 +4,37 @@ Quest answers stay server-side. Photo awards use the separate authenticated uplo
 """
 from typing import Annotated, Literal, Mapping, Sequence
 from uuid import UUID
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 QuestKind = Literal["quiz", "observation", "reflection", "photo", "historical_photo"]
 QuestOutcome = Literal["completed", "skipped"]
 Choice = Annotated[str, Field(min_length=1, max_length=180)]
 MAX_QUESTS = 100
 MAX_PHOTO_QUESTS = 10
+
+
+class HistoricalReference(BaseModel):
+    """Attested provenance accompanies the immutable image, not a remote embed."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, frozen=True)
+
+    image_id: UUID
+    title: str = Field(min_length=1, max_length=200)
+    era: str = Field(min_length=1, max_length=80)
+    credit: str = Field(min_length=1, max_length=300)
+    source_url: str = Field(min_length=1, max_length=1000)
+    rights: Literal["public_domain", "cc0", "cc_by", "cc_by_sa", "written_permission"]
+    rights_note: str = Field(min_length=1, max_length=500)
+
+    @field_validator("source_url")
+    @classmethod
+    def secure_source(cls, value):
+        parsed = urlsplit(value)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value) or "\\" in value:
+            raise ValueError("Use an HTTPS source URL without credentials.")
+        return value
 
 
 class QuestDefinition(BaseModel):
@@ -25,8 +48,12 @@ class QuestDefinition(BaseModel):
     choices: tuple[Choice, ...] = Field(default=(), max_length=6)
     correct_option_index: int | None = Field(default=None, ge=0, strict=True)
 
+    historical_reference: HistoricalReference | None = None
+
     @model_validator(mode="after")
     def check_answer(self):
+        if self.historical_reference is not None and self.kind != "historical_photo":
+            raise ValueError("Only historical photo quests may include a reference.")
         if self.kind == "quiz":
             if len(self.choices) < 2 or len({c.casefold() for c in self.choices}) != len(self.choices):
                 raise ValueError("A quiz needs at least two distinct options.")

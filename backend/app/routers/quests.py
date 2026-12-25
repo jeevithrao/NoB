@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.rate_limit import throttle
 from app.database import get_db
 from app.dependencies import get_current_user, get_login_device
-from app.models import Purchase, QuestPhoto, QuestProgress, SessionEvent, Tour, TourSession, User
+from app.models import Purchase, QuestPhoto, QuestProgress, QuestReference, SessionEvent, Tour, TourSession, User
 from app.schemas.quest import QuestAttempt, QuestAttemptResult, SessionQuests, WalkerQuest
 from app.services.content_versions import get_manifest
 from app.services.quests import MAX_PHOTO_QUESTS, QuestDefinition, evaluate_submission, stamp_progress
@@ -76,13 +76,17 @@ async def get_session_quests(
     session = await _owned_session(db, session_id, current_user, login_device, write=False)
     quests, outcomes, visited = await _state(db, session)
     photo_ids = set()
-    if any(q.kind == 'photo' for q in quests):
+    if any(q.kind in ('photo', 'historical_photo') for q in quests):
         photo_ids = set((await db.execute(select(QuestPhoto.quest_id).where(QuestPhoto.session_id == session.id))).scalars())
+    reference_ids = {q.historical_reference.image_id for q in quests if q.historical_reference}
+    available_references = set()
+    if reference_ids:
+        available_references = set((await db.execute(select(QuestReference.id).where(QuestReference.id.in_(reference_ids)))).scalars())
     return SessionQuests(
         session_id=session.id, content_version=session.content_version,
         locked=session.completed or not session.is_resumable or session.content_version is None,
         quests=[WalkerQuest(**q.walker_data(), outcome=outcomes.get(q.id), stop_visited=q.stop_id in visited,
-                            completion_supported=q.kind != "historical_photo", photo_saved=q.id in photo_ids) for q in quests],
+                            completion_supported=q.kind != "historical_photo" or (q.historical_reference is not None and q.historical_reference.image_id in available_references), photo_saved=q.id in photo_ids) for q in quests],
         progress=stamp_progress(quests, outcomes),
     )
 
@@ -114,9 +118,9 @@ async def attempt_session_quest(
         raise _error(409, "SESSION_LOCKED", "This walk is already closed.")
     if body.action == "complete" and quest.stop_id not in visited:
         raise _error(409, "STOP_NOT_VISITED", "Visit this checkpoint before attempting the quest.")
-    if body.action == "complete" and quest.kind == "historical_photo":
+    if body.action == "complete" and quest.kind == "historical_photo" and quest.historical_reference is None:
         raise _error(409, "PHOTO_QUEST_UNAVAILABLE", "Historical reference images are not available yet.")
-    if body.action == "complete" and quest.kind == "photo":
+    if body.action == "complete" and quest.kind in ("photo", "historical_photo"):
         raise _error(409, "PHOTO_UPLOAD_REQUIRED", "Complete this quest by uploading a private photo.")
     try:
         outcome = evaluate_submission(quest, body)
@@ -167,8 +171,11 @@ async def upload_quest_photo(
         raise _error(409, "WALK_VERSION_MISMATCH", "Reload the authorized walk before uploading.")
     quests, outcomes, visited = await _state(db, session)
     quest = next((q for q in quests if q.id == quest_id), None)
-    if quest is None or quest.kind != "photo":
+    if quest is None or quest.kind not in ("photo", "historical_photo"):
         raise _error(404, "PHOTO_QUEST_NOT_FOUND", "Photo quest not found.")
+    if quest.kind == "historical_photo":
+        if quest.historical_reference is None or await db.scalar(select(QuestReference.id).where(QuestReference.id == quest.historical_reference.image_id)) is None:
+            raise _error(409, "PHOTO_QUEST_UNAVAILABLE", "Historical reference image is unavailable.")
     # An acknowledged reward never downgrades. A deleted photo is not restored
     # by an ambiguous retry, even if the original file is still selected.
     if outcomes.get(quest_id) == "completed":
@@ -235,3 +242,21 @@ async def delete_quest_photo(
     await db.execute(delete(QuestPhoto).where(QuestPhoto.session_id == session_id, QuestPhoto.quest_id == quest_id))
     await db.commit()
     return Response(status_code=204, headers={"Cache-Control": "private, no-store"})
+
+@router.get("/{session_id}/quests/{quest_id}/reference", response_class=Response,
+            responses={200: {"content": {"image/webp": {}}}})
+async def get_quest_reference(
+    session_id: UUID, quest_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    login_device: str = Depends(get_login_device),
+):
+    """Retrieve only the historical image from this owner's pinned walk."""
+    session = await _owned_session(db, session_id, current_user, login_device, write=False)
+    quests, _, _ = await _state(db, session)
+    q = next((q for q in quests if q.id == quest_id and q.kind == "historical_photo"), None)
+    if q and q.historical_reference:
+        raw = await db.scalar(select(QuestReference.image_data).where(QuestReference.id == q.historical_reference.image_id))
+        if raw is not None:
+            return Response(raw, media_type="image/webp", headers={"Cache-Control": "private, no-store"})
+    raise _error(404, "REFERENCE_NOT_FOUND", "Historical reference not found.")

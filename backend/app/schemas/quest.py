@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from app.services.quests import QuestKind, QuestOutcome, QuestSubmission
+from app.services.quests import HistoricalReference, QuestKind, QuestOutcome, QuestSubmission
 
 
 class QuestAttempt(QuestSubmission):
@@ -31,6 +31,7 @@ class WalkerQuest(BaseModel):
     stop_visited: bool
     completion_supported: bool
     photo_saved: bool = False
+    historical_reference: HistoricalReference | None = None
 
 
 class SessionQuests(BaseModel):

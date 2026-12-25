@@ -41,7 +41,7 @@ async def test_quest_authoring_validation_and_stale_write(client):
     assert (await client.get(path, headers=h)).json() == state
     saved = await client.put(url, headers=h, json={"quests": [q]})
     assert saved.status_code == 200, saved.text
-    assert saved.json()["quests"] == [q]
+    assert saved.json()["quests"] == [q | {"historical_reference": None}]
     assert saved.json()["content_version"] == state["content_version"] + 1
     assert (await client.put(url, headers=h, json={"quests": []})).status_code == 409
     assert (await client.get(path, headers=h)).json() == saved.json()

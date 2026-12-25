@@ -26,7 +26,7 @@ from app.config import settings
 from app.core.rate_limit import throttle
 from app.database import get_db
 from app.dependencies import get_current_admin
-from app.models import AdminAuditLog, Neighbourhood, Purchase, Stop, Tour, TourSession, User
+from app.models import AdminAuditLog, Neighbourhood, Purchase, QuestReference, Stop, Tour, TourSession, User
 from app.routers.media import resolve_media_file
 from app.schemas.admin import (
     AdminStopOut,
@@ -174,7 +174,7 @@ def publish_problems(tour: Tour, stops: list[Stop]) -> list[str]:
         try:
             quests = [QuestDefinition.model_validate(q) for q in tour.quest_definitions]
             validate_quest_set(quests, {s.id for s in stops})
-            if any(q.kind == "historical_photo" for q in quests):
+            if any(q.kind == "historical_photo" and q.historical_reference is None for q in quests):
                 problems.append("Historical photo quests require licensed reference images before publishing.")
         except ValueError:
             problems.append("Review quest definitions and their active checkpoints.")
@@ -183,12 +183,24 @@ def publish_problems(tour: Tour, stops: list[Stop]) -> list[str]:
     return problems
 
 
+async def _reference_problems(db: AsyncSession, tour: Tour) -> list[str]:
+    try:
+        quests = [QuestDefinition.model_validate(q) for q in tour.quest_definitions]
+    except ValueError:
+        return []  # publish_problems already reports invalid definitions.
+    ids = {q.historical_reference.image_id for q in quests if q.historical_reference}
+    if not ids:
+        return []
+    available = set((await db.execute(select(QuestReference.id).where(QuestReference.id.in_(ids)))).scalars())
+    return ["One or more historical reference images are missing."] if ids - available else []
+
+
 async def _guard_published(db: AsyncSession, tour: Tour) -> None:
     """A live walk must never be edited into a broken state. Raising rolls the whole request back."""
     if not tour.is_published:
         return
     await db.flush()
-    problems = publish_problems(tour, await _active_stops(db, tour.id))
+    problems = publish_problems(tour, await _active_stops(db, tour.id)) + await _reference_problems(db, tour)
     if problems:
         raise _api_error(
             status.HTTP_409_CONFLICT,
@@ -322,7 +334,7 @@ async def get_tour_full(tour_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
         route=tour.route_geojson,
         stop_count=len(active),
         stops=[AdminStopOut.model_validate(s) for s in all_stops],
-        problems=publish_problems(tour, active),
+        problems=publish_problems(tour, active) + await _reference_problems(db, tour),
     )
 
 
@@ -409,7 +421,7 @@ async def publish_tour(
     if draft_version is not None:
         await _validate_draft_details(db, tour, {})
     stops = await _active_stops(db, tour.id)
-    problems = publish_problems(tour, stops)
+    problems = publish_problems(tour, stops) + await _reference_problems(db, tour)
     if problems:
         code = "NO_STOPS" if not stops else "NOT_PUBLISHABLE"
         raise _api_error(status.HTTP_400_BAD_REQUEST, code, " ".join(problems))
@@ -488,7 +500,7 @@ async def restore_tour(tour_id: uuid.UUID, request: Request,
     if tour.archived_at is None:
         raise _api_error(409, "WALK_NOT_ARCHIVED", "Walk is not archived.")
     if tour.is_published:
-        problems = publish_problems(tour, await _active_stops(db, tour.id))
+        problems = publish_problems(tour, await _active_stops(db, tour.id)) + await _reference_problems(db, tour)
         if problems:
             raise _api_error(409, "NOT_PUBLISHABLE", " ".join(problems))
     tour.archived_at = None

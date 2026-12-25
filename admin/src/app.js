@@ -618,6 +618,7 @@ function questsBlocked(e){return e.busy||e.uncertain||!e.data?.draft_editable}
 function questTouched(e){
   e.dirty=true;e.error='';e.message=''
   const save=root.querySelector('#save-quests');if(save&&!questsBlocked(e))save.disabled=false
+  root.querySelectorAll('[data-reference-upload]').forEach(btn=>{btn.disabled=true})
 }
 function closeQuests(e){const id=e.tour.id;if(leaveEditor())openTour(id)}
 async function saveQuests(e){
@@ -643,6 +644,59 @@ function moveQuest(e,i,delta){
   if(questsBlocked(e)||i+delta<0||i+delta>=e.rows.length)return
   ;[e.rows[i],e.rows[i+delta]]=[e.rows[i+delta],e.rows[i]]
   questTouched(e);render()
+}
+async function referenceOperation(e,q,action,file,metadata){
+  if(state.editor!==e||e.busy||e.uncertain||!state.user)return
+  if(action==='upload'&&(questsBlocked(e)||e.dirty))return
+  e.busy=true;e.error='';e.message='';render()
+  try{
+    if(action==='preview'){
+      const blob=await api.previewQuestReference(e.tour.id,q.id)
+      if(state.editor!==e||!state.user)return
+      if(e.photoUrl)URL.revokeObjectURL(e.photoUrl)
+      e.photoUrl=URL.createObjectURL(blob);e.previewSlot=q.id
+    }else{
+      const saved=await api.attachQuestReference(e.tour.id,q.id,e.data.content_version,file,metadata)
+      if(state.editor!==e||!state.user)return
+      if(e.photoUrl)URL.revokeObjectURL(e.photoUrl)
+      e.photoUrl=null;e.previewSlot=null;e.data=saved;e.rows=saved.quests.map(x=>questForm(x))
+      state.rows=state.rows.map(r=>r.id===saved.tour_id?{...r,content_version:saved.content_version}:r)
+      e.message='Historical reference and credit saved.'
+    }
+  }catch(error){
+    if(state.editor!==e)return
+    e.error=error.message
+    if(action==='upload'&&(!error.status||error.status===409||error.status>=500)){e.uncertain=true;e.error+=' Close and reopen this walk before retrying.'}
+  }finally{if(state.editor===e){e.busy=false;render()}}
+}
+function renderHistoricalReference(e,q,prefix,blocked){
+  const ref=q.historical_reference, saved=e.data.quests.some(x=>x.id===q.id&&x.kind==='historical_photo')
+  const panel=el('div',{class:'photo-editor-card'},el('h3',{},'Historical reference'),
+    ref?el('p',{class:'fine'},ref.title+' · '+ref.era+' · '+ref.credit+' · '+ref.rights):el('p',{class:'fine'},'Publishing requires a licensed historical reference.'),
+    ref&&e.photoUrl&&e.previewSlot===q.id?el('img',{src:e.photoUrl,alt:'Historical reference preview',class:'admin-photo-preview'}):null,
+    ref?button('Preview historical photo',()=>referenceOperation(e,q,'preview'),{class:'secondary',disabled:e.busy||e.uncertain}):null)
+  if(blocked)return panel
+  if(!saved||e.dirty){panel.append(el('p',{class:'fine'},'Save quest changes before attaching or replacing its reference.'));return panel}
+  const values={}
+  for(const [key,label,max] of [['title','Historical image title',200],['era','Date or era (e.g. c. 1920)',80],['credit','Creator / collection / attribution',300],['source_url','HTTPS source URL',1000],['rights_note','Public rights details, license version/link and modification credit',500]]){
+    const input=el('input',{id:prefix+'ref-'+key,value:ref?.[key]||'',maxlength:max,type:key==='source_url'?'url':'text'})
+    values[key]=input;panel.append(el('div',{class:'edit-field'},el('label',{for:prefix+'ref-'+key},label),input))
+  }
+  const rights=el('select',{id:prefix+'ref-rights'},[['','Choose rights basis'],['public_domain','Public domain'],['cc0','CC0'],['cc_by','CC BY'],['cc_by_sa','CC BY-SA'],['written_permission','Written permission']].map(([v,label])=>el('option',{value:v,selected:(ref?.rights||'')===v},label)))
+  const file=el('input',{id:prefix+'ref-file',type:'file',accept:'image/jpeg,image/png,image/webp'})
+  const confirm=el('input',{type:'checkbox',id:prefix+'ref-confirm'})
+  const upload=button(ref?'Replace reference':'Attach reference',()=>{
+    const metadata=Object.fromEntries(Object.entries(values).map(([k,input])=>[k,input.value.trim()]))
+    metadata.rights=rights.value
+    if(!file.files?.[0]||!confirm.checked||Object.values(metadata).some(v=>!v)){window.alert('Choose a photo, complete all source details and confirm display rights.');return}
+    if(!window.confirm('Store this licensed reference and public attribution?'))return
+    referenceOperation(e,q,'upload',file.files[0],metadata)
+  },{class:'primary','data-reference-upload':'true'})
+  panel.append(el('div',{class:'edit-field'},el('label',{for:prefix+'ref-rights'},'Rights basis'),rights),
+    el('div',{class:'edit-field'},el('label',{for:prefix+'ref-file'},'Historical image file'),file),
+    el('label',{for:prefix+'ref-confirm'},confirm,' I confirm permission to display and resize this image, with the required credit. Do not include confidential agreement text.'),upload)
+  if(ref)panel.append(button('Detach reference',()=>{if(window.confirm('Detach this historical reference from the draft?')){q.historical_reference=null;questTouched(e);render()}},{class:'secondary danger'}))
+  return panel
 }
 function renderQuestEditor(e){
   const blocked=questsBlocked(e)
@@ -675,7 +729,7 @@ function renderQuestEditor(e){
         textarea('hint','Hint '+(i+1)+' (optional)',{rows:2,maxlength:500}),
         q.kind==='quiz'?el('div',{},textarea('choicesText','Answer options '+(i+1)+' (one per line)',{rows:4,maxlength:1090}),
           field('correctNumber','Correct option number '+(i+1),{type:'number',min:1,max:6,step:1,inputmode:'numeric'})):null,
-        q.kind==='historical_photo'?el('p',{class:'fine'},'This quest blocks publication until licensed historical reference images are available.'):q.kind==='photo'?el('p',{class:'fine'},'The walker must explicitly confirm a private photo upload. Choose a safe, permitted landmark.'):null,
+        q.kind==='historical_photo'?renderHistoricalReference(e,q,prefix,blocked):q.kind==='photo'?el('p',{class:'fine'},'The walker must explicitly confirm a private photo upload. Choose a safe, permitted landmark.'):null,
         el('div',{class:'editor-actions'},button('Move up',()=>moveQuest(e,i,-1),{class:'secondary',disabled:blocked||i===0,'aria-label':'Move quest '+(i+1)+' up'}),
           button('Move down',()=>moveQuest(e,i,1),{class:'secondary',disabled:blocked||i===e.rows.length-1,'aria-label':'Move quest '+(i+1)+' down'}),
           button('Remove',()=>{if(window.confirm('Remove this quest from the draft?')){e.rows.splice(i,1);questTouched(e);render()}},{class:'secondary danger',disabled:blocked,'aria-label':'Remove quest '+(i+1)}))))

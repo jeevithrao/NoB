@@ -96,7 +96,7 @@ export function useQuestProgress({live,api,flush,isCurrent,online,sealed,storage
       if(!current()||sealed.current)return
       save(before)
       const q=before.quests.find(q=>q.id===id)
-      if(!q||q.kind!=='photo'||before.locked||!q.stop_visited)throw new Error('Visit and sync this checkpoint first.')
+      if(!q||!['photo','historical_photo'].includes(q.kind)||!q.completion_supported||before.locked||!q.stop_visited)throw new Error('Visit and sync this checkpoint first.')
       if(q.outcome==='completed'){setFeedback('Quest already completed.');return}
       const result=await deadline(signal=>api.sessions.uploadQuestPhoto(live.session.id,id,live.sessionVersion,file,signal),30000)
       if(!current()||sealed.current)return
@@ -108,7 +108,13 @@ export function useQuestProgress({live,api,flush,isCurrent,online,sealed,storage
     }catch(e){if(current())setError((e.message||networkMessage)+' Refresh to verify before trying again.')}
     finally{operation.current='';if(current())setBusy('')}
   }
-  return {enabled,data,busy,error,feedback,refresh,attempt,uploadPhoto,operation,confirmed,pending,offlineEnabled:Boolean(queueOffline),localVisited:stopId=>{try{const local=getPending?.();return Boolean(local?.sessionId===live?.session.id&&local.events.some(e=>e.stopId===stopId&&e.type==='arrived'))}catch{return false}}}
+  async function loadReference(id){
+    if(!current()||!online)throw new Error('Connect to view the historical reference.')
+    const blob=await deadline(signal=>api.sessions.questReference(live.session.id,id,signal))
+    if(!current())throw new Error('Walk changed. Reopen the quest.')
+    return blob
+  }
+  return {enabled,data,busy,error,feedback,refresh,attempt,uploadPhoto,loadReference,operation,confirmed,pending,offlineEnabled:Boolean(queueOffline),localVisited:stopId=>{try{const local=getPending?.();return Boolean(local?.sessionId===live?.session.id&&local.events.some(e=>e.stopId===stopId&&e.type==='arrived'))}catch{return false}}}
 }
 
 export function QuestStamp({data,slug,label}) {
@@ -129,8 +135,20 @@ export function QuestStamp({data,slug,label}) {
   </div>
 }
 
-function PhotoQuestInput({disabled,onUpload,online}) {
+const rightsLabels={public_domain:'Public domain',cc0:'CC0',cc_by:'CC BY',cc_by_sa:'CC BY-SA',written_permission:'Used with permission'}
+function PhotoQuestInput({disabled,onUpload,online,reference,onReference}) {
   const [file,setFile]=useState(null),[preview,setPreview]=useState(''),[consent,setConsent]=useState(false),[error,setError]=useState('')
+  const [oldUrl,setOldUrl]=useState(''),[loadingReference,setLoadingReference]=useState(false),[referenceError,setReferenceError]=useState('')
+  const alive=useRef(false)
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
+  useEffect(()=>()=>{if(oldUrl)URL.revokeObjectURL(oldUrl)},[oldUrl])
+  async function viewReference(){
+    if(loadingReference||!online)return
+    setLoadingReference(true);setReferenceError('')
+    try{const blob=await onReference();if(alive.current)setOldUrl(URL.createObjectURL(blob))}
+    catch(e){if(alive.current)setReferenceError(e.message||'Could not load reference.')}
+    finally{if(alive.current)setLoadingReference(false)}
+  }
   const choose=e=>{
     const next=e.target.files?.[0]
     setConsent(false);setError('');setFile(null);setPreview('')
@@ -140,33 +158,44 @@ function PhotoQuestInput({disabled,onUpload,online}) {
   }
   useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview)},[preview])
   return <div className="quest-photo-input">
-    <p className="quest-caption">Take or select a photo of the landmark. Avoid faces, private details and restricted photography.</p>
+    <p className="quest-caption">{reference?'Recreate the historical view from a safe, permitted position. Compare what has changed.':'Take or select a photo of the landmark.'} Avoid faces, private details and restricted photography.</p>
+    {reference&&<div className="quest-reference-details">
+      <strong>{reference.title} · {reference.era}</strong>
+      <p className="quest-caption">{reference.credit} · {rightsLabels[reference.rights]}. {reference.rights_note}</p>
+      <a className="quest-text-btn" href={reference.source_url} target="_blank" rel="noopener noreferrer">Historical source and credit</a>
+      {!oldUrl&&<button type="button" className="quest-text-btn" disabled={!online||loadingReference} onClick={viewReference}>{loadingReference?'Loading historical photo…':'View historical photo'}</button>}
+      {referenceError&&<p role="alert">{referenceError}</p>}
+    </div>}
+    {reference&&oldUrl&&<div className="quest-comparison">
+      <figure><img className="quest-private-preview" src={oldUrl} alt={reference.title+' — '+reference.era}/><figcaption>{reference.era}</figcaption></figure>
+      <figure>{preview?<img className="quest-private-preview" src={preview} alt="Your present-day comparison"/>:<div className="quest-comparison-empty">Choose your present-day photo</div>}<figcaption>Today</figcaption></figure>
+    </div>}
     {!online?<p className="quest-caption">Connect to upload. Photos are not queued or stored locally by this app.</p>:<>
-      <label className="quest-photo-label">Choose photo<input type="file" accept="image/jpeg,image/png,image/webp" disabled={disabled} onChange={choose}/></label>
-      {preview&&<img className="quest-private-preview" src={preview} alt="Selected photo preview"/>}
+      <label className="quest-photo-label">Choose photo<input type="file" accept="image/jpeg,image/png,image/webp" disabled={disabled||Boolean(reference&&!oldUrl)} onChange={choose}/></label>
+      {preview&&!reference&&<img className="quest-private-preview" src={preview} alt="Selected photo preview"/>}
       {file&&<label className="quest-photo-consent"><input type="checkbox" checked={consent} disabled={disabled} onChange={e=>setConsent(e.target.checked)}/>I confirm I can upload this photo. Store a private, resized copy in my account. I can delete it in Settings.</label>}
       {error&&<p role="alert">{error}</p>}
-      <button type="button" className="btn-primary" disabled={disabled||!file||!consent} onClick={()=>onUpload(file)}>Upload private photo</button>
+      <button type="button" className="btn-primary" disabled={disabled||!file||!consent||Boolean(reference&&!oldUrl)} onClick={()=>onUpload(file)}>Upload private photo</button>
     </>}
   </div>
 }
 
-function QuestCard({quest,stop,disabled,onAttempt,onUpload,online}) {
+function QuestCard({quest,stop,disabled,onAttempt,onUpload,onReference,online}) {
   const [selected,setSelected]=useState(null)
   const [hint,setHint]=useState(false)
-  const done=quest.outcome==='completed', skipped=quest.outcome==='skipped'
+  const done=quest.outcome==='completed', skipped=quest.outcome==='skipped', isPhoto=['photo','historical_photo'].includes(quest.kind)
   return <article className="quest-item">
     <p className="quest-caption">{stop?.n||'Checkpoint'} · {done?'Completed':skipped?'Skipped':!quest.stop_visited?'Not visited':'Ready'}</p>
     <h3>{quest.prompt}</h3>
-    {done&&quest.kind==='photo'&&<p className="quest-caption">{quest.photo_saved?'Private photo saved · Settings → My quest photos':'Photo removed · stamp piece retained'}</p>}
+    {done&&isPhoto&&<p className="quest-caption">{quest.photo_saved?'Private photo saved · Settings → My quest photos':'Photo removed · stamp piece retained'}</p>}
     {!done && <>
       {quest.hint&&<button type="button" className="quest-text-btn" aria-expanded={hint} onClick={()=>setHint(x=>!x)}>{hint?'Hide hint':'Show hint'}</button>}
       {hint&&<p className="quest-hint">{quest.hint}</p>}
       {!quest.completion_supported?<p className="quest-caption">Photo submissions are not available yet.</p>:!quest.stop_visited?<p className="quest-caption">Visit this checkpoint and sync your arrival first.</p>:quest.kind==='quiz'&&
         <fieldset className="quest-options"><legend>Choose one answer</legend>{quest.choices.map((choice,i)=><label key={i}><input type="radio" name={'quest-'+quest.id} checked={selected===i} disabled={disabled} onChange={()=>setSelected(i)}/><span>{choice}</span></label>)}</fieldset>}
-      {quest.kind==='photo'&&quest.completion_supported&&quest.stop_visited&&<PhotoQuestInput disabled={disabled} online={online} onUpload={file=>onUpload(quest.id,file)}/>}
+      {isPhoto&&quest.completion_supported&&quest.stop_visited&&<PhotoQuestInput key={quest.historical_reference?.image_id||quest.id} disabled={disabled} online={online} reference={quest.historical_reference} onReference={()=>onReference(quest.id)} onUpload={file=>onUpload(quest.id,file)}/>}
       <div className="quest-actions">
-        {quest.kind!=='photo'&&quest.completion_supported&&quest.stop_visited&&<button type="button" className="btn-primary" disabled={disabled||(quest.kind==='quiz'&&selected===null)} onClick={()=>onAttempt(quest.id,'complete',selected)}>{quest.kind==='quiz'?'Check answer':'Mark complete'}</button>}
+        {!isPhoto&&quest.completion_supported&&quest.stop_visited&&<button type="button" className="btn-primary" disabled={disabled||(quest.kind==='quiz'&&selected===null)} onClick={()=>onAttempt(quest.id,'complete',selected)}>{quest.kind==='quiz'?'Check answer':'Mark complete'}</button>}
         {!skipped&&<button type="button" className="quest-text-btn" disabled={disabled} onClick={()=>onAttempt(quest.id,'skip')}>Skip quest</button>}
       </div>
     </>}
@@ -192,6 +221,6 @@ export default function QuestPanel({controller:q,live,walk,cur,online,finishing}
       {ordered.length>0&&<button className="btn-ghost" type="button" aria-expanded={show} onClick={()=>setShow(x=>!x)}>{show?'Hide quests':'View quests'}</button>}
       <button type="button" className="quest-text-btn" disabled={!online||Boolean(q.busy)||finishing} onClick={q.refresh}>{q.busy?'Syncing…':'Refresh quests'}</button>
     </div>
-    {show&&ordered.map(quest=><QuestCard key={quest.id} quest={{...quest,stop_visited:quest.stop_visited||(!online&&q.localVisited(quest.stop_id))}} stop={live.stops.find(s=>s.id===quest.stop_id)} disabled={disabled||q.pending.some(p=>p.questId===quest.id)} onAttempt={q.attempt} onUpload={q.uploadPhoto} online={online}/>)}
+    {show&&ordered.map(quest=><QuestCard key={quest.id} quest={{...quest,stop_visited:quest.stop_visited||(!online&&q.localVisited(quest.stop_id))}} stop={live.stops.find(s=>s.id===quest.stop_id)} disabled={disabled||q.pending.some(p=>p.questId===quest.id)} onAttempt={q.attempt} onUpload={q.uploadPhoto} onReference={q.loadReference} online={online}/>)}
   </section>
 }

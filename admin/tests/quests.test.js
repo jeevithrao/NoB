@@ -35,3 +35,31 @@ test('admin quest save requires authenticated version and verifies exact ordered
   bad=true
   await assert.rejects(api.replaceQuests(id,2,[quiz]),/could not be confirmed/)
 })
+test('historical reference is preserved on draft edits but not other quest types',()=>{
+  const ref={image_id:id,title:'Archive',era:'1920',credit:'Fixture',source_url:'https://example.test/archive',rights:'cc0',rights_note:'Fixture'}
+  const historical={...quiz,kind:'historical_photo',choices:[],correct_option_index:null,historical_reference:ref}
+  const row=questForm(historical)
+  assert.deepEqual(validateQuestDraft([row],stops),[historical])
+  assert.equal(validateQuestDraft([{...row,kind:'photo'}],stops)[0].historical_reference,undefined)
+})
+test('reference attachment sends version, provenance and file; preview validates WebP',async()=>{
+  const calls=[]
+  const ref={image_id:id,title:'Archive',era:'1920',credit:'Fixture',source_url:'https://example.test/archive',rights:'cc0',rights_note:'Fixture'}
+  const json=data=>new Response(JSON.stringify(data),{headers:{'content-type':'application/json'}})
+  const api=createAdminApi({base:'http://localhost:8000',deviceId:'fixture',fetcher:async(url,opt)=>{
+    const p=new URL(url);calls.push({p,opt})
+    if(p.pathname==='/auth/admin/login')return json({access_token:'fixture-admin',user:{email:'admin@example.test',role:'admin'}})
+    if(p.pathname==='/admin/tours')return json([])
+    if(opt.method==='PUT')return json({tour_id:id,content_version:3,draft_editable:true,stops,quests:[{...quiz,historical_reference:ref}]})
+    return new Response(new Uint8Array(12),{headers:{'content-type':'image/webp'}})
+  }})
+  await api.login('admin@example.test','password')
+  await api.attachQuestReference(id,qid,2,new File(['image'],'fixture.jpg'),ref)
+  const {p,opt}=calls.at(-1)
+  assert.equal(p.searchParams.get('draft_version'),'2')
+  assert.equal(opt.body.get('permission_confirmed'),'true')
+  assert.equal(opt.body.get('credit'),'Fixture')
+  assert.equal(opt.headers['Content-Type'],undefined)
+  assert.equal(opt.headers.Authorization,'Bearer fixture-admin')
+  assert.equal((await api.previewQuestReference(id,qid)).size,12)
+})

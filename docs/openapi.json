@@ -576,6 +576,74 @@
         "title": "BindDeviceRequest",
         "type": "object"
       },
+      "Body_attach_quest_reference_admin_tours__tour_id__quests__quest_id__reference_put": {
+        "properties": {
+          "credit": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Credit",
+            "type": "string"
+          },
+          "era": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Era",
+            "type": "string"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          },
+          "permission_confirmed": {
+            "const": "true",
+            "title": "Permission Confirmed",
+            "type": "string"
+          },
+          "rights": {
+            "enum": [
+              "public_domain",
+              "cc0",
+              "cc_by",
+              "cc_by_sa",
+              "written_permission"
+            ],
+            "title": "Rights",
+            "type": "string"
+          },
+          "rights_note": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Rights Note",
+            "type": "string"
+          },
+          "source_url": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Source Url",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "era",
+          "credit",
+          "source_url",
+          "rights",
+          "rights_note",
+          "permission_confirmed",
+          "file"
+        ],
+        "title": "Body_attach_quest_reference_admin_tours__tour_id__quests__quest_id__reference_put",
+        "type": "object"
+      },
       "Body_upload_audio_admin_audio_upload_post": {
         "properties": {
           "file": {
@@ -605,6 +673,7 @@
           },
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -1026,6 +1095,69 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HistoricalReference": {
+        "additionalProperties": false,
+        "description": "Attested provenance accompanies the immutable image, not a remote embed.",
+        "properties": {
+          "credit": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Credit",
+            "type": "string"
+          },
+          "era": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Era",
+            "type": "string"
+          },
+          "image_id": {
+            "format": "uuid",
+            "title": "Image Id",
+            "type": "string"
+          },
+          "rights": {
+            "enum": [
+              "public_domain",
+              "cc0",
+              "cc_by",
+              "cc_by_sa",
+              "written_permission"
+            ],
+            "title": "Rights",
+            "type": "string"
+          },
+          "rights_note": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Rights Note",
+            "type": "string"
+          },
+          "source_url": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Source Url",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "image_id",
+          "title",
+          "era",
+          "credit",
+          "source_url",
+          "rights",
+          "rights_note"
+        ],
+        "title": "HistoricalReference",
         "type": "object"
       },
       "LikeStatus": {
@@ -2080,6 +2212,16 @@
               }
             ],
             "title": "Hint"
+          },
+          "historical_reference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HistoricalReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "format": "uuid",
@@ -4482,6 +4624,16 @@
             ],
             "title": "Hint"
           },
+          "historical_reference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HistoricalReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -5674,6 +5826,138 @@
           }
         ],
         "summary": "Replace Admin Quests",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/tours/{tour_id}/quests/{quest_id}/reference": {
+      "get": {
+        "description": "Preview only the reference attached to this draft or published quest.",
+        "operationId": "preview_quest_reference_admin_tours__tour_id__quests__quest_id__reference_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "quest_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quest Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview Quest Reference",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Attach a licensed historical photo to a saved, editable quest.",
+        "operationId": "attach_quest_reference_admin_tours__tour_id__quests__quest_id__reference_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "quest_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quest Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "draft_version",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Draft Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_attach_quest_reference_admin_tours__tour_id__quests__quest_id__reference_put"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminQuestSet"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Attach Quest Reference",
         "tags": [
           "admin"
         ]
@@ -8599,6 +8883,61 @@
           }
         ],
         "summary": "Upload Quest Photo",
+        "tags": [
+          "quests"
+        ]
+      }
+    },
+    "/sessions/{session_id}/quests/{quest_id}/reference": {
+      "get": {
+        "description": "Retrieve only the historical image from this owner's pinned walk.",
+        "operationId": "get_quest_reference_sessions__session_id__quests__quest_id__reference_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "quest_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quest Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Quest Reference",
         "tags": [
           "quests"
         ]

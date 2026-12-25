@@ -63,6 +63,30 @@ with subprocess.Popen(["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port
                 button("Download image").click()
             assert download.value.path().read_bytes().startswith(bytes.fromhex("89504e470d0a1a0a"))
             assert not errors, errors
+            # Fresh context: no prior session cache or stamp pieces.
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(SERVER + "/tests/quest-harness.html?historical=1")
+            button("View quests").click()
+            expect(page.get_by_text("Fixture creator", exact=False)).to_be_visible()
+            file_input = page.locator('input[type="file"]')
+            expect(file_input).to_be_disabled()
+            button("View historical photo").click()
+            expect(page.locator(".quest-comparison figure")).to_have_count(2)
+            expect(file_input).to_be_enabled()
+            from PIL import Image
+            from io import BytesIO
+            image = BytesIO()
+            Image.new("RGB", (20, 20), "green").save(image, "PNG")
+            file_input.set_input_files({"name":"today.png","mimeType":"image/png","buffer":image.getvalue()})
+            expect(page.get_by_alt_text("Your present-day comparison")).to_be_visible()
+            expect(button("Upload private photo")).to_be_disabled()
+            page.get_by_role("checkbox").check()
+            button("Upload private photo").click()
+            expect(page.get_by_text("Private photo saved", exact=False)).to_be_visible()
+            expect(page.locator(".quest-stamp-layer")).to_have_count(1)
+            assert page.evaluate("fixture.writes") == 1
+            assert not errors, errors
             browser.close()
     finally:
         proc.terminate()

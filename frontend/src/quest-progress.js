@@ -13,12 +13,20 @@ export function validateQuestState(data, sessionId, version, stopIds) {
         !Array.isArray(q.choices) || !q.choices.every(c => typeof c === 'string') ||
         (q.kind === 'quiz' ? q.choices.length < 2 || q.choices.length > 6 : q.choices.length !== 0) ||
         typeof q.stop_visited !== 'boolean' || typeof q.completion_supported !== 'boolean' ||
-        (q.photo_saved !== undefined && (typeof q.photo_saved !== 'boolean' || q.photo_saved && (q.kind !== 'photo' || q.outcome !== 'completed'))) ||
+        (q.photo_saved !== undefined && (typeof q.photo_saved !== 'boolean' || q.photo_saved && (!['photo','historical_photo'].includes(q.kind) || q.outcome !== 'completed'))) ||
         Object.hasOwn(q,'correct_option_index')) fail()
+    const ref=q.historical_reference??null
+    if(ref!==null){
+      const fields=['image_id','title','era','credit','source_url','rights','rights_note']
+      if(q.kind!=='historical_photo'||typeof ref!=='object'||fields.some(k=>typeof ref[k]!=='string'||!ref[k].trim())||
+        !['public_domain','cc0','cc_by','cc_by_sa','written_permission'].includes(ref.rights))fail()
+      try{const url=new URL(ref.source_url);if(url.protocol!=='https:'||url.username||url.password)fail()}catch{fail()}
+    }
+    if(q.kind==='historical_photo'&&q.completion_supported&&!ref)fail()
     ids.add(q.id)
     return {id:q.id, stop_id:q.stop_id, kind:q.kind, prompt:q.prompt, hint:q.hint,
       choices:q.choices.slice(), outcome:q.outcome, stop_visited:q.stop_visited,
-      completion_supported:q.completion_supported,photo_saved:q.photo_saved===true}
+      completion_supported:q.completion_supported,photo_saved:q.photo_saved===true,historical_reference:ref===null?null:Object.fromEntries(['image_id','title','era','credit','source_url','rights','rights_note'].map(k=>[k,ref[k]]))}
   })
   const revealed = quests.filter(q => q.outcome === 'completed').map(q => q.id)
   const skipped = quests.filter(q => q.outcome === 'skipped').length

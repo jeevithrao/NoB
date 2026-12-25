@@ -223,6 +223,7 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
         const form=new FormData();form.append('file',file);form.append('content_version',String(version));form.append('consent','true')
         return post(`/sessions/${encodeURIComponent(sessionId)}/quests/${encodeURIComponent(questId)}/photo`, form, {cache:'no-store',signal})
       },
+      questReference: (sessionId, questId, signal) => get(`/sessions/${encodeURIComponent(sessionId)}/quests/${encodeURIComponent(questId)}/reference`, {cache:'no-store',binary:true,signal}),
       questPhoto: (sessionId, questId) => get(`/sessions/${encodeURIComponent(sessionId)}/quests/${encodeURIComponent(questId)}/photo`, {cache:'no-store',binary:true}),
       deleteQuestPhoto: (sessionId, questId) => del(`/sessions/${encodeURIComponent(sessionId)}/quests/${encodeURIComponent(questId)}/photo`, {cache:'no-store'}),
 

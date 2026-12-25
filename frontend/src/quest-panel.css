@@ -34,3 +34,10 @@
 .quest-photo-consent input{flex:none;width:20px;height:20px;accent-color:var(--color-primary)}
 .quest-photo-library{padding:8px 16px 16px}
 .quest-photo-library-item{padding:12px 0;border-top:1px solid var(--color-border,#ddd)}
+
+.quest-reference-details{display:grid;gap:6px;margin:10px 0}
+.quest-comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
+.quest-comparison figure{margin:0;min-width:0}
+.quest-comparison figure img,.quest-comparison-empty{width:100%;aspect-ratio:4/3;object-fit:contain;border-radius:10px;background:rgba(110,90,65,.10)}
+.quest-comparison-empty{display:grid;place-items:center;text-align:center;padding:8px;font-size:12px}
+.quest-comparison figcaption{text-align:center;font-size:12px;margin-top:4px}

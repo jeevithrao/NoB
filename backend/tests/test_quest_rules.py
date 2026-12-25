@@ -3,7 +3,7 @@ import unittest
 from uuid import uuid4
 
 from pydantic import ValidationError
-from app.services.quests import QuestDefinition, QuestSubmission, evaluate_submission, stamp_progress, validate_quest_set
+from app.services.quests import HistoricalReference, QuestDefinition, QuestSubmission, evaluate_submission, stamp_progress, validate_quest_set
 
 
 class QuestRulesTests(unittest.TestCase):
@@ -47,6 +47,22 @@ class QuestRulesTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 evaluate_submission(photo, QuestSubmission(action="complete", acknowledged=True))
             self.assertEqual(evaluate_submission(photo, QuestSubmission(action="skip")), "skipped")
+
+    def test_historical_reference_provenance(self):
+        data = dict(image_id=uuid4(),title="Archive image",era="c. 1920",credit="Test creator",
+                    source_url="https://example.test/archive",rights="cc_by",rights_note="CC BY 4.0; resized")
+        ref = HistoricalReference(**data)
+        for bad in ("http://example.test", "javascript:alert(1)", "https://user:password@example.test"):
+            with self.assertRaises(ValidationError):
+                HistoricalReference(**(data | {"source_url":bad}))
+        with self.assertRaises(ValidationError):
+            HistoricalReference(**(data | {"rights":"unknown"}))
+        with self.assertRaises(ValidationError):
+            QuestDefinition.model_validate(self.photo.model_dump() | {"historical_reference":ref})
+        historical = QuestDefinition.model_validate(self.photo.model_dump() | {"kind":"historical_photo","historical_reference":ref})
+        self.assertEqual(historical.walker_data()["historical_reference"]["credit"], "Test creator")
+        with self.assertRaises(ValueError):
+            evaluate_submission(historical, QuestSubmission(action="complete", acknowledged=True))
 
     def test_observation_is_self_attested(self):
         self.assertEqual(evaluate_submission(self.observation, QuestSubmission(action="complete", acknowledged=True)), "completed")

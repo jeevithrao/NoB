@@ -50,3 +50,14 @@ test('quest client passes auth, cache policy, pinned version and abort signal',a
   for(const {opt} of calls){assert.equal(opt.headers.Authorization,'Bearer fixture-token');assert.equal(opt.cache,'no-store');assert.equal(opt.signal,signal)}
   assert.deepEqual(JSON.parse(calls[1].opt.body),{content_version:3,action:'complete',choice_index:1})
 })
+test('historical quest requires safe pinned reference metadata and a private photo upload',()=>{
+  const ref={image_id:'reference',title:'Market archive',era:'c. 1920',credit:'Fixture',source_url:'https://example.test/archive',rights:'cc0',rights_note:'Resized fixture'}
+  const historical={...q,kind:'historical_photo',choices:[],historical_reference:ref}
+  assert.deepEqual(validate({...state,quests:[historical]}).quests[0].historical_reference,ref)
+  assert.throws(()=>validate({...state,quests:[{...historical,historical_reference:null}]}),/verified/)
+  assert.throws(()=>validate({...state,quests:[{...historical,historical_reference:{...ref,source_url:'javascript:alert(1)'}}]}),/verified/)
+  assert.throws(()=>validate({...state,quests:[{...q,historical_reference:ref}]}),/verified/)
+  assert.throws(()=>questAttemptBody(historical,3,'complete'),/verified/)
+  const completed={...historical,outcome:'completed',photo_saved:true}
+  assert.equal(validate({...state,quests:[completed],progress:{...p,completed:1,revealed_quest_ids:['q1'],stamp_unlocked:true}}).quests[0].photo_saved,true)
+})

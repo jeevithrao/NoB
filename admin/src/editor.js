@@ -261,13 +261,13 @@ export function mapViewport(points,width=800,height=400) {
 
 export const QUEST_KINDS = [
   ['quiz','Multiple-choice quiz'], ['observation','Observation'], ['reflection','Reflection'],
-  ['photo','Private photo'], ['historical_photo','Historical photo (draft only)'],
+  ['photo','Private photo'], ['historical_photo','Historical photo comparison'],
 ]
 export function questForm(q = {}, stopId = '') {
   return { id:q.id || globalThis.crypto.randomUUID(), stop_id:q.stop_id || stopId,
     kind:q.kind || 'quiz', prompt:q.prompt ?? '', hint:q.hint ?? '',
     choicesText:Array.isArray(q.choices) ? q.choices.join('\n') : '',
-    correctNumber:Number.isInteger(q.correct_option_index) ? String(q.correct_option_index+1) : '' }
+    correctNumber:Number.isInteger(q.correct_option_index) ? String(q.correct_option_index+1) : '', historical_reference:q.historical_reference??null }
 }
 export function validateQuestDraft(rows, stops) {
   if(!Array.isArray(rows)||rows.length>100)throw Error('A walk may contain at most 100 quests.')
@@ -289,6 +289,6 @@ export function validateQuestDraft(rows, stops) {
       if(!/^[1-6]$/.test(answer)||Number(answer)>choices.length)throw Error(label+': select a valid correct option number.')
       correct_option_index=Number(answer)-1
     }
-    return {id:q.id,stop_id:q.stop_id,kind:q.kind,prompt,hint,choices,correct_option_index}
+    return {id:q.id,stop_id:q.stop_id,kind:q.kind,prompt,hint,choices,correct_option_index,...(q.kind==='historical_photo'&&q.historical_reference?{historical_reference:q.historical_reference}:{})}
   })
 }
