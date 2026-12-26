@@ -497,6 +497,27 @@
         "title": "AdminTourSummary",
         "type": "object"
       },
+      "ArchivedQuestStamp": {
+        "description": "Minimal, ordered stamp projection for a confirmed completed walk.",
+        "properties": {
+          "progress": {
+            "$ref": "#/components/schemas/QuestStampProgress"
+          },
+          "quests": {
+            "items": {
+              "$ref": "#/components/schemas/QuestPiece"
+            },
+            "title": "Quests",
+            "type": "array"
+          }
+        },
+        "required": [
+          "quests",
+          "progress"
+        ],
+        "title": "ArchivedQuestStamp",
+        "type": "object"
+      },
       "AuditOut": {
         "properties": {
           "action": {
@@ -2106,6 +2127,118 @@
         "title": "PurchaseOut",
         "type": "object"
       },
+      "QuestAchievement": {
+        "properties": {
+          "completed_at": {
+            "format": "date-time",
+            "title": "Completed At",
+            "type": "string"
+          },
+          "distance_km": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance Km"
+          },
+          "duration_min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Min"
+          },
+          "neighbourhood_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Neighbourhood Name"
+          },
+          "neighbourhood_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Neighbourhood Slug"
+          },
+          "quest_stamp": {
+            "$ref": "#/components/schemas/ArchivedQuestStamp"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "tour_id": {
+            "format": "uuid",
+            "title": "Tour Id",
+            "type": "string"
+          },
+          "tour_name": {
+            "title": "Tour Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "tour_id",
+          "tour_name",
+          "completed_at",
+          "neighbourhood_name",
+          "neighbourhood_slug",
+          "distance_km",
+          "duration_min",
+          "quest_stamp"
+        ],
+        "title": "QuestAchievement",
+        "type": "object"
+      },
+      "QuestAchievementPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/QuestAchievement"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "QuestAchievementPage",
+        "type": "object"
+      },
       "QuestAttempt": {
         "additionalProperties": false,
         "properties": {
@@ -2294,6 +2427,20 @@
           "size_bytes"
         ],
         "title": "QuestPhotoItem",
+        "type": "object"
+      },
+      "QuestPiece": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "QuestPiece",
         "type": "object"
       },
       "QuestStampProgress": {
@@ -2792,6 +2939,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/NeighbourhoodRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quest_stamp": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchivedQuestStamp"
               },
               {
                 "type": "null"
@@ -7659,6 +7816,74 @@
           }
         ],
         "summary": "Update Preferences",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/me/quest-achievements": {
+      "get": {
+        "description": "Completed version-pinned quest stamps, newest first. Cursor is owner scoped.",
+        "operationId": "my_quest_achievements_me_quest_achievements_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 12,
+              "maximum": 30,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestAchievementPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "My Quest Achievements",
         "tags": [
           "me"
         ]

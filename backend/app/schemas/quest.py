@@ -54,3 +54,31 @@ class QuestPhotoItem(BaseModel):
     tour_name: str
     created_at: datetime
     size_bytes: int
+
+
+class QuestPiece(BaseModel):
+    id: UUID
+
+
+class ArchivedQuestStamp(BaseModel):
+    """Minimal, ordered stamp projection for a confirmed completed walk."""
+
+    quests: list[QuestPiece]
+    progress: QuestStampProgress
+
+
+class QuestAchievement(BaseModel):
+    session_id: UUID
+    tour_id: UUID
+    tour_name: str
+    completed_at: datetime
+    neighbourhood_name: str | None
+    neighbourhood_slug: str | None
+    distance_km: float | None
+    duration_min: int | None
+    quest_stamp: ArchivedQuestStamp
+
+
+class QuestAchievementPage(BaseModel):
+    items: list[QuestAchievement]
+    next_cursor: UUID | None

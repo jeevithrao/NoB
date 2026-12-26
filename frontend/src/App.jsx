@@ -9,6 +9,7 @@ import StampMark from './StampMark.jsx'
 import QuestPanel, {useQuestProgress, QuestStamp} from './QuestPanel.jsx'
 import AchievementPostcard from './AchievementPostcard.jsx'
 import MyQuestPhotos from './MyQuestPhotos.jsx'
+import QuestPassport from './QuestPassport.jsx'
 import { afterSplash, afterIntro } from './entry-flow.js'
 import { purchaseLabel, walkEntryAction } from './walk-entry.js'
 import 'leaflet/dist/leaflet.css'
@@ -1384,6 +1385,7 @@ function Passport({ go, earned }) {
               )
             })}
           </div>
+          {LIVE&&api.isSignedIn()&&<QuestPassport key={profile.user?.id||'passport'} api={api}/>}
         </div>
       </div>
     </Phone>
@@ -1752,7 +1754,7 @@ function WalkPlayer({ walk: w, go, live }) {
       const summary=await syncPending()
       if(profile.user?.id!==live.owner)return
       if(!summary?.completed)throw Object.assign(new Error('Completion is not confirmed. Retry synchronization.'),{nob:true})
-      lastWalk.summary={...summary,quest_stamp:summary.quest_stamp??questStamp()}
+      lastWalk.summary={...summary,quest_stamp:Object.hasOwn(summary,'quest_stamp')?summary.quest_stamp:questStamp()}
       go('complete')
     } catch(e) {
       if(isNetworkError(e)){

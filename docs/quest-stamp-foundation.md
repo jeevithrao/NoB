@@ -8,7 +8,7 @@
 - Quiz answers are checked server-side. Observation/reflection are self-attested; they do not prove physical presence.
 - Skipping is permitted and does not reveal a piece. An empty quest list never unlocks a stamp.
 - Private photo quests accept consented, normalized uploads. Historical-photo quests require an uploaded reference with curator-attested provenance.
-- Authenticated walker quest endpoints are implemented. Admin draft editor, connected walker quests, durable offline attempts, and achievement postcard export are implemented; private photo uploads and historical comparison are implemented; existing passport integration remains pending.
+- Authenticated walker quest endpoints are implemented. Admin draft editor, connected walker quests, durable offline attempts, and achievement postcard export are implemented; private photo uploads and historical comparison are implemented; passport achievement history is implemented.
 
 ## Next slices
 
@@ -48,7 +48,7 @@ The admin API uses GET and PUT /admin/tours/{tour_id}/quests; replacement requir
 
 ## Connected walker experience
 
-For a pinned, authenticated walk, the player synchronizes existing arrival events and reads the session quest endpoint. The quest card appears only when quests exist or a service error needs attention. It lists the current checkpoint first, supports hints, quiz retries, self-attested observation/reflection, and optional skipping. A confirmed completion reveals exactly the corresponding segment of the original neighbourhood mark. A partial stamp stays partial. Completion of a walk and its existing passport stamp remain independent; the completion screen displays the last confirmed quest stamp separately.
+For a pinned, authenticated walk, the player synchronizes existing arrival events and reads the session quest endpoint. The quest card appears only when quests exist or a service error needs attention. It lists the current checkpoint first, supports hints, quiz retries, self-attested observation/reflection, and optional skipping. A confirmed completion reveals exactly the corresponding segment of the original neighbourhood mark. A partial stamp stays partial. Completion of a walk and its existing neighbourhood passport stamp remain independent; the completion screen displays the server-confirmed quest stamp separately.
 
 Quest writes require connectivity to award pieces. After a successful session quest read, the browser caches the safe prompt/outcome projection scoped to the owner, session and version. Offline answers and skips can be queued in the existing durable walk outbox; arrivals drain first, then attempts, then completion intent. No answer key or unverified completion is saved locally. Reconnect or use Refresh quests to recover authoritative progress. A queued incorrect quiz is acknowledged without revealing a piece. A timeout or malformed response cannot reveal a stamp piece. Existing walks without quests and local rehearsal retain their normal experience. Before ending offline, users are warned that queued answers may be incorrect. Only a confirmed completed walk with all quest pieces unlocked can create a shareable PNG; it includes route distance and guide estimate, not falsely measured GPS distance or elapsed time. Preview, download and supported OS share are explicit user actions, with no upload or identity information in the postcard.
 
@@ -73,3 +73,12 @@ Test coverage: pure session/piece validation, submission payloads, no-store API 
 The new `quest_references` table (migration 0018) stores immutable curator assets. Replaced/detached historical assets are retained to avoid breaking copies or pinned sessions. A retention/takedown procedure and safe unreferenced asset cleanup are still needed for public launch. No actual archival image has been sourced or licensed in this implementation; founders must supply approved material. No paid infrastructure is introduced.
 
 Regression tests cover forged reference IDs, stale and unauthorized admin writes, rights metadata validation, pinned reference reading, ownership, comparison upload, and the copy workflow. The browser fixture uses a locally generated synthetic image, not an archival asset.
+
+
+## Passport achievement archive
+
+- Existing one-per-neighbourhood passport stamps and Profile counts are unchanged. A separate **Quest achievements** section lists completed, version-pinned quest walks with all earned pieces, including partial and zero-piece stamps; active sessions and old walks with no quest manifest are excluded.
+- GET /me/quest-achievements returns only the signed-in owner's completed records in descending completion order, with a stable owner-scoped cursor, default 12 and maximum 30 per page. It reads pinned names and planned route metrics and fetches outcomes in one batch; no prompts, answer keys, reference images, or user photo bytes are returned. Neighbourhood labels use the walk's current catalogue association because older manifests do not pin the neighbourhood.
+- The session summary now includes a minimal ordered quest stamp after confirmed completion. The client no longer needs an extra quest request when the server provides this projection. Legacy clients and offline completion continue to work.
+- A fully unlocked stamp can reopen its shareable postcard at any time from the passport; a partial stamp cannot create a postcard. Distance is the planned route and duration the guide estimate, not measured GPS or elapsed activity. Card creation remains client-side, with explicit download/share only.
+- No new migration, storage service or paid dependency is necessary. The archive uses existing immutable manifests and quest outcomes. It does not backfill or infer missing accomplishments.

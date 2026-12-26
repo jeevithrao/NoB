@@ -4,6 +4,7 @@
 import { createApi, formatPrice } from './api'
 import { fetchCataloguePages } from './catalogue-pages.js'
 import { validateQuestState } from './quest-progress.js'
+import { validateArchivedStamp } from './quest-achievements.js'
 import { managedPhoto, managedGallery } from './managed-photos.js'
 import { scopedAudioKey, commitDownload } from './download-store.js'
 import { readOutbox, appendOutbox, appendQuestAttempt, drainOutbox, checkSession } from './walk-outbox.js'
@@ -280,15 +281,18 @@ export function syncPending() {
       if(pkg && pkg.sessionId===p.sessionId)savePackage(p.tourId,{...pkg,sessionVersion:session.content_version??null},session,owner)
     },
     onComplete:async(p,result)=>{
+      if(result.quest_stamp){try{result.quest_stamp=validateArchivedStamp(result.quest_stamp)}catch{result.quest_stamp=null}}
       const pkg=loadPackage(p.tourId)
       if(p.contentVersion!==null&&pkg?.sessionId===p.sessionId){
         const key='nob.quest.'+owner+'.'+p.sessionId+'.'+p.contentVersion
         let hasCache=false;try{hasCache=Boolean(localStorage.getItem(key))}catch{}
         if(hasCache){
           try{
+            if(!Object.hasOwn(result,'quest_stamp')){
             const raw=await api.sessions.quests(p.sessionId)
             const data=validateQuestState(raw,p.sessionId,p.contentVersion,pkg.stops.map(s=>s.id))
             if(data.locked&&data.progress.total)result.quest_stamp={progress:data.progress,quests:data.quests.map(q=>({id:q.id}))}
+            }
           }catch{}
           try{localStorage.removeItem(key)}catch{}
         }

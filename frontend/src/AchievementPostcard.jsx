@@ -46,7 +46,7 @@ async function renderCard(summary,walk,svg){
 export default function AchievementPostcard({summary,walk}){
   const [file,setFile]=useState(null),[preview,setPreview]=useState(''),[busy,setBusy]=useState(false),[note,setNote]=useState('')
   const mark=useRef(null),active=useRef(true)
-  useEffect(()=>()=>{active.current=false},[])
+  useEffect(()=>{active.current=true;return()=>{active.current=false}},[])
   useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview)},[preview])
   if(!summary?.completed||summary.offline||!summary.quest_stamp?.progress?.stamp_unlocked)return null
   const create=async()=>{

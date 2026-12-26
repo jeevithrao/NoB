@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import QuestPanel,{useQuestProgress,QuestStamp} from '../src/QuestPanel.jsx'
 import AchievementPostcard from '../src/AchievementPostcard.jsx'
+import QuestPassport from '../src/QuestPassport.jsx'
 import {appendOutbox,appendQuestAttempt,readOutbox,drainOutbox} from '../src/walk-outbox.js'
 const stops=[{id:'s1',n:'Market'},{id:'s2',n:'Temple'}]
 const live={session:{id:'session'},sessionVersion:3,owner:'walker',stops}
@@ -52,4 +53,14 @@ function Test(){
     <button type="button" onClick={()=>{sealed.current=true;setFinish(true)}}>Finish fixture</button>
     {finish?<><QuestStamp data={controller.confirmed.current} slug={walk.neighbourhood}/><AchievementPostcard summary={{completed:true,tour_name:walk.t,distance_km:1.2,duration_min:45,quest_stamp:controller.confirmed.current}} walk={walk}/></>:<QuestPanel controller={controller} live={live} walk={walk} cur={0} online={online} finishing={finish}/>}</>
 }
-createRoot(document.getElementById('root')).render(<Test/>)
+const archive=Array.from({length:13},(_,i)=>({
+  session_id:'archive-'+i,tour_id:'tour-'+i,tour_name:i===0?'Unlocked historic walk':'Partial walk '+i,
+  completed_at:'2026-12-25T12:00:00Z',neighbourhood_name:'Malleshwaram',neighbourhood_slug:'malleshwaram',
+  distance_km:1.2,duration_min:45,quest_stamp:{quests:[{id:'a'},{id:'b'}],progress:{total:2,completed:i===0?2:1,skipped:0,revealed_quest_ids:i===0?['a','b']:['a'],stamp_unlocked:i===0}}
+}))
+const archiveApi={me:{questAchievements:async({limit,cursor})=>{
+  const offset=cursor?archive.findIndex(x=>x.session_id===cursor)+1:0
+  const items=archive.slice(offset,offset+limit)
+  return {items,next_cursor:offset+limit<archive.length?items.at(-1).session_id:null}
+}}}
+createRoot(document.getElementById('root')).render(new URLSearchParams(location.search).get('passport')==='1'?<QuestPassport api={archiveApi}/>:<Test/>)

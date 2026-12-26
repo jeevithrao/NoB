@@ -87,6 +87,24 @@ with subprocess.Popen(["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port
             expect(page.locator(".quest-stamp-layer")).to_have_count(1)
             assert page.evaluate("fixture.writes") == 1
             assert not errors, errors
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(SERVER + "/tests/quest-harness.html?passport=1")
+            cards = page.locator(".passport-quest-card")
+            expect(cards).to_have_count(12)
+            expect(page.get_by_text("Unlocked historic walk")).to_be_visible()
+            expect(cards.nth(1).get_by_text("Partial quest stamp")).to_be_visible()
+            expect(cards.nth(1).get_by_role("button", name="Open postcard")).to_have_count(0)
+            button("Load more achievements").click()
+            expect(cards).to_have_count(13)
+            expect(button("Load more achievements")).to_have_count(0)
+            button("Open postcard").click()
+            button("Preview achievement postcard").click()
+            expect(page.locator(".quest-postcard-image")).to_be_visible()
+            with page.expect_download() as download:
+                button("Download image").click()
+            assert download.value.path().read_bytes().startswith(bytes.fromhex("89504e470d0a1a0a"))
+            assert not errors, errors
             browser.close()
     finally:
         proc.terminate()

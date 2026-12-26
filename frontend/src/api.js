@@ -257,6 +257,7 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
       stats: () => get('/me/stats'),
       passport: ({ includeEmpty = true } = {}) => get('/me/passport', { query: { include_empty: includeEmpty } }),
       exportData: () => get('/me/export'),
+      questAchievements: ({ limit = 12, cursor, signal } = {}) => get('/me/quest-achievements', {query:{limit,cursor},cache:'no-store',signal}),
       questPhotos: () => get('/me/quest-photos',{cache:'no-store'}),
       deleteAccount: async () => {
         await request('DELETE', '/me', { body: { confirm: 'DELETE' } })

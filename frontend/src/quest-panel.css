@@ -41,3 +41,12 @@
 .quest-comparison figure img,.quest-comparison-empty{width:100%;aspect-ratio:4/3;object-fit:contain;border-radius:10px;background:rgba(110,90,65,.10)}
 .quest-comparison-empty{display:grid;place-items:center;text-align:center;padding:8px;font-size:12px}
 .quest-comparison figcaption{text-align:center;font-size:12px;margin-top:4px}
+
+.passport-quests{margin:14px 16px 28px;color:var(--text,#2e2520)}
+.passport-quests-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.passport-quests-heading h2{font-size:18px;margin:0}
+.passport-quest-card{margin:12px 0;padding:14px;border:1px solid var(--color-border,#d8cec2);border-radius:14px;background:var(--paper,#f4f0ea)}
+.passport-quest-card h3{font-size:15px;line-height:1.4;margin:0}
+.passport-quest-card .quest-stamp-wrap{margin:12px 0}
+.passport-quests-skeleton{display:grid;gap:10px;margin:12px 0;color:var(--text-soft,#6c5a4b);font-size:12px}
+.passport-quests-skeleton div{height:68px;border-radius:12px;background:color-mix(in srgb,currentColor 10%,transparent)}
