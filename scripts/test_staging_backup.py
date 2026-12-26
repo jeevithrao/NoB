@@ -81,7 +81,7 @@ async def check():
                 path=Path(settings.IMAGE_DIR)/'ci-restore'/name
                 url='/media/images/ci-restore/'+name
                 response=await client.get(url+sign_media_path(url,60))
-                assert response.status_code==200 and response.headers['content-type']==mime
+                assert response.status_code==200 and response.headers['content-type']==mime, (name,response.status_code,response.headers.get('content-type'))
                 assert response.content==path.read_bytes()
     print('PASS: restored completed pinned walk, signed narration and both photo formats')
 asyncio.run(check())

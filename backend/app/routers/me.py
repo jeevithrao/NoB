@@ -281,7 +281,6 @@ async def export_my_data(db: AsyncSession = Depends(get_db), current_user: User 
     """"Download my data": everything we hold about the user, as JSON.
     Never includes password hashes, tokens or other people's data."""
     uid = current_user.id
-    tour_names = {t[0]: t[1] for t in (await db.execute(select(Tour.id, Tour.name))).all()}
 
     def iso(value):
         return value.astimezone(timezone.utc).isoformat() if value else None
@@ -292,6 +291,14 @@ async def export_my_data(db: AsyncSession = Depends(get_db), current_user: User 
     comments = (await db.execute(select(TourComment).where(TourComment.user_id == uid, TourComment.is_deleted.is_(False)))).scalars().all()
     likes = (await db.execute(select(TourLike).where(TourLike.user_id == uid))).scalars().all()
     saved = (await db.execute(select(SavedTour).where(SavedTour.user_id == uid))).scalars().all()
+    # Load names for the account's actual references, not the whole catalogue.
+    # Bound each IN list even for an account with years of history.
+    tour_ids = sorted({row.tour_id for records in (purchases, sessions, ratings, comments, likes, saved)
+                       for row in records})
+    tour_names = {}
+    for start in range(0, len(tour_ids), 500):
+        rows = await db.execute(select(Tour.id, Tour.name).where(Tour.id.in_(tour_ids[start:start + 500])))
+        tour_names.update(rows.all())
     consents = (
         await db.execute(select(ConsentEvent).where(ConsentEvent.user_id == uid).order_by(ConsentEvent.accepted_at))
     ).scalars().all()

@@ -7,6 +7,7 @@ report the same payment in any order, any number of times.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -20,16 +21,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models import Purchase
 from app.services import notifications
+from app.services.circuit_breaker import CircuitOpen, ReadCircuitBreaker
 
 logger = logging.getLogger("nob.payments")
 
 # Tests inject an httpx.MockTransport here; production leaves it None.
 _transport: httpx.AsyncBaseTransport | None = None
+_read_breaker = ReadCircuitBreaker()
+GATEWAY_DEADLINE_SECONDS = 20
 
 
 def set_transport(transport: httpx.AsyncBaseTransport | None) -> None:
-    global _transport
+    global _transport, _read_breaker
     _transport = transport
+    _read_breaker = ReadCircuitBreaker()
 
 
 class GatewayError(Exception):
@@ -43,6 +48,40 @@ def _client() -> httpx.AsyncClient:
         timeout=15,
         transport=_transport,
     )
+
+
+async def _request(method: str, path: str, **kwargs) -> httpx.Response:
+    """Total deadline on provider I/O. Only safe reads participate in a breaker.
+
+    A timeout on a mutation is an unknown result, not permission to retry it.
+    Existing purchase/refund reconciliation owns that decision.
+    """
+    breaker = _read_breaker if method == "GET" else None
+    generation = breaker.acquire() if breaker else None
+    try:
+        async with asyncio.timeout(GATEWAY_DEADLINE_SECONDS):
+            async with _client() as client:
+                response = await client.request(method, path, **kwargs)
+            response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        if breaker:
+            if exc.response.status_code >= 500 or exc.response.status_code == 429:
+                breaker.failure(generation)
+            else:
+                breaker.success(generation)  # provider reachable; no retry
+        raise
+    except (httpx.TransportError, TimeoutError):
+        if breaker:
+            breaker.failure(generation)
+        raise
+    except BaseException:
+        if breaker:
+            breaker.abandon(generation)
+        raise
+    else:
+        if breaker:
+            breaker.success(generation)
+        return response
 
 
 # --------------------------------------------------------------------------- signatures
@@ -72,22 +111,20 @@ def verify_webhook_signature(raw_body: bytes, signature: str | None) -> bool:
 async def create_order(purchase: Purchase) -> str:
     """Create a Razorpay order for this purchase and return its id."""
     try:
-        async with _client() as client:
-            resp = await client.post(
-                "/orders",
-                json={
-                    "amount": purchase.amount_paise,
-                    "currency": settings.PAYMENT_CURRENCY,
-                    "receipt": str(purchase.id),
-                    "notes": {"purchase_id": str(purchase.id), "tour_id": str(purchase.tour_id)},
-                },
-            )
-        resp.raise_for_status()
+        resp = await _request(
+            "POST", "/orders",
+            json={
+                "amount": purchase.amount_paise,
+                "currency": settings.PAYMENT_CURRENCY,
+                "receipt": str(purchase.id),
+                "notes": {"purchase_id": str(purchase.id), "tour_id": str(purchase.tour_id)},
+            },
+        )
         order = resp.json()
         if not isinstance(order, dict) or not isinstance(order.get("id"), str) or not order["id"]:
             raise ValueError("Invalid order response")
         return order["id"]
-    except (httpx.HTTPError, KeyError, ValueError) as exc:
+    except (httpx.HTTPError, TimeoutError, KeyError, ValueError) as exc:
         logger.error("Razorpay order creation failed for purchase %s: %s", purchase.id, exc)
         raise GatewayError("Could not create the payment order.") from exc
 
@@ -95,9 +132,7 @@ async def create_order(purchase: Purchase) -> str:
 async def fetch_captured_payment(order_id: str) -> dict | None:
     """Ask Razorpay whether this order has a captured payment (webhook fallback)."""
     try:
-        async with _client() as client:
-            resp = await client.get(f"/orders/{order_id}/payments")
-        resp.raise_for_status()
+        resp = await _request("GET", f"/orders/{order_id}/payments")
         body = resp.json()
         if not isinstance(body, dict) or not isinstance(body.get("items"), list):
             raise ValueError("Invalid payment response")
@@ -107,7 +142,7 @@ async def fetch_captured_payment(order_id: str) -> dict | None:
             if item.get("status") == "captured":
                 return item
         return None
-    except (httpx.HTTPError, ValueError) as exc:
+    except (httpx.HTTPError, TimeoutError, CircuitOpen, ValueError) as exc:
         logger.error("Razorpay payment lookup failed for order %s: %s", order_id, exc)
         raise GatewayError("Could not check the payment status.") from exc
 
@@ -115,9 +150,7 @@ async def fetch_captured_payment(order_id: str) -> dict | None:
 async def refund_payment(payment_id: str, amount_paise: int) -> str:
     """Issue a full refund of a captured payment."""
     try:
-        async with _client() as client:
-            resp = await client.post(f"/payments/{payment_id}/refund", json={"amount": amount_paise})
-        resp.raise_for_status()
+        resp = await _request("POST", f"/payments/{payment_id}/refund", json={"amount": amount_paise})
         refund = resp.json()
         if (
             not isinstance(refund, dict)
@@ -130,7 +163,7 @@ async def refund_payment(payment_id: str, amount_paise: int) -> str:
         ):
             raise ValueError("Refund not confirmed as processed")
         return refund["id"]
-    except (httpx.HTTPError, ValueError) as exc:
+    except (httpx.HTTPError, TimeoutError, CircuitOpen, ValueError) as exc:
         logger.error("Razorpay refund failed for payment %s: %s", payment_id, exc)
         raise GatewayError("Refund outcome could not be confirmed. Contact support before retrying.") from exc
 
@@ -138,9 +171,7 @@ async def refund_payment(payment_id: str, amount_paise: int) -> str:
 async def find_processed_refund(payment_id: str, amount_paise: int) -> str | None:
     """Read provider evidence without issuing another refund."""
     try:
-        async with _client() as client:
-            resp = await client.get(f"/payments/{payment_id}/refunds")
-        resp.raise_for_status()
+        resp = await _request("GET", f"/payments/{payment_id}/refunds")
         body = resp.json()
         if not isinstance(body, dict) or not isinstance(body.get("items"), list):
             raise ValueError("Invalid refund collection")
@@ -154,7 +185,7 @@ async def find_processed_refund(payment_id: str, amount_paise: int) -> str | Non
             and item.get("status") == "processed"
         ]
         return matches[0] if len(matches) == 1 else None
-    except (httpx.HTTPError, ValueError) as exc:
+    except (httpx.HTTPError, TimeoutError, CircuitOpen, ValueError) as exc:
         raise GatewayError("Refund outcome could not be confirmed.") from exc
 
 

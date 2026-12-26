@@ -13,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from app.config import settings
 from app.core.security import sign_media_path
 from app.services.uploads import CHUNK, UploadRejected
+from app.services.photo_safety import validate_photo_source
 
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
 MAX_PIXELS = 16_000_000
@@ -43,8 +44,7 @@ def normalize_photo(data: bytes) -> bytes:
         raise UploadRejected("INVALID_PHOTO_SIZE", "Choose a nonempty photo up to 8 MB.", 413)
     try:
         with Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP")) as source:
-            if source.width * source.height > MAX_PIXELS or getattr(source, "is_animated", False):
-                raise UploadRejected("INVALID_PHOTO", "Use a still image of at most 16 megapixels.", 415)
+            validate_photo_source(source, max_pixels=MAX_PIXELS)
             source.load()
             frame = ImageOps.exif_transpose(source).convert("RGBA")
             frame.thumbnail((MAX_EDGE, MAX_EDGE), Image.Resampling.LANCZOS)

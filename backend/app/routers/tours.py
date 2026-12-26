@@ -1,4 +1,5 @@
 import uuid
+from collections import defaultdict
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
@@ -173,11 +174,15 @@ async def local_rehearsal(response: Response, db: AsyncSession = Depends(get_db)
         func.lower(Tour.name) == name.lower(), Tour.archived_at.is_(None)
     ).order_by(Tour.created_at.desc(), Tour.id))
     tours = result.scalars().unique().all()
+    stops_by_tour = defaultdict(list)
+    if tours:
+        for stop in (await db.execute(select(Stop).where(
+            Stop.tour_id.in_([tour.id for tour in tours]), Stop.archived_at.is_(None)
+        ).order_by(Stop.tour_id, Stop.order_index))).scalars():
+            stops_by_tour[stop.tour_id].append(stop)
     rehearsals = []
     for tour in tours:
-        stops = (await db.execute(select(Stop).where(
-            Stop.tour_id == tour.id, Stop.archived_at.is_(None)
-        ).order_by(Stop.order_index))).scalars().all()
+        stops = stops_by_tour[tour.id]
         detail = TourDetail.model_validate(tour)
         detail.cover_image = catalog_photo_url(tour.cover_image)
         detail.gallery_images = [catalog_photo_url(photo) for photo in tour.gallery_images]

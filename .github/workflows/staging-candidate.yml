@@ -13,6 +13,12 @@ on:
       - 'backend/app/seed_data.py'
       - 'scripts/staging_backup.py'
       - 'scripts/test_staging_backup.py'
+      - 'scripts/staging_monitor.py'
+      - 'scripts/staging_monitor_schedule.py'
+      - 'scripts/staging_monitor_watchdog.py'
+      - 'scripts/test_staging_monitor*.py'
+      - 'scripts/api_latency_report.py'
+      - 'scripts/test_api_latency_report.py'
       - 'frontend/**'
       - 'admin/**'
       - 'backend/app/**'
@@ -64,6 +70,10 @@ jobs:
           ADMIN_EMAIL=ci-staging-admin@example.com
           ADMIN_PASSWORD=ci-staging-only-password-123
           ENV
+          python scripts/test_api_latency_report.py
+          python scripts/test_staging_monitor.py
+          python scripts/test_staging_monitor_schedule.py
+          python scripts/test_staging_monitor_watchdog.py
           python scripts/test_build_bengaluru_map.py
           python scripts/build_bengaluru_map.py --recent --output "$NOB_MAP_RELEASE"
           # This release contains public map data only; the private env stays 0600.

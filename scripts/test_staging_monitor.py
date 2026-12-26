@@ -1,4 +1,5 @@
 import tempfile
+import json
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -22,6 +23,20 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(report["status"],"critical")
             self.assertEqual(report["checks"]["database_query"]["reason"],"check_failed")
             self.assertNotIn("private secret",str(report))
+
+    def test_latency_thresholds_and_health_exclusion(self):
+        def logs(count, ms, route="/tours"):
+            return "\n".join("backend | " + json.dumps({"event": "http_request",
+                "method": "GET", "route": route, "duration_ms": ms, "status": 200}) for _ in range(count))
+        self.assertEqual(monitor.latency_status(logs(19, 3000))["reason"], "insufficient_samples")
+        self.assertEqual(monitor.latency_status(logs(20, 499))["status"], "healthy")
+        self.assertEqual(monitor.latency_status(logs(20, 500))["status"], "degraded")
+        self.assertEqual(monitor.latency_status(logs(20, 2000))["status"], "critical")
+        self.assertEqual(monitor.latency_status(logs(20, 3000, "/health"))["routes"], [])
+        sample = monitor.latency_status(logs(monitor.LATENCY_MAX_LINES + 1, 10))
+        self.assertTrue(sample["sample_truncated"])
+        self.assertEqual(sample["status"], "degraded")
+        self.assertEqual(sample["routes"][0]["count"], monitor.LATENCY_MAX_LINES)
 
     def test_invalid_project(self):
         with self.assertRaises(ValueError):

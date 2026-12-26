@@ -6,6 +6,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
 
 from app.services.uploads import CHUNK, UploadRejected
+from app.services.photo_safety import validate_photo_source
 
 MAX_INPUT = 8 * 1024 * 1024
 MAX_PIXELS = 16_000_000
@@ -18,8 +19,7 @@ def normalize_quest_photo(data: bytes) -> bytes:
         raise UploadRejected("INVALID_PHOTO_SIZE", "Choose a nonempty photo up to 8 MB.", 413)
     try:
         with Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP")) as source:
-            if source.width * source.height > MAX_PIXELS or getattr(source, "is_animated", False):
-                raise UploadRejected("INVALID_PHOTO", "Choose a still photo of at most 16 megapixels.", 415)
+            validate_photo_source(source, max_pixels=MAX_PIXELS)
             source.load()
             frame = ImageOps.exif_transpose(source).convert("RGBA")
             frame.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
