@@ -2312,3 +2312,6 @@ button.toggle::before { content: ''; position: absolute; inset: -12px -4px; }   
 .walk-stop-number{flex-shrink:0;border-radius:50%;width:30px;height:30px;display:grid;place-items:center;background:#dce7dd;color:#385f54;font-weight:600;font-size:12px}
 .walk-stop-list li>span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere;padding-top:4px}
 .walk-stop-list small{display:block;color:var(--text-soft);font-size:11px;line-height:1.5}
+
+.walk-detail-placeholder{padding:16px var(--space-page,16px)}
+.walk-detail-placeholder .skeleton{width:100%;border-radius:12px}

@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from app.schemas.common import ORMBase
 from app.schemas.tour import NeighbourhoodRef
+from app.schemas.quest import ArchivedQuestStamp
 
 EventType = Literal["arrived", "audio_started", "audio_finished"]
 
@@ -63,3 +64,4 @@ class SessionSummary(BaseModel):
     my_rating: int | None = None
     liked: bool = False
     commented: bool = False
+    quest_stamp: ArchivedQuestStamp | None = None

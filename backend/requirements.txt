@@ -18,3 +18,4 @@ httpx==0.28.1
 google-auth==2.29.0
 requests==2.34.0
 Pillow==13.0.0
+argon2-cffi==25.1.0

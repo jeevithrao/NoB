@@ -30,11 +30,30 @@ const uuid = () =>
         return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16)
       })
 
-export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImpl, onSessionEnded } = {}) {
+export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImpl, onSessionEnded, timeoutMs = 20000 } = {}) {
   const store = storage || (typeof localStorage !== 'undefined' ? localStorage : memoryStorage())
   const doFetch = fetchImpl || ((...a) => globalThis.fetch(...a))
   const base = baseUrl.replace(/\/$/, '')
   const K = { access: 'nob.access', refresh: 'nob.refresh', device: 'nob.device' }
+
+  // Bound both connection and response-body reads. A timeout is ambiguous for
+  // mutations: surface it as a network failure, never retry a write automatically.
+  async function bounded(task, signal) {
+    if (signal) return task(signal)
+    const controller = new AbortController()
+    let timer
+    const expiration = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort()
+        reject(Object.assign(new TypeError('Request timed out. Check your connection before retrying.'), {network:true}))
+      }, timeoutMs)
+    })
+    try { return await Promise.race([Promise.resolve().then(() => task(controller.signal)), expiration]) }
+    catch (e) {
+      if (controller.signal.aborted) throw Object.assign(new TypeError('Request timed out. Check your connection before retrying.'), {network:true})
+      throw e
+    } finally { clearTimeout(timer) }
+  }
 
   // ---- device id: stable per browser. Clearing site data makes a NEW device
   // (the user then moves their walks over with purchases.rebindDevice).
@@ -78,33 +97,39 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
       refreshing = (async () => {
         const token = store.getItem(K.refresh)
         if (!token) throw new ApiError(401, 'NO_REFRESH_TOKEN', 'Signed out')
-        const res = await doFetch(base + '/auth/refresh', {
+        const data = await bounded(async signal => {
+          const res = await doFetch(base + '/auth/refresh', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refresh_token: token, device_identifier: deviceId() }),
+          body: JSON.stringify({ refresh_token: token, device_identifier: deviceId() }), signal,
+          })
+          if (!res.ok) throw await toError(res)
+          return res.json()
         })
-        if (!res.ok) throw await toError(res)
-        setTokens(await res.json())
+        setTokens(data)
       })().finally(() => (refreshing = null))
     }
     return refreshing
   }
 
-  async function request(method, path, { query, body, auth = true, headers = {}, retry = true } = {}) {
+  async function request(method, path, { query, body, auth = true, headers = {}, retry = true, cache, signal, binary = false } = {}) {
+    return bounded(async (requestSignal) => {
     const h = { Accept: 'application/json', ...headers }
-    if (body !== undefined) h['Content-Type'] = 'application/json'
+    const multipart = typeof FormData !== 'undefined' && body instanceof FormData
+    if (body !== undefined && !multipart) h['Content-Type'] = 'application/json'
     const token = store.getItem(K.access)
     if (auth && token) h.Authorization = 'Bearer ' + token
-    const res = await doFetch(base + path + qs(query), { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) })
+    const res = await doFetch(base + path + qs(query), { method, headers: h, body: body === undefined ? undefined : multipart ? body : JSON.stringify(body), ...(cache ? {cache} : {}), signal: requestSignal })
 
     if (res.status === 401 && auth && token) {
       const err = await toError(res)
       if (err.code === 'TOKEN_EXPIRED' && retry) {
         try {
           await refresh()
-          return request(method, path, { query, body, auth, headers, retry: false })
-        } catch (_) {
-          /* fall through to sign-out */
+          return request(method, path, { query, body, auth, headers, retry: false, cache, signal, binary })
+        } catch (refreshError) {
+          if (!(refreshError instanceof ApiError) || ![401,403].includes(refreshError.status)) throw refreshError
+          /* confirmed auth failure falls through to sign-out */
         }
       }
       // SESSION_INVALIDATED = signed in on another device; anything else = bad/expired login
@@ -115,7 +140,9 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
     if (!res.ok) throw await toError(res)
     if (res.status === 204) return null
     const type = res.headers.get('content-type') || ''
+    if(binary){if(!/^image\/webp(?:;|$)/i.test(type))throw new ApiError(502,'INVALID_PHOTO','Invalid private photo response.');const blob=await res.blob();if(!blob.size||blob.size>512*1024)throw new ApiError(502,'INVALID_PHOTO','Invalid private photo size.');return blob}
     return type.includes('json') ? res.json() : res
+    }, signal)
   }
 
   const get = (p, o) => request('GET', p, o)
@@ -190,6 +217,16 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
         }),
       complete: sessionId => post(`/sessions/${sessionId}/complete`),
       summary: sessionId => get(`/sessions/${sessionId}/summary`), // the "Walk complete" screen
+      quests: (sessionId, signal) => get(`/sessions/${encodeURIComponent(sessionId)}/quests`, {cache:'no-store', signal}),
+      attemptQuest: (sessionId, questId, body, signal) => post(`/sessions/${encodeURIComponent(sessionId)}/quests/${encodeURIComponent(questId)}/attempt`, body, {cache:'no-store', signal}),
+      uploadQuestPhoto: (sessionId, questId, version, file, signal) => {
+        const form=new FormData();form.append('file',file);form.append('content_version',String(version));form.append('consent','true')
+        return post(`/sessions/${encodeURIComponent(sessionId)}/quests/${encodeURIComponent(questId)}/photo`, form, {cache:'no-store',signal})
+      },
+      questReference: (sessionId, questId, signal) => get(`/sessions/${encodeURIComponent(sessionId)}/quests/${encodeURIComponent(questId)}/reference`, {cache:'no-store',binary:true,signal}),
+      questPhoto: (sessionId, questId) => get(`/sessions/${encodeURIComponent(sessionId)}/quests/${encodeURIComponent(questId)}/photo`, {cache:'no-store',binary:true}),
+      deleteQuestPhoto: (sessionId, questId) => del(`/sessions/${encodeURIComponent(sessionId)}/quests/${encodeURIComponent(questId)}/photo`, {cache:'no-store'}),
+
     },
 
     // ---------- reactions (only after completing the walk) ----------
@@ -220,6 +257,8 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
       stats: () => get('/me/stats'),
       passport: ({ includeEmpty = true } = {}) => get('/me/passport', { query: { include_empty: includeEmpty } }),
       exportData: () => get('/me/export'),
+      questAchievements: ({ limit = 12, cursor, signal } = {}) => get('/me/quest-achievements', {query:{limit,cursor},cache:'no-store',signal}),
+      questPhotos: () => get('/me/quest-photos',{cache:'no-store'}),
       deleteAccount: async () => {
         await request('DELETE', '/me', { body: { confirm: 'DELETE' } })
         clearTokens()

@@ -2,9 +2,12 @@
 // With it, `hydrate*` fetch from the API and swap the contents of the SAME arrays the screens already import,
 // so the screen code stays almost untouched. Screens re-render because App bumps a version after each hydrate.
 import { createApi, formatPrice } from './api'
+import { fetchCataloguePages } from './catalogue-pages.js'
+import { validateQuestState } from './quest-progress.js'
+import { validateArchivedStamp } from './quest-achievements.js'
 import { managedPhoto, managedGallery } from './managed-photos.js'
 import { scopedAudioKey, commitDownload } from './download-store.js'
-import { readOutbox, appendOutbox, drainOutbox, checkSession } from './walk-outbox.js'
+import { readOutbox, appendOutbox, appendQuestAttempt, drainOutbox, checkSession } from './walk-outbox.js'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
 
 export const LIVE = Boolean(import.meta.env.VITE_API_URL)
@@ -43,6 +46,7 @@ export function toWalk(t, d = {}, i = 0) {
   const x = { ...t, ...d }
   const hood = x.neighbourhood || {}
   return {
+    detailsLoaded:typeof x.is_published==='boolean',
     coverImage: managedPhoto(x.cover_image, import.meta.env.VITE_API_URL),
     galleryImages: managedGallery(x.gallery_images, import.meta.env.VITE_API_URL),
     id: x.id, icon: hood.emoji, t: x.name, tag: hood.name, neighbourhood: hood.slug,
@@ -63,9 +67,9 @@ export function toWalk(t, d = {}, i = 0) {
 
 // Public catalogue: walks (with detail), neighbourhoods, recent reviews. Safe to call signed out.
 export async function hydrateCatalog() {
-  const [list, hoods, recent] = await Promise.all([api.tours.list(), api.neighbourhoods.list({ includeEmpty: true }), api.reviews.recent({ limit: 20 })])
-  const details = await Promise.all(list.map(t => api.tours.detail(t.id).catch(() => ({}))))
-  const actual = list.map((t, i) => toWalk(t, details[i], i))
+  const [list, hoods, recent] = await Promise.all([fetchCataloguePages(options=>api.tours.list(options)), api.neighbourhoods.list({ includeEmpty: true }), api.reviews.recent({ limit: 20 })])
+  // Details are loaded on selection, not once per catalogue card at startup.
+  const actual = list.map((t, i) => toWalk(t, {}, i))
   if (REHEARSAL) {
     const rehearsal = await api.tours.localRehearsal()
     for (const {detail, stops, route} of rehearsal) {
@@ -125,7 +129,7 @@ export async function hydrateUser() {
 
 export function clearUserData() {
   swap(bookingsData.upcoming, []); swap(bookingsData.past, []); swap(passportSlots, []); swap(notificationsData, [])
-  profile.user = null; profile.stats = null
+  profile.user = null; profile.stats = null; lastWalk.summary = null
 }
 
 export function downloadJson(data, name) {
@@ -256,6 +260,10 @@ export function addPending(tourId, sessionId, events, completed = false, content
   return appendOutbox(localStorage, owner, {tourId,sessionId,contentVersion}, events, completed)
 }
 
+export function queueOfflineQuest(live,tourId,questId,body){
+  if(profile.user?.id!==live.owner)throw Object.assign(new Error('Account changed. Sign in again.'),{nob:true})
+  return appendQuestAttempt(localStorage,live.owner,{tourId,sessionId:live.session.id,contentVersion:live.sessionVersion},questId,body,uid())
+}
 // One in-flight drain per account; retain the durable record on every error.
 const syncing = new Map()
 export function syncPending() {
@@ -266,15 +274,32 @@ export function syncPending() {
     storage:localStorage,owner,isCurrent:()=>profile.user?.id===owner&&api.isSignedIn(),
     start:(id,version)=>api.sessions.start(id,version),
     send:(sid,events)=>api.sessions.sendEvents(sid,events.map(e=>({...e,at:new Date(e.at)}))),
+    attempt:(sid,qid,body)=>api.sessions.attemptQuest(sid,qid,body),
     complete:sid=>api.sessions.complete(sid),summary:sid=>api.sessions.summary(sid),
     onProgress:(p,session)=>{
       const pkg=loadPackage(p.tourId)
       if(pkg && pkg.sessionId===p.sessionId)savePackage(p.tourId,{...pkg,sessionVersion:session.content_version??null},session,owner)
     },
     onComplete:async(p,result)=>{
+      if(result.quest_stamp){try{result.quest_stamp=validateArchivedStamp(result.quest_stamp)}catch{result.quest_stamp=null}}
       const pkg=loadPackage(p.tourId)
+      if(p.contentVersion!==null&&pkg?.sessionId===p.sessionId){
+        const key='nob.quest.'+owner+'.'+p.sessionId+'.'+p.contentVersion
+        let hasCache=false;try{hasCache=Boolean(localStorage.getItem(key))}catch{}
+        if(hasCache){
+          try{
+            if(!Object.hasOwn(result,'quest_stamp')){
+            const raw=await api.sessions.quests(p.sessionId)
+            const data=validateQuestState(raw,p.sessionId,p.contentVersion,pkg.stops.map(s=>s.id))
+            if(data.locked&&data.progress.total)result.quest_stamp={progress:data.progress,quests:data.quests.map(q=>({id:q.id}))}
+            }
+          }catch{}
+          try{localStorage.removeItem(key)}catch{}
+        }
+      }
+      if(profile.user?.id!==owner)return
       if(pkg?.sessionId===p.sessionId)await dropPackage(p.tourId)
-      if(profile.user?.id===owner)lastWalk.summary=result
+      if(profile.user?.id===owner){lastWalk.summary=result;window.dispatchEvent(new Event('nob-walk-synced'))}
     },
   })
   // Web Locks serializes drains across tabs where supported. Appends are synchronous

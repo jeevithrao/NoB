@@ -1,13 +1,72 @@
 """Deterministic checks, no external downloads."""
+import datetime as dt
 import gzip
+import io
+from urllib.error import HTTPError, URLError
+from unittest.mock import Mock
+
 from pathlib import Path
 import struct
 import tempfile
 import unittest
-from build_bengaluru_map import pilot_points,pilot_bounds,extraction_bounds,covers,inspect_header,tile_layers,tile_xy
+from build_bengaluru_map import pilot_points,pilot_bounds,extraction_bounds,covers,inspect_header,tile_layers,tile_xy,available_build,select_build,source_url
 
 
 class MapBuildTests(unittest.TestCase):
+    def test_recent_source_selection(self):
+        calls=[]
+        def probe(build):
+            calls.append(build)
+            return build=="20261224"
+        self.assertEqual(select_build(today=dt.date(2026,12,26),probe=probe),"20261224")
+        self.assertEqual(calls,["20261226","20261225","20261224"])
+        calls.clear()
+        with self.assertRaisesRegex(RuntimeError,"Pinned Protomaps build"):
+            select_build("20261210",probe=probe)
+        self.assertEqual(calls,["20261210"])
+        with self.assertRaises(ValueError):
+            select_build("https://example.test",probe=probe)
+        with self.assertRaises(ValueError):
+            select_build("20260230",probe=probe)
+        no_build=Mock(return_value=False)
+        with self.assertRaisesRegex(RuntimeError,"seven-day"):
+            select_build(today=dt.date(2026,12,26),probe=no_build)
+        self.assertEqual(no_build.call_count,7)
+        broken=Mock(side_effect=RuntimeError("network failure"))
+        with self.assertRaisesRegex(RuntimeError,"network failure"):
+            select_build(today=dt.date(2026,12,26),probe=broken)
+        self.assertEqual(broken.call_count,1)
+        self.assertEqual(source_url("20261224"),"https://build.protomaps.com/20261224.pmtiles")
+
+    def test_header_probe_only_falls_back_for_missing_date(self):
+        class Response(io.BytesIO):
+            status=206
+            headers={"Content-Range":"bytes 0-126/100000000000"}
+        header=bytearray(127);header[:8]=b"PMTiles\x03";header[99]=1
+        opener=Mock();opener.open.return_value=Response(header)
+        self.assertTrue(available_build("20261224",opener))
+        request=opener.open.call_args.args[0]
+        self.assertEqual(request.full_url,source_url("20261224"))
+        self.assertEqual(request.get_header("Range"),"bytes=0-126")
+        for status in (404,410):
+            opener.open.side_effect=HTTPError(source_url("20261224"),status,"missing",None,io.BytesIO())
+            self.assertFalse(available_build("20261224",opener))
+        for status in (301,403,429,503):
+            opener.open.side_effect=HTTPError(source_url("20261224"),status,"failed",None,io.BytesIO())
+            with self.assertRaisesRegex(RuntimeError,"refusing to switch"):
+                available_build("20261224",opener)
+        opener.open.side_effect=URLError("network")
+        with self.assertRaisesRegex(RuntimeError,"Cannot reach"):
+            available_build("20261224",opener)
+        opener.open.side_effect=None
+        opener.open.return_value=Response(b"not a PMTiles header")
+        with self.assertRaises(ValueError):
+            available_build("20261224",opener)
+        opener.open.return_value=Response(header)
+        opener.open.return_value.status=200
+        with self.assertRaisesRegex(ValueError,"bounded header"):
+            available_build("20261224",opener)
+
     def test_seed_coverage(self):
         points,count=pilot_points()
         self.assertGreaterEqual(count,4)

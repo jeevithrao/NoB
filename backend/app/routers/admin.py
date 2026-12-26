@@ -26,7 +26,7 @@ from app.config import settings
 from app.core.rate_limit import throttle
 from app.database import get_db
 from app.dependencies import get_current_admin
-from app.models import AdminAuditLog, Neighbourhood, Purchase, Stop, Tour, TourSession, User
+from app.models import AdminAuditLog, Neighbourhood, Purchase, QuestReference, Stop, Tour, TourSession, User
 from app.routers.media import resolve_media_file
 from app.schemas.admin import (
     AdminStopOut,
@@ -41,7 +41,8 @@ from app.schemas.neighbourhood import NeighbourhoodCreate, NeighbourhoodOut, Nei
 from app.schemas.purchase import PurchaseOut
 from app.schemas.tour import StopCreate, StopOut, TourCreate, TourDetail, TourUpdate
 from app.services import audit, notifications
-from app.services.images import managed_photo, save_photo
+from app.services.images import managed_photo_type, save_photo
+from app.services.quests import QuestDefinition, validate_quest_set
 from app.services.uploads import UploadRejected, save_mp3
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(get_current_admin)])
@@ -169,9 +170,29 @@ def publish_problems(tour: Tour, stops: list[Stop]) -> list[str]:
             problems.append(f"{label}: the audio file is missing on the server.")
         if not (-90 <= float(stop.lat) <= 90 and -180 <= float(stop.lng) <= 180):
             problems.append(f"{label} has an invalid location.")
+    if tour.quest_definitions:
+        try:
+            quests = [QuestDefinition.model_validate(q) for q in tour.quest_definitions]
+            validate_quest_set(quests, {s.id for s in stops})
+            if any(q.kind == "historical_photo" and q.historical_reference is None for q in quests):
+                problems.append("Historical photo quests require licensed reference images before publishing.")
+        except ValueError:
+            problems.append("Review quest definitions and their active checkpoints.")
     if tour.preview_audio_filename and resolve_media_file(f"audio/{tour.preview_audio_filename}") is None:
         problems.append("The preview audio file is missing on the server.")
     return problems
+
+
+async def _reference_problems(db: AsyncSession, tour: Tour) -> list[str]:
+    try:
+        quests = [QuestDefinition.model_validate(q) for q in tour.quest_definitions]
+    except ValueError:
+        return []  # publish_problems already reports invalid definitions.
+    ids = {q.historical_reference.image_id for q in quests if q.historical_reference}
+    if not ids:
+        return []
+    available = set((await db.execute(select(QuestReference.id).where(QuestReference.id.in_(ids)))).scalars())
+    return ["One or more historical reference images are missing."] if ids - available else []
 
 
 async def _guard_published(db: AsyncSession, tour: Tour) -> None:
@@ -179,7 +200,7 @@ async def _guard_published(db: AsyncSession, tour: Tour) -> None:
     if not tour.is_published:
         return
     await db.flush()
-    problems = publish_problems(tour, await _active_stops(db, tour.id))
+    problems = publish_problems(tour, await _active_stops(db, tour.id)) + await _reference_problems(db, tour)
     if problems:
         raise _api_error(
             status.HTTP_409_CONFLICT,
@@ -313,7 +334,7 @@ async def get_tour_full(tour_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
         route=tour.route_geojson,
         stop_count=len(active),
         stops=[AdminStopOut.model_validate(s) for s in all_stops],
-        problems=publish_problems(tour, active),
+        problems=publish_problems(tour, active) + await _reference_problems(db, tour),
     )
 
 
@@ -400,7 +421,7 @@ async def publish_tour(
     if draft_version is not None:
         await _validate_draft_details(db, tour, {})
     stops = await _active_stops(db, tour.id)
-    problems = publish_problems(tour, stops)
+    problems = publish_problems(tour, stops) + await _reference_problems(db, tour)
     if problems:
         code = "NO_STOPS" if not stops else "NOT_PUBLISHABLE"
         raise _api_error(status.HTTP_400_BAD_REQUEST, code, " ".join(problems))
@@ -479,7 +500,7 @@ async def restore_tour(tour_id: uuid.UUID, request: Request,
     if tour.archived_at is None:
         raise _api_error(409, "WALK_NOT_ARCHIVED", "Walk is not archived.")
     if tour.is_published:
-        problems = publish_problems(tour, await _active_stops(db, tour.id))
+        problems = publish_problems(tour, await _active_stops(db, tour.id)) + await _reference_problems(db, tour)
         if problems:
             raise _api_error(409, "NOT_PUBLISHABLE", " ".join(problems))
     tour.archived_at = None
@@ -502,9 +523,21 @@ async def copy_tour_draft(tour_id: uuid.UUID, request: Request,
     draft = Tour(**{key: deepcopy(getattr(source, key)) for key in fields}, is_published=False, coming_soon=False)
     db.add(draft)
     await db.flush()
-    for stop in await _active_stops(db, source.id):
+    source_stops = await _active_stops(db, source.id)
+    try:
+        source_quests = [QuestDefinition.model_validate(q) for q in source.quest_definitions]
+        validate_quest_set(source_quests, {s.id for s in source_stops})
+    except ValueError as exc:
+        raise _api_error(409, "INVALID_QUEST_SET", "Resolve invalid source quests before copying.") from exc
+    stop_map = {}
+    for stop in source_stops:
+        stop_map[stop.id] = uuid.uuid4()
         keys = ("order_index", "name", "narrative_text", "lat", "lng", "trigger_radius_m", "audio_filename", "blurb", "icon")
-        db.add(Stop(tour_id=draft.id, **{key: getattr(stop, key) for key in keys}))
+        db.add(Stop(id=stop_map[stop.id], tour_id=draft.id, **{key: getattr(stop, key) for key in keys}))
+    draft.quest_definitions = [
+        q.model_dump(mode="json") | {"id": str(uuid.uuid4()), "stop_id": str(stop_map[q.stop_id])}
+        for q in source_quests
+    ]
     audit.record(db, admin, request, "tour.copy_draft", "tour", draft.id, source_tour_id=str(source.id))
     await db.commit()
     await db.refresh(draft)
@@ -622,6 +655,8 @@ async def archive_stop(
     if draft_version is not None and stop.archived_at is not None:
         raise _api_error(409, "STOP_ARCHIVED", "This stop is already archived.")
     if stop.archived_at is None:
+        if any(quest.get("stop_id") == str(stop_id) for quest in tour.quest_definitions):
+            raise _api_error(409, "STOP_HAS_QUESTS", "Move or remove this checkpoint's quests before archiving it.")
         stop.archived_at = func.now()
         await db.flush()
         # close the gap so positions stay 1..n
@@ -803,14 +838,15 @@ async def remove_walk_photo(tour_id: uuid.UUID, slot: PhotoSlot, request: Reques
 
 
 @router.get("/tours/{tour_id}/photos/{slot}", response_class=FileResponse,
-            responses={200: {"content": {"image/jpeg": {}}}})
+            responses={200: {"content": {"image/jpeg": {}, "image/webp": {}}}})
 async def preview_walk_photo(tour_id: uuid.UUID, slot: PhotoSlot, db: AsyncSession = Depends(get_db)):
     tour = await _get_tour(db, tour_id)
     value = _photo_at(tour, slot)
-    path = resolve_media_file(f"images/{value}") if managed_photo(value) else None
+    media_type = managed_photo_type(value)
+    path = resolve_media_file(f"images/{value}") if media_type else None
     if path is None:
         raise _api_error(404, "PHOTO_NOT_FOUND", "No managed photo is attached.")
-    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+    return FileResponse(path, media_type=media_type, headers={"Cache-Control": "private, no-store"})
 
 
 # ---------------------------------------------------------------- legacy upload (kept for the seed/CLI flow)

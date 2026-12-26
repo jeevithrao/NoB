@@ -19,6 +19,15 @@ from app.core.security import verify_media_signature
 
 router = APIRouter(tags=["media"])
 
+# Python 3.12's built-in MIME table lacks WebP; slim containers may not
+# have /etc/mime.types. Known image formats must not fall back to audio.
+_IMAGE_TYPES = {".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
+
+
+def media_content_type(disk_path: str) -> str:
+    extension = os.path.splitext(disk_path)[1].lower()
+    return _IMAGE_TYPES.get(extension) or mimetypes.guess_type(disk_path)[0] or "audio/mpeg"
+
 
 def _not_found() -> HTTPException:
     return HTTPException(status_code=404, detail={"error": {"code": "NOT_FOUND", "message": "File not found."}})
@@ -63,6 +72,6 @@ async def serve_media(
 
     return FileResponse(
         disk_path,
-        media_type=mimetypes.guess_type(disk_path)[0] or "audio/mpeg",
+        media_type=media_content_type(disk_path),
         headers={"Accept-Ranges": "bytes"},
     )

@@ -47,3 +47,17 @@ Live Settings adds a single offline-map section (hidden in prototype and when VI
 ## CP3.6 — Full walker integration gate
 
 CP3.5 passed all four workflows (48747988773, 48747988977, 48747988866, 48747988846). Extend the existing disposable live walker test with an actual Settings download of the pilot map, a covering recorded route, real PWA precache inspection (worker and renderer assets included, archive/manifest excluded), offline camera and GPS progression, cached audio, simulated WebGL context-loss event and Leaflet fallback, durable completion and backend reconnection, and preservation of shared map storage after completion. Existing recorded and approximate route-only tests remain. Build the pinned regional archive in disposable CI and copy it to dist after build so the archive is not automatically precached. This gate tests a simulated device/browser and context-loss event, not hardware failure or an actual outdoor walk. Full offline cold launch still requires catalogue/auth work; background GPS and physical iOS/Android, low-memory/storage eviction, performance measurements, street labels, production archive hosting and real route validation remain open release gates. No production dependencies or deployment changes in this checkpoint.
+
+
+## Durable map-source selection (December 2026)
+
+The former daily URL expired and returned HTTP 404. Protomaps retains recent daily builds for about one week and discourages hotlinking: https://docs.protomaps.com/basemaps/downloads . The builder now probes only the fixed official HTTPS host for the most recent seven UTC dates, using a bounded 127-byte Range request. It tries the next date only for HTTP 404/410; transport failure, redirect, throttling, server errors, invalid headers or failed extraction/validation stop the build rather than silently selecting a different source. The actual selected date, replication timestamp, source URL, extract digest, coverage and attribution remain recorded. No browser requests an upstream archive.
+
+From the repository root on Linux/WSL with Docker:
+
+- `python scripts/test_build_bengaluru_map.py` — deterministic local tests.
+- `python scripts/build_bengaluru_map.py --recent --output map-release` — select and pin one current available daily build (also the default).
+- `python scripts/build_bengaluru_map.py --build YYYYMMDD --output map-release-exact` — require an exact still-available date. If it expired, this fails, never substitutes a different build.
+- Retain the validated regional release directory, including `maps/`, `NOTICE.txt` and `validation.json`, in first-party storage or approved release artifacts. Reuse that immutable release for deployment and rollback rather than rebuilding an expired daily URL. If credentials/storage have not been configured, retain it locally. GitHub candidate artifacts remain time-limited; this change does not provision permanent map hosting.
+
+Frontend, staging and the map candidate workflow use recent selection explicitly. The original PMTiles structure, v4 metadata, attribution, date, required layers, seed coverage, sample features and size checks are unchanged. A temporary upstream outage can still block a fresh CI extraction; do not bypass validation with synthetic or stale tiles. A physical-device/real-route map inspection remains required before production.

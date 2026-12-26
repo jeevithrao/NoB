@@ -28,7 +28,7 @@ from app.core.security import (
     create_refresh_token,
     decode_token,
     hash_password,
-    verify_password,
+    verify_and_upgrade_password,
 )
 from app.core.rate_limit import client_ip, throttle
 from app.services.consent import record_current_consent
@@ -133,9 +133,12 @@ async def login(body: LoginRequest, request: Request, db: AsyncSession = Depends
     await _throttle(request, "login", email)
     result = await db.execute(select(User).where(func.lower(User.email) == email))
     user = result.scalar_one_or_none()
-    if user is None or not verify_password(body.password, user.password_hash):
+    valid, replacement = verify_and_upgrade_password(body.password, user.password_hash) if user is not None else (False, None)
+    if not valid:
         raise _api_error(status.HTTP_401_UNAUTHORIZED, "INVALID_CREDENTIALS", "Incorrect email or password.")
 
+    if replacement is not None:
+        user.password_hash = replacement
     return await _issue_tokens(db, user, body.device_identifier)
 
 
@@ -148,10 +151,13 @@ async def admin_login(body: LoginRequest, request: Request, db: AsyncSession = D
     await _throttle(request, "login", email)
     result = await db.execute(select(User).where(func.lower(User.email) == email))
     user = result.scalar_one_or_none()
-    if user is None or not verify_password(body.password, user.password_hash):
+    valid, replacement = verify_and_upgrade_password(body.password, user.password_hash) if user is not None else (False, None)
+    if not valid:
         raise _api_error(status.HTTP_401_UNAUTHORIZED, "INVALID_CREDENTIALS", "Incorrect email or password.")
     if user.role != "admin":
         raise _api_error(status.HTTP_403_FORBIDDEN, "ADMIN_REQUIRED", "Admin role required.")
+    if replacement is not None:
+        user.password_hash = replacement
     return await _issue_tokens(db, user, body.device_identifier)
 
 

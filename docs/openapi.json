@@ -1,6 +1,88 @@
 {
   "components": {
     "schemas": {
+      "AdminQuestReplace": {
+        "additionalProperties": false,
+        "properties": {
+          "quests": {
+            "items": {
+              "$ref": "#/components/schemas/QuestDefinition"
+            },
+            "maxItems": 100,
+            "title": "Quests",
+            "type": "array"
+          }
+        },
+        "required": [
+          "quests"
+        ],
+        "title": "AdminQuestReplace",
+        "type": "object"
+      },
+      "AdminQuestSet": {
+        "properties": {
+          "content_version": {
+            "title": "Content Version",
+            "type": "integer"
+          },
+          "draft_editable": {
+            "title": "Draft Editable",
+            "type": "boolean"
+          },
+          "quests": {
+            "items": {
+              "$ref": "#/components/schemas/QuestDefinition"
+            },
+            "title": "Quests",
+            "type": "array"
+          },
+          "stops": {
+            "items": {
+              "$ref": "#/components/schemas/AdminQuestStop"
+            },
+            "title": "Stops",
+            "type": "array"
+          },
+          "tour_id": {
+            "format": "uuid",
+            "title": "Tour Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tour_id",
+          "content_version",
+          "draft_editable",
+          "stops",
+          "quests"
+        ],
+        "title": "AdminQuestSet",
+        "type": "object"
+      },
+      "AdminQuestStop": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "order_index": {
+            "title": "Order Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "order_index"
+        ],
+        "title": "AdminQuestStop",
+        "type": "object"
+      },
       "AdminStopOut": {
         "properties": {
           "archived_at": {
@@ -415,6 +497,27 @@
         "title": "AdminTourSummary",
         "type": "object"
       },
+      "ArchivedQuestStamp": {
+        "description": "Minimal, ordered stamp projection for a confirmed completed walk.",
+        "properties": {
+          "progress": {
+            "$ref": "#/components/schemas/QuestStampProgress"
+          },
+          "quests": {
+            "items": {
+              "$ref": "#/components/schemas/QuestPiece"
+            },
+            "title": "Quests",
+            "type": "array"
+          }
+        },
+        "required": [
+          "quests",
+          "progress"
+        ],
+        "title": "ArchivedQuestStamp",
+        "type": "object"
+      },
       "AuditOut": {
         "properties": {
           "action": {
@@ -494,6 +597,74 @@
         "title": "BindDeviceRequest",
         "type": "object"
       },
+      "Body_attach_quest_reference_admin_tours__tour_id__quests__quest_id__reference_put": {
+        "properties": {
+          "credit": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Credit",
+            "type": "string"
+          },
+          "era": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Era",
+            "type": "string"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          },
+          "permission_confirmed": {
+            "const": "true",
+            "title": "Permission Confirmed",
+            "type": "string"
+          },
+          "rights": {
+            "enum": [
+              "public_domain",
+              "cc0",
+              "cc_by",
+              "cc_by_sa",
+              "written_permission"
+            ],
+            "title": "Rights",
+            "type": "string"
+          },
+          "rights_note": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Rights Note",
+            "type": "string"
+          },
+          "source_url": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Source Url",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "era",
+          "credit",
+          "source_url",
+          "rights",
+          "rights_note",
+          "permission_confirmed",
+          "file"
+        ],
+        "title": "Body_attach_quest_reference_admin_tours__tour_id__quests__quest_id__reference_put",
+        "type": "object"
+      },
       "Body_upload_audio_admin_audio_upload_post": {
         "properties": {
           "file": {
@@ -507,6 +678,33 @@
           "file"
         ],
         "title": "Body_upload_audio_admin_audio_upload_post",
+        "type": "object"
+      },
+      "Body_upload_quest_photo_sessions__session_id__quests__quest_id__photo_post": {
+        "properties": {
+          "consent": {
+            "const": "true",
+            "title": "Consent",
+            "type": "string"
+          },
+          "content_version": {
+            "minimum": 1.0,
+            "title": "Content Version",
+            "type": "integer"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content_version",
+          "consent",
+          "file"
+        ],
+        "title": "Body_upload_quest_photo_sessions__session_id__quests__quest_id__photo_post",
         "type": "object"
       },
       "Body_upload_stop_audio_admin_tours__tour_id__stops__stop_id__audio_post": {
@@ -918,6 +1116,69 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HistoricalReference": {
+        "additionalProperties": false,
+        "description": "Attested provenance accompanies the immutable image, not a remote embed.",
+        "properties": {
+          "credit": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Credit",
+            "type": "string"
+          },
+          "era": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Era",
+            "type": "string"
+          },
+          "image_id": {
+            "format": "uuid",
+            "title": "Image Id",
+            "type": "string"
+          },
+          "rights": {
+            "enum": [
+              "public_domain",
+              "cc0",
+              "cc_by",
+              "cc_by_sa",
+              "written_permission"
+            ],
+            "title": "Rights",
+            "type": "string"
+          },
+          "rights_note": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Rights Note",
+            "type": "string"
+          },
+          "source_url": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Source Url",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "image_id",
+          "title",
+          "era",
+          "credit",
+          "source_url",
+          "rights",
+          "rights_note"
+        ],
+        "title": "HistoricalReference",
         "type": "object"
       },
       "LikeStatus": {
@@ -1866,6 +2127,359 @@
         "title": "PurchaseOut",
         "type": "object"
       },
+      "QuestAchievement": {
+        "properties": {
+          "completed_at": {
+            "format": "date-time",
+            "title": "Completed At",
+            "type": "string"
+          },
+          "distance_km": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance Km"
+          },
+          "duration_min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Min"
+          },
+          "neighbourhood_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Neighbourhood Name"
+          },
+          "neighbourhood_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Neighbourhood Slug"
+          },
+          "quest_stamp": {
+            "$ref": "#/components/schemas/ArchivedQuestStamp"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "tour_id": {
+            "format": "uuid",
+            "title": "Tour Id",
+            "type": "string"
+          },
+          "tour_name": {
+            "title": "Tour Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "tour_id",
+          "tour_name",
+          "completed_at",
+          "neighbourhood_name",
+          "neighbourhood_slug",
+          "distance_km",
+          "duration_min",
+          "quest_stamp"
+        ],
+        "title": "QuestAchievement",
+        "type": "object"
+      },
+      "QuestAchievementPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/QuestAchievement"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "QuestAchievementPage",
+        "type": "object"
+      },
+      "QuestAttempt": {
+        "additionalProperties": false,
+        "properties": {
+          "acknowledged": {
+            "default": false,
+            "title": "Acknowledged",
+            "type": "boolean"
+          },
+          "action": {
+            "enum": [
+              "complete",
+              "skip"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "choice_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choice Index"
+          },
+          "content_version": {
+            "minimum": 1.0,
+            "title": "Content Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action",
+          "content_version"
+        ],
+        "title": "QuestAttempt",
+        "type": "object"
+      },
+      "QuestAttemptResult": {
+        "properties": {
+          "outcome": {
+            "enum": [
+              "completed",
+              "skipped",
+              "incorrect"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/QuestStampProgress"
+          },
+          "quest_id": {
+            "format": "uuid",
+            "title": "Quest Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "quest_id",
+          "outcome",
+          "progress"
+        ],
+        "title": "QuestAttemptResult",
+        "type": "object"
+      },
+      "QuestDefinition": {
+        "additionalProperties": false,
+        "properties": {
+          "choices": {
+            "default": [],
+            "items": {
+              "maxLength": 180,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 6,
+            "title": "Choices",
+            "type": "array"
+          },
+          "correct_option_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correct Option Index"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "historical_reference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HistoricalReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "quiz",
+              "observation",
+              "reflection",
+              "photo",
+              "historical_photo"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "prompt": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "stop_id": {
+            "format": "uuid",
+            "title": "Stop Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "stop_id",
+          "kind",
+          "prompt"
+        ],
+        "title": "QuestDefinition",
+        "type": "object"
+      },
+      "QuestPhotoItem": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "quest_id": {
+            "format": "uuid",
+            "title": "Quest Id",
+            "type": "string"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "tour_name": {
+            "title": "Tour Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "quest_id",
+          "tour_name",
+          "created_at",
+          "size_bytes"
+        ],
+        "title": "QuestPhotoItem",
+        "type": "object"
+      },
+      "QuestPiece": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "QuestPiece",
+        "type": "object"
+      },
+      "QuestStampProgress": {
+        "properties": {
+          "completed": {
+            "title": "Completed",
+            "type": "integer"
+          },
+          "revealed_quest_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Revealed Quest Ids",
+            "type": "array"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "stamp_unlocked": {
+            "title": "Stamp Unlocked",
+            "type": "boolean"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "completed",
+          "skipped",
+          "revealed_quest_ids",
+          "stamp_unlocked"
+        ],
+        "title": "QuestStampProgress",
+        "type": "object"
+      },
       "RatingIn": {
         "properties": {
           "rating": {
@@ -2205,6 +2819,49 @@
         "title": "SessionEventIn",
         "type": "object"
       },
+      "SessionQuests": {
+        "properties": {
+          "content_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Version"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/QuestStampProgress"
+          },
+          "quests": {
+            "items": {
+              "$ref": "#/components/schemas/WalkerQuest"
+            },
+            "title": "Quests",
+            "type": "array"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "content_version",
+          "locked",
+          "quests",
+          "progress"
+        ],
+        "title": "SessionQuests",
+        "type": "object"
+      },
       "SessionSummary": {
         "description": "The \"Walk complete\" screen.",
         "properties": {
@@ -2282,6 +2939,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/NeighbourhoodRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quest_stamp": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchivedQuestStamp"
               },
               {
                 "type": "null"
@@ -4089,6 +4756,104 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "WalkerQuest": {
+        "properties": {
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "completion_supported": {
+            "title": "Completion Supported",
+            "type": "boolean"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "historical_reference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HistoricalReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "quiz",
+              "observation",
+              "reflection",
+              "photo",
+              "historical_photo"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "completed",
+                  "skipped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "photo_saved": {
+            "default": false,
+            "title": "Photo Saved",
+            "type": "boolean"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "stop_id": {
+            "format": "uuid",
+            "title": "Stop Id",
+            "type": "string"
+          },
+          "stop_visited": {
+            "title": "Stop Visited",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "stop_id",
+          "kind",
+          "prompt",
+          "hint",
+          "choices",
+          "outcome",
+          "stop_visited",
+          "completion_supported"
+        ],
+        "title": "WalkerQuest",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -4935,7 +5700,8 @@
         "responses": {
           "200": {
             "content": {
-              "image/jpeg": {}
+              "image/jpeg": {},
+              "image/webp": {}
             },
             "description": "Successful Response"
           },
@@ -5102,6 +5868,254 @@
           }
         ],
         "summary": "Publish Tour",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/tours/{tour_id}/quests": {
+      "get": {
+        "description": "Read saved quests and active stops from a single draft version.",
+        "operationId": "get_admin_quests_admin_tours__tour_id__quests_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminQuestSet"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Admin Quests",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Replace the entire ordered quest list in a never-published draft.",
+        "operationId": "replace_admin_quests_admin_tours__tour_id__quests_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "draft_version",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Draft Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminQuestReplace"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminQuestSet"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Replace Admin Quests",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/tours/{tour_id}/quests/{quest_id}/reference": {
+      "get": {
+        "description": "Preview only the reference attached to this draft or published quest.",
+        "operationId": "preview_quest_reference_admin_tours__tour_id__quests__quest_id__reference_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "quest_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quest Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview Quest Reference",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Attach a licensed historical photo to a saved, editable quest.",
+        "operationId": "attach_quest_reference_admin_tours__tour_id__quests__quest_id__reference_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tour_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tour Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "quest_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quest Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "draft_version",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Draft Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_attach_quest_reference_admin_tours__tour_id__quests__quest_id__reference_put"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminQuestSet"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Attach Quest Reference",
         "tags": [
           "admin"
         ]
@@ -6808,6 +7822,105 @@
         ]
       }
     },
+    "/me/quest-achievements": {
+      "get": {
+        "description": "Completed version-pinned quest stamps, newest first. Cursor is owner scoped.",
+        "operationId": "my_quest_achievements_me_quest_achievements_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 12,
+              "maximum": 30,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestAchievementPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "My Quest Achievements",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/me/quest-photos": {
+      "get": {
+        "description": "List metadata only; bytes are retrieved via the authenticated photo endpoint.",
+        "operationId": "my_quest_photos_me_quest_photos_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/QuestPhotoItem"
+                  },
+                  "title": "Response My Quest Photos Me Quest Photos Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "My Quest Photos",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/me/stats": {
       "get": {
         "description": "The three numbers on the Profile screen (plus a couple of extras).",
@@ -7708,6 +8821,351 @@
         "summary": "Submit Events Batch",
         "tags": [
           "sessions"
+        ]
+      }
+    },
+    "/sessions/{session_id}/quests": {
+      "get": {
+        "description": "Read a session's safe quest definitions and current stamp progress.",
+        "operationId": "get_session_quests_sessions__session_id__quests_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionQuests"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Session Quests",
+        "tags": [
+          "quests"
+        ]
+      }
+    },
+    "/sessions/{session_id}/quests/{quest_id}/attempt": {
+      "post": {
+        "description": "Validate one quest attempt; completed pieces never regress on retries.",
+        "operationId": "attempt_session_quest_sessions__session_id__quests__quest_id__attempt_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "quest_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quest Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestAttempt"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestAttemptResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Attempt Session Quest",
+        "tags": [
+          "quests"
+        ]
+      }
+    },
+    "/sessions/{session_id}/quests/{quest_id}/photo": {
+      "delete": {
+        "description": "Remove the image permanently from active storage; leave earned pieces intact.",
+        "operationId": "delete_quest_photo_sessions__session_id__quests__quest_id__photo_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "quest_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quest Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Quest Photo",
+        "tags": [
+          "quests"
+        ]
+      },
+      "get": {
+        "description": "Owner-only retrieval of their own image, even after a purchase expires.",
+        "operationId": "get_quest_photo_sessions__session_id__quests__quest_id__photo_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "quest_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quest Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Quest Photo",
+        "tags": [
+          "quests"
+        ]
+      },
+      "post": {
+        "description": "Accept one private, normalized photo and award a piece in the same transaction.\n\nA valid image is self-attested evidence, not AI or location verification.",
+        "operationId": "upload_quest_photo_sessions__session_id__quests__quest_id__photo_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "quest_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quest Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_quest_photo_sessions__session_id__quests__quest_id__photo_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestAttemptResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upload Quest Photo",
+        "tags": [
+          "quests"
+        ]
+      }
+    },
+    "/sessions/{session_id}/quests/{quest_id}/reference": {
+      "get": {
+        "description": "Retrieve only the historical image from this owner's pinned walk.",
+        "operationId": "get_quest_reference_sessions__session_id__quests__quest_id__reference_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "quest_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quest Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Quest Reference",
+        "tags": [
+          "quests"
         ]
       }
     },

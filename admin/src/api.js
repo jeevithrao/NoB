@@ -17,7 +17,7 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
   let token = null, generation = 0, signingIn = false, signingOut = false
   const clear = () => { token = null; generation++ }
   async function request(path, { method = 'GET', body, bearer = null, multipart = false, audio = false, image = false, photo = false, deadline = timeoutMs } = {}) {
-    const headers = { Accept: image ? 'image/jpeg' : audio ? 'audio/mpeg' : 'application/json' }
+    const headers = { Accept: image ? (image==='webp'?'image/webp':'image/webp, image/jpeg') : audio ? 'audio/mpeg' : 'application/json' }
     if (bearer) headers.Authorization = `Bearer ${bearer}`
     if (body !== undefined && !multipart) headers['Content-Type'] = 'application/json'
     const controller = new AbortController()
@@ -25,9 +25,9 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
     try {
       const res = await fetcher(root + path, { method, headers, body: body === undefined ? undefined : multipart ? body : JSON.stringify(body), cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal })
       if (image && res.ok) {
-        if (!/^image\/jpeg(?:;|$)/i.test(res.headers.get('Content-Type') || '')) throw new AdminError('Invalid photo response.')
+        if (!(image==='webp'?/^image\/webp(?:;|$)/i:/^image\/(?:jpeg|webp)(?:;|$)/i).test(res.headers.get('Content-Type') || '')) throw new AdminError('Invalid photo response.')
         const blob = await res.blob()
-        if (!blob.size || blob.size > 8*1024*1024) throw new AdminError('Invalid photo size.')
+        if (!blob.size || blob.size > (image==='webp'?512*1024:8*1024*1024)) throw new AdminError('Invalid photo size.')
         return blob
       }
       if (audio && res.ok) {
@@ -40,7 +40,7 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
       let data
       try { data = await res.json() } catch { throw new AdminError(res.ok ? 'Invalid API response.' : 'Server request failed.', res.status) }
       if (!res.ok) {
-        const conflict = res.status === 413 ? (photo || image ? 'Photo exceeds 8 MB.' : 'Audio exceeds the upload limit.') : res.status === 415 ? (photo ? 'Choose a valid still JPEG, PNG or WebP (up to 16 megapixels).' : 'The selected file is not a valid MP3.') : res.status === 409 ? 'Draft changed, is live, or has existing purchases. Reload the walk before editing.' : null
+        const conflict = res.status === 413 ? (photo || image ? 'Photo exceeds 8 MB.' : 'Audio exceeds the upload limit.') : res.status === 415 ? (photo ? 'Choose a valid still JPEG, PNG or WebP (up to 16 megapixels).' : 'The selected file is not a valid MP3.') : res.status === 409 ? (data?.error?.code === 'STOP_HAS_QUESTS' ? 'Move or remove the checkpoint’s quests before archiving it.' : 'Draft changed, is live, or has existing purchases. Reload the walk before editing.') : null
         const message = conflict || (res.status === 401 ? 'Sign-in failed or your session expired.' : res.status === 403 ? 'Administrator access is required.' : res.status === 429 ? 'Too many requests. Try again shortly.' : res.status === 422 ? 'Check the draft fields and try again.' : 'Server request failed. Please try again.')
         throw new AdminError(message, res.status)
       }
@@ -195,5 +195,36 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
     return data
   })
   const copyDraft = (id,version) => protectedGet(guard(`/admin/tours/${checkedId(id)}/copy-draft`,version),{method:'POST'}).then(data=>draftResult(data))
-  return Object.freeze({ login, logout, uploadPhoto, removePhoto, previewPhoto, changeArchive, copyDraft, setPublication, updateRoute, createDraft, updateDraft, neighbourhoods, createStop, updateStop, reorderStops, setArchived, uploadAudio, removeAudio, previewAudio, isSignedIn: () => Boolean(token), tours: (limit = 25, offset = 0, includeArchived = false) => page('/admin/tours', limit, offset, includeArchived?'&include_archived=true':''), tour, purchases: (limit = 25, offset = 0) => page('/admin/purchases', limit, offset), audit: (limit = 25, offset = 0) => page('/admin/audit', limit, offset) })
+  const questPath = id => `/admin/tours/${checkedId(id)}/quests`
+  const questResult = (data,id) => {
+    if(!data||data.tour_id!==id||!Number.isSafeInteger(data.content_version)||data.content_version<1||typeof data.draft_editable!=='boolean'||!Array.isArray(data.stops)||!Array.isArray(data.quests))
+      throw new AdminError('Invalid quest response. Reload the walk.')
+    return data
+  }
+  const getQuests = id => protectedGet(questPath(id)).then(data=>questResult(data,id))
+  const replaceQuests = (id,version,quests) => {
+    if(!Array.isArray(quests)||quests.length>100)throw new AdminError('Invalid quest list.')
+    return protectedGet(guard(questPath(id),version),{method:'PUT',body:{quests}}).then(data=>{
+      const saved=questResult(data,id)
+      const fields=q=>[q.id,q.stop_id,q.kind,q.prompt,q.hint,q.choices,q.correct_option_index,q.historical_reference??null]
+      if(saved.content_version!==version+1||!saved.draft_editable||JSON.stringify(saved.quests.map(fields))!==JSON.stringify(quests.map(fields)))
+        throw new AdminError('Quest save could not be confirmed. Reload before retrying.')
+      return saved
+    })
+  }
+  const referencePath=(tid,qid)=>questPath(tid)+'/'+checkedId(qid)+'/reference'
+  const attachQuestReference=(tid,qid,version,file,metadata)=>{
+    if(!file||file.size<1||file.size>8*1024*1024)throw new AdminError('Choose a photo up to 8 MB.')
+    const body=new FormData()
+    for(const k of ['title','era','credit','source_url','rights','rights_note'])body.append(k,String(metadata[k]||''))
+    body.append('permission_confirmed','true');body.append('file',file)
+    return protectedGet(guard(referencePath(tid,qid),version),{method:'PUT',multipart:true,photo:true,body,deadline:120000}).then(data=>{
+      const saved=questResult(data,tid)
+      if(saved.content_version!==version+1||!saved.draft_editable||!saved.quests.some(q=>q.id===qid&&q.historical_reference?.image_id))
+        throw new AdminError('Reference save could not be confirmed. Reload the walk.')
+      return saved
+    })
+  }
+  const previewQuestReference=(tid,qid)=>protectedGet(referencePath(tid,qid),{image:'webp'})
+  return Object.freeze({ login, logout, getQuests, replaceQuests, attachQuestReference, previewQuestReference, uploadPhoto, removePhoto, previewPhoto, changeArchive, copyDraft, setPublication, updateRoute, createDraft, updateDraft, neighbourhoods, createStop, updateStop, reorderStops, setArchived, uploadAudio, removeAudio, previewAudio, isSignedIn: () => Boolean(token), tours: (limit = 25, offset = 0, includeArchived = false) => page('/admin/tours', limit, offset, includeArchived?'&include_archived=true':''), tour, purchases: (limit = 25, offset = 0) => page('/admin/purchases', limit, offset), audit: (limit = 25, offset = 0) => page('/admin/audit', limit, offset) })
 }

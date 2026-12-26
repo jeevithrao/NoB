@@ -5,7 +5,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import String, cast, delete, func, select, update
+from sqlalchemy import String, cast, delete, func, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,12 +19,15 @@ from app.models import (
     Notification,
     OtpRequest,
     Purchase,
+    QuestPhoto,
+    QuestProgress,
     SavedTour,
     Tour,
     TourComment,
     TourLike,
     TourRating,
     TourSession,
+    TourContentVersion,
     User,
     UserLoginSession,
 )
@@ -38,6 +41,9 @@ from app.schemas.me import (
     ProfileUpdate,
 )
 from app.schemas.user import UserOut
+from app.schemas.quest import QuestAchievement, QuestAchievementPage, QuestPhotoItem
+from app.services.quest_archive import archive_stamp, outcomes_by_session
+from app.routers.quests import _lock_photo_owner
 from app.services.consent import record_current_consent
 from app.schemas.tour import NeighbourhoodRef
 
@@ -206,12 +212,75 @@ async def update_preferences(
     return current_user
 
 
+async def _my_quest_photos(db: AsyncSession, uid: uuid.UUID) -> list[QuestPhotoItem]:
+    rows = (await db.execute(
+        select(QuestPhoto.session_id, QuestPhoto.quest_id, Tour.name.label("tour_name"),
+               QuestPhoto.created_at, func.octet_length(QuestPhoto.image_data).label("size_bytes"))
+        .join(TourSession, TourSession.id == QuestPhoto.session_id)
+        .join(Tour, Tour.id == TourSession.tour_id)
+        .where(TourSession.user_id == uid)
+        .order_by(QuestPhoto.created_at.desc(), QuestPhoto.quest_id)
+    )).mappings().all()
+    return [QuestPhotoItem.model_validate(dict(row)) for row in rows]
+
+
+
+@router.get("/quest-achievements", response_model=QuestAchievementPage)
+async def my_quest_achievements(
+    limit: int = Query(default=12, ge=1, le=30),
+    cursor: uuid.UUID | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Completed version-pinned quest stamps, newest first. Cursor is owner scoped."""
+    manifest = TourContentVersion.manifest
+    statement = (
+        select(TourSession.id.label("session_id"), TourSession.tour_id, TourSession.completed_at,
+               manifest["name"].astext.label("tour_name"),
+               manifest["distance_km"].label("distance_km"),
+               manifest["duration_min"].label("duration_min"),
+               manifest["quests"].label("quest_definitions"),
+               Neighbourhood.name.label("neighbourhood_name"), Neighbourhood.slug.label("neighbourhood_slug"))
+        .select_from(TourSession)
+        .join(TourContentVersion, (TourContentVersion.tour_id == TourSession.tour_id) &
+              (TourContentVersion.content_version == TourSession.content_version))
+        .join(Tour, Tour.id == TourSession.tour_id)
+        .outerjoin(Neighbourhood, Neighbourhood.id == Tour.neighbourhood_id)
+        .where(TourSession.user_id == current_user.id, TourSession.completed.is_(True),
+               TourSession.completed_at.is_not(None), func.jsonb_array_length(manifest["quests"]) > 0)
+    )
+    if cursor is not None:
+        position = (await db.execute(select(TourSession.completed_at, TourSession.id)
+                    .where(TourSession.id == cursor, TourSession.user_id == current_user.id,
+                           TourSession.completed.is_(True), TourSession.completed_at.is_not(None)))).one_or_none()
+        if position is None:
+            raise _api_error(404, "CURSOR_NOT_FOUND", "Achievement cursor not found.")
+        statement = statement.where(tuple_(TourSession.completed_at, TourSession.id) <
+                                    tuple_(position.completed_at, position.id))
+    rows = (await db.execute(statement.order_by(TourSession.completed_at.desc(), TourSession.id.desc())
+                             .limit(limit + 1))).all()
+    page = rows[:limit]
+    outcomes = await outcomes_by_session(db, [r.session_id for r in page])
+    items = [QuestAchievement(
+        session_id=r.session_id, tour_id=r.tour_id, tour_name=r.tour_name, completed_at=r.completed_at,
+        neighbourhood_name=r.neighbourhood_name, neighbourhood_slug=r.neighbourhood_slug,
+        distance_km=r.distance_km, duration_min=r.duration_min,
+        quest_stamp=archive_stamp(r.quest_definitions, outcomes.get(r.session_id, {})),
+    ) for r in page]
+    return QuestAchievementPage(items=items, next_cursor=page[-1].session_id if len(rows) > limit else None)
+
+
+@router.get("/quest-photos", response_model=list[QuestPhotoItem])
+async def my_quest_photos(db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """List metadata only; bytes are retrieved via the authenticated photo endpoint."""
+    return await _my_quest_photos(db, current_user.id)
+
+
 @router.get("/export")
 async def export_my_data(db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
     """"Download my data": everything we hold about the user, as JSON.
     Never includes password hashes, tokens or other people's data."""
     uid = current_user.id
-    tour_names = {t[0]: t[1] for t in (await db.execute(select(Tour.id, Tour.name))).all()}
 
     def iso(value):
         return value.astimezone(timezone.utc).isoformat() if value else None
@@ -222,11 +291,27 @@ async def export_my_data(db: AsyncSession = Depends(get_db), current_user: User 
     comments = (await db.execute(select(TourComment).where(TourComment.user_id == uid, TourComment.is_deleted.is_(False)))).scalars().all()
     likes = (await db.execute(select(TourLike).where(TourLike.user_id == uid))).scalars().all()
     saved = (await db.execute(select(SavedTour).where(SavedTour.user_id == uid))).scalars().all()
+    # Load names for the account's actual references, not the whole catalogue.
+    # Bound each IN list even for an account with years of history.
+    tour_ids = sorted({row.tour_id for records in (purchases, sessions, ratings, comments, likes, saved)
+                       for row in records})
+    tour_names = {}
+    for start in range(0, len(tour_ids), 500):
+        rows = await db.execute(select(Tour.id, Tour.name).where(Tour.id.in_(tour_ids[start:start + 500])))
+        tour_names.update(rows.all())
     consents = (
         await db.execute(select(ConsentEvent).where(ConsentEvent.user_id == uid).order_by(ConsentEvent.accepted_at))
     ).scalars().all()
 
+    quest_rows = (await db.execute(select(QuestProgress.session_id, QuestProgress.quest_id, QuestProgress.outcome,
+                                          QuestProgress.recorded_at)
+                                    .join(TourSession, TourSession.id == QuestProgress.session_id)
+                                    .where(TourSession.user_id == uid))).all()
+    photos = await _my_quest_photos(db, uid)
     payload = {
+        "quest_progress": [{"session_id": str(r.session_id), "quest_id": str(r.quest_id),
+                            "outcome": r.outcome, "recorded_at": iso(r.recorded_at)} for r in quest_rows],
+        "quest_photos": [p.model_dump(mode="json") | {"download_path": f"/sessions/{p.session_id}/quests/{p.quest_id}/photo"} for p in photos],
         "exported_at": iso(datetime.now(timezone.utc)),
         "profile": {
             "id": str(current_user.id),
@@ -291,7 +376,10 @@ async def delete_my_account(
     Admin accounts cannot be deleted this way."""
     if current_user.role == "admin":
         raise _api_error(status.HTTP_409_CONFLICT, "ADMIN_CANNOT_BE_DELETED", "Admin accounts can't be deleted here.")
+    current_user = await _lock_photo_owner(db, current_user.id)
     uid, old_email = current_user.id, current_user.email
+
+    await db.execute(delete(QuestPhoto).where(QuestPhoto.session_id.in_(select(TourSession.id).where(TourSession.user_id == uid))))
 
     await db.execute(delete(TourComment).where(TourComment.user_id == uid))
     await db.execute(delete(TourLike).where(TourLike.user_id == uid))
