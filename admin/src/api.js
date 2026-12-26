@@ -17,7 +17,7 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
   let token = null, generation = 0, signingIn = false, signingOut = false
   const clear = () => { token = null; generation++ }
   async function request(path, { method = 'GET', body, bearer = null, multipart = false, audio = false, image = false, photo = false, deadline = timeoutMs } = {}) {
-    const headers = { Accept: image ? (image==='webp'?'image/webp':'image/jpeg') : audio ? 'audio/mpeg' : 'application/json' }
+    const headers = { Accept: image ? (image==='webp'?'image/webp':'image/webp, image/jpeg') : audio ? 'audio/mpeg' : 'application/json' }
     if (bearer) headers.Authorization = `Bearer ${bearer}`
     if (body !== undefined && !multipart) headers['Content-Type'] = 'application/json'
     const controller = new AbortController()
@@ -25,7 +25,7 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
     try {
       const res = await fetcher(root + path, { method, headers, body: body === undefined ? undefined : multipart ? body : JSON.stringify(body), cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal })
       if (image && res.ok) {
-        if (!(image==='webp'?/^image\/webp(?:;|$)/i:/^image\/jpeg(?:;|$)/i).test(res.headers.get('Content-Type') || '')) throw new AdminError('Invalid photo response.')
+        if (!(image==='webp'?/^image\/webp(?:;|$)/i:/^image\/(?:jpeg|webp)(?:;|$)/i).test(res.headers.get('Content-Type') || '')) throw new AdminError('Invalid photo response.')
         const blob = await res.blob()
         if (!blob.size || blob.size > (image==='webp'?512*1024:8*1024*1024)) throw new AdminError('Invalid photo size.')
         return blob

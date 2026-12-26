@@ -25,6 +25,15 @@ def fingerprint(cmd):
         result[name]=query(cmd,f"""SELECT count(*) || ':' || md5(coalesce(string_agg(h,'' ORDER BY h),'')) FROM (SELECT md5(to_jsonb(t)::text) AS h FROM public."{name}" t) s""")
     return result
 
+SEED_IMAGE_FIXTURES="""
+from pathlib import Path
+from PIL import Image
+from app.config import settings
+root=Path(settings.IMAGE_DIR)/'ci-restore'
+root.mkdir(parents=True,exist_ok=True)
+for name,fmt in [('legacy.jpg','JPEG'),('optimized.webp','WEBP')]:
+    Image.new('RGB',(32,24),'#A28D6E').save(root/name,format=fmt)
+"""
 RESTORE_MEDIA="""
 import pathlib,sys,tarfile
 root=pathlib.Path('/app/media')
@@ -42,6 +51,7 @@ from httpx import ASGITransport,AsyncClient
 from sqlalchemy import text
 from app.database import AsyncSessionLocal
 from app.core.security import sign_media_path
+from app.config import settings
 from app.main import app
 
 async def check():
@@ -67,7 +77,13 @@ async def check():
                 assert response.status_code==200 and response.content==path.read_bytes()
                 response=await client.get(url+'?exp=1&sig=invalid')
                 assert response.status_code==403
-    print('PASS: restored completed pinned walk and signed narration')
+            for name,mime in [('legacy.jpg','image/jpeg'),('optimized.webp','image/webp')]:
+                path=Path(settings.IMAGE_DIR)/'ci-restore'/name
+                url='/media/images/ci-restore/'+name
+                response=await client.get(url+sign_media_path(url,60))
+                assert response.status_code==200 and response.headers['content-type']==mime
+                assert response.content==path.read_bytes()
+    print('PASS: restored completed pinned walk, signed narration and both photo formats')
 asyncio.run(check())
 """
 with tempfile.TemporaryDirectory(prefix="nob-recovery-") as d:
@@ -77,6 +93,8 @@ with tempfile.TemporaryDirectory(prefix="nob-recovery-") as d:
     except RuntimeError as e:
         assert "Stop gateway/backend" in str(e),str(e)
     else:raise AssertionError("Live backup unexpectedly accepted")
+    # Explicitly exercise both legacy and new photo formats in the disposable backup.
+    command(*src,"exec","-T","backend","python","-c",SEED_IMAGE_FIXTURES)
     command(*src,"stop","gateway","backend")
     target_created=False
     try:

@@ -586,7 +586,7 @@ function renderPhotoEditor(e) {
   const gallery=e.tour.gallery_images||[]
   const panel=el('section',{class:'panel editor-panel','aria-labelledby':'photo-heading'},
     el('div',{class:'panel-title'},el('h2',{id:'photo-heading',tabindex:'-1'},'Manage walk photos'),el('span',{class:'status draft'},'Draft · v'+e.tour.content_version)),
-    el('p',{class:'muted'},e.tour.name+' · Cover and up to three gallery photos. JPEG, PNG or WebP, max 8 MB and 16 megapixels. Coming-soon listings display saved photos publicly immediately.'),
+    el('p',{class:'muted'},e.tour.name+' · Cover and up to three gallery photos. JPEG, PNG or WebP, max 8 MB and 16 megapixels; new photos are stored as optimized WebP. Coming-soon listings display saved photos publicly immediately.'),
     notice(e.error,true),notice(e.message))
   const cards=el('div',{class:'photo-editor-grid'})
   for(const [slot,label,value,enabled] of [['cover','Cover photo',e.tour.cover_image,true],...Array.from({length:3},(_,i)=>['gallery-'+(i+1),'Gallery photo '+(i+1),gallery[i],i<=gallery.length])]){

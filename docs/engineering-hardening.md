@@ -7,7 +7,7 @@ This pass targets the Footnotes of Bangalore pilot. Changes are on the quest fea
 | 1 | Redis caching | Deferred: catalogue aggregation is already batched in PostgreSQL. No extra service until profiling shows repeated hot reads; personalized and signed-media responses must not be globally cached. |
 | 2 | Debounce search | Implemented 180 ms local search debounce, immediate clear, and 24-card incremental rendering. |
 | 3 | Lazy images | Implemented native lazy loading and async decoding; detail hero retains eager high-priority loading. |
-| 4 | WebP | Existing admin image pipeline accepts WebP, strips metadata and bounds images to 1600 px, but normalizes to JPEG. Defer output change until both existing JPEG and new WebP media URLs, admin previews and backups are tested; never break existing signed images. |
+| 4 | WebP | Implemented new admin photo output as bounded WebP (maximum 1600 px and 1 MiB), metadata removed. Existing JPEG paths/previews and signed links remain supported; private quest and historical photos also use WebP. Existing files are not bulk-transcoded. |
 | 5 | API pagination | Existing catalogue endpoint has stable limit/offset; client now fetches pages rather than silently stopping at the default 50. Explore progressively renders. |
 | 6 | N+1 | Backend catalogue already uses batched likes/ratings/purchases/session reads. Removed client-side per-tour detail fan-out at boot; fetch one detail on selection. Other routes were not exhaustively profiled. |
 | 7 | Brotli | Infrastructure-dependent; enable and verify on the actual production edge for public static assets, not sensitive auth responses or audio/range downloads. |
@@ -49,4 +49,6 @@ Only parsed JSON HTTP request records are aggregated. Health routes are excluded
 
 ## Verification and release
 
-Run frontend unit tests, admin regression, backend migration/drift + PostgreSQL tests, browser tests, dependency/security checks, and a staging smoke test before merging. The retained historical Protomaps source date returns HTTP 404; the full map-dependent browser and staging suites cannot pass until the licensed source or verified archive is made durably available. Do not skip those tests to get a green merge.
+Run frontend unit tests, admin regression, backend migration/drift + PostgreSQL tests, browser tests, dependency/security checks, and a staging smoke test before merging. The expired Protomaps daily source was replaced with a bounded recent-source selector; map validation and full browser/staging gates are retained. Durable first-party storage of validated releases is still a deployment requirement. Do not skip those tests to get a green merge.
+
+New cover/gallery photos use immutable `.webp` paths. The backup/restore drill now seeds both JPEG and WebP fixtures and verifies their restored bytes and signed MIME types. Existing JPEG files are retained, including replaced keys used by old signed links or draft copies. Full staging restore remains a CI/release gate.

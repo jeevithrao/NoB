@@ -41,7 +41,7 @@ from app.schemas.neighbourhood import NeighbourhoodCreate, NeighbourhoodOut, Nei
 from app.schemas.purchase import PurchaseOut
 from app.schemas.tour import StopCreate, StopOut, TourCreate, TourDetail, TourUpdate
 from app.services import audit, notifications
-from app.services.images import managed_photo, save_photo
+from app.services.images import managed_photo_type, save_photo
 from app.services.quests import QuestDefinition, validate_quest_set
 from app.services.uploads import UploadRejected, save_mp3
 
@@ -838,14 +838,15 @@ async def remove_walk_photo(tour_id: uuid.UUID, slot: PhotoSlot, request: Reques
 
 
 @router.get("/tours/{tour_id}/photos/{slot}", response_class=FileResponse,
-            responses={200: {"content": {"image/jpeg": {}}}})
+            responses={200: {"content": {"image/jpeg": {}, "image/webp": {}}}})
 async def preview_walk_photo(tour_id: uuid.UUID, slot: PhotoSlot, db: AsyncSession = Depends(get_db)):
     tour = await _get_tour(db, tour_id)
     value = _photo_at(tour, slot)
-    path = resolve_media_file(f"images/{value}") if managed_photo(value) else None
+    media_type = managed_photo_type(value)
+    path = resolve_media_file(f"images/{value}") if media_type else None
     if path is None:
         raise _api_error(404, "PHOTO_NOT_FOUND", "No managed photo is attached.")
-    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+    return FileResponse(path, media_type=media_type, headers={"Cache-Control": "private, no-store"})
 
 
 # ---------------------------------------------------------------- legacy upload (kept for the seed/CLI flow)

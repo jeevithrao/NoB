@@ -5700,7 +5700,8 @@
         "responses": {
           "200": {
             "content": {
-              "image/jpeg": {}
+              "image/jpeg": {},
+              "image/webp": {}
             },
             "description": "Successful Response"
           },
