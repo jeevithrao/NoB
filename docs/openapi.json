@@ -1181,6 +1181,22 @@
         "title": "HistoricalReference",
         "type": "object"
       },
+      "JoinParty": {
+        "properties": {
+          "code": {
+            "maxLength": 12,
+            "minLength": 12,
+            "pattern": "^[0-9a-fA-F]{12}$",
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "JoinParty",
+        "type": "object"
+      },
       "LikeStatus": {
         "properties": {
           "like_count": {
@@ -1808,6 +1824,60 @@
           "device_identifier"
         ],
         "title": "OtpVerifyRequest",
+        "type": "object"
+      },
+      "PartyView": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "host": {
+            "title": "Host",
+            "type": "boolean"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/PartyWalker"
+            },
+            "title": "Members",
+            "type": "array"
+          }
+        },
+        "required": [
+          "code",
+          "host",
+          "members"
+        ],
+        "title": "PartyView",
+        "type": "object"
+      },
+      "PartyWalker": {
+        "properties": {
+          "completed": {
+            "title": "Completed",
+            "type": "boolean"
+          },
+          "slot": {
+            "title": "Slot",
+            "type": "integer"
+          },
+          "stops_visited": {
+            "title": "Stops Visited",
+            "type": "integer"
+          },
+          "you": {
+            "title": "You",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "slot",
+          "you",
+          "stops_visited",
+          "completed"
+        ],
+        "title": "PartyWalker",
         "type": "object"
       },
       "Passport": {
@@ -2819,6 +2889,36 @@
         "title": "SessionEventIn",
         "type": "object"
       },
+      "SessionQuestPiece": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "completed",
+                  "skipped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          }
+        },
+        "required": [
+          "id",
+          "outcome"
+        ],
+        "title": "SessionQuestPiece",
+        "type": "object"
+      },
       "SessionQuests": {
         "properties": {
           "content_version": {
@@ -2836,6 +2936,13 @@
             "title": "Locked",
             "type": "boolean"
           },
+          "pieces": {
+            "items": {
+              "$ref": "#/components/schemas/SessionQuestPiece"
+            },
+            "title": "Pieces",
+            "type": "array"
+          },
           "progress": {
             "$ref": "#/components/schemas/QuestStampProgress"
           },
@@ -2850,6 +2957,14 @@
             "format": "uuid",
             "title": "Session Id",
             "type": "string"
+          },
+          "unlocked_stop_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Unlocked Stop Ids",
+            "type": "array"
           }
         },
         "required": [
@@ -2857,6 +2972,8 @@
           "content_version",
           "locked",
           "quests",
+          "pieces",
+          "unlocked_stop_ids",
           "progress"
         ],
         "title": "SessionQuests",
@@ -8821,6 +8938,166 @@
         "summary": "Submit Events Batch",
         "tags": [
           "sessions"
+        ]
+      }
+    },
+    "/sessions/{session_id}/party": {
+      "get": {
+        "operationId": "get_party_sessions__session_id__party_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PartyView"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Party Sessions  Session Id  Party Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Party",
+        "tags": [
+          "walk parties"
+        ]
+      },
+      "post": {
+        "operationId": "create_party_sessions__session_id__party_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartyView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Party",
+        "tags": [
+          "walk parties"
+        ]
+      }
+    },
+    "/sessions/{session_id}/party/join": {
+      "post": {
+        "operationId": "join_party_sessions__session_id__party_join_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinParty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartyView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Join Party",
+        "tags": [
+          "walk parties"
         ]
       }
     },
