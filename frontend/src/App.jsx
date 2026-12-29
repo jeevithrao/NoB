@@ -1747,7 +1747,7 @@ function WalkPlayer({ walk: w, go, live }) {
     } else setT(Math.max(0, Math.min(STORY_SECS, v)))
   }
   const skip = d => { if (live) seek((audioRef.current?.currentTime || 0) + d); else setT(x => Math.max(0, Math.min(STORY_SECS, x + d))) }
-  const goTo = i => { if(quests.operation.current==='submit')return;setCur(i);setT(0);setAudioDone(false);setAudioNotice('');setPlaying(false) }
+  const goTo = i => { if(quests.operation.current==='submit')return;setCur(i);setT(0);setAudioDone(false);setAudioNotice('');setPlaying(!live) }
   const toggle = () => {
     if (live) {
       if (!atCheckpoint || (testing && !live.audio[stop.id])) return

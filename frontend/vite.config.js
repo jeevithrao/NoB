@@ -7,7 +7,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icons/apple-touch-icon.png', 'brand/footnotes-wordmark.png', 'images/malleshwaram.jpg', 'images/basavanagudi.jpg', 'images/rt-nagar.jpg'],
+      includeAssets: ['icons/apple-touch-icon.png', 'brand/footnotes-wordmark.png', 'brand/footnotes-intro.mp4', 'images/malleshwaram.jpg', 'images/basavanagudi.jpg', 'images/rt-nagar.jpg'],
       manifest: {
         name: 'Footnotes of Bangalore',
         short_name: 'Footnotes',

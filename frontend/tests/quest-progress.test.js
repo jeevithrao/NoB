@@ -69,3 +69,17 @@ test('locked quest prompts are absent while stamp totals remain verifiable',()=>
   assert.throws(()=>validate({...hidden,pieces:[]}),/verified/)
   assert.deepEqual(validate({...hidden,quests:[q],unlocked_stop_ids:['s1']}).unlocked_stop_ids,['s1'])
 })
+
+test('party endpoints use caller authentication and never grant tour access',async()=>{
+  const values=new Map([['nob.access','fixture-token']]),calls=[]
+  const api=createApi({baseUrl:'http://localhost:8000',storage:{getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)},fetchImpl:async(url,opt)=>{
+    calls.push({url,opt})
+    return new Response('null',{headers:{'content-type':'application/json'}})
+  }})
+  await api.sessions.party('session')
+  await api.sessions.createParty('session')
+  await api.sessions.joinParty('session','ABCDEF123456')
+  assert.deepEqual(calls.map(c=>c.url),['http://localhost:8000/sessions/session/party','http://localhost:8000/sessions/session/party','http://localhost:8000/sessions/session/party/join'])
+  assert.deepEqual(JSON.parse(calls[2].opt.body),{code:'ABCDEF123456'})
+  assert.ok(calls.every(c=>c.opt.headers.Authorization==='Bearer fixture-token'&&c.opt.cache==='no-store'))
+})

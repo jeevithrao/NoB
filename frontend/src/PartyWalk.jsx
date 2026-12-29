@@ -23,7 +23,8 @@ function useParty(api,live,enabled=true,pollSolo=false) {
     }
     refresh()
     const timer=setInterval(()=>{if(pollSolo||partyRef.current)refresh()},5000)
-    return()=>{alive=false;clearInterval(timer)}
+    window.addEventListener("online",refresh)
+    return()=>{alive=false;clearInterval(timer);window.removeEventListener("online",refresh)}
   },[live.session.id,enabled])
   const change=async(fn)=>{
     if(busy)return

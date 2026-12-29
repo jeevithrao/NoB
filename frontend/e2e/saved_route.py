@@ -76,6 +76,7 @@ with sync_playwright() as p:
         ticket.locator('.ticket-top').click()
         ticket.get_by_role('button',name='Start walk',exact=True).click()
         pg.get_by_role('button',name='Start walk',exact=True).click(timeout=30000)
+        pg.get_by_role('button',name='Continue solo',exact=True).click(timeout=30000)
         active=pg.get_by_role('region',name='Walk map',exact=True)
         expect(active).to_be_visible(timeout=30000)
         expect(active).to_have_attribute('data-route-source','recorded' if recorded else 'straight')
@@ -115,6 +116,8 @@ with sync_playwright() as p:
         if vector:
             expect(active).to_have_attribute('data-map-mode','offline-vector')
             active.get_by_role('button',name='Centre on my location').click()
+            expect(pg.get_by_role('button',name='Next stop',exact=True)).to_be_enabled(timeout=30000)
+            pg.get_by_role('button',name='Next stop',exact=True).click()
             ctx.set_geolocation({'latitude':route['coordinates'][-1][1],'longitude':route['coordinates'][-1][0],'accuracy':3})
             expect(active.locator('.nob-vector-stop.now')).to_have_text('2',timeout=30000)
             pg.wait_for_function("document.querySelector('audio').readyState>=2",timeout=30000)
