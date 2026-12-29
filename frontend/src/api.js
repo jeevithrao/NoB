@@ -217,6 +217,9 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
         }),
       complete: sessionId => post(`/sessions/${sessionId}/complete`),
       summary: sessionId => get(`/sessions/${sessionId}/summary`), // the "Walk complete" screen
+      party: sessionId => get(`/sessions/${sessionId}/party`, {cache:'no-store'}),
+      createParty: sessionId => post(`/sessions/${sessionId}/party`, {}, {cache:'no-store'}),
+      joinParty: (sessionId, code) => post(`/sessions/${sessionId}/party/join`, {code}, {cache:'no-store'}),
       quests: (sessionId, signal) => get(`/sessions/${encodeURIComponent(sessionId)}/quests`, {cache:'no-store', signal}),
       attemptQuest: (sessionId, questId, body, signal) => post(`/sessions/${encodeURIComponent(sessionId)}/quests/${encodeURIComponent(questId)}/attempt`, body, {cache:'no-store', signal}),
       uploadQuestPhoto: (sessionId, questId, version, file, signal) => {

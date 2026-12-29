@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import QuestProgress
 from app.schemas.quest import ArchivedQuestStamp
+from app.services.party_quests import assigned_quests
 from app.services.quests import QuestDefinition, stamp_progress
 
 
@@ -23,10 +24,10 @@ async def outcomes_by_session(db: AsyncSession, session_ids: list[UUID]) -> dict
     return result
 
 
-def archive_stamp(definitions: list, outcomes: dict) -> ArchivedQuestStamp | None:
+def archive_stamp(definitions: list, outcomes: dict, slot: int | None = None) -> ArchivedQuestStamp | None:
     if not definitions:
         return None
-    quests = [QuestDefinition.model_validate(q) for q in definitions]
+    quests = assigned_quests([QuestDefinition.model_validate(q) for q in definitions], slot)
     return ArchivedQuestStamp(
         quests=[{"id": q.id} for q in quests],
         progress=stamp_progress(quests, outcomes),

@@ -20,7 +20,7 @@ test('stamp progress is checked against exactly the pinned session and outcomes'
 })
 test('attempt bodies carry only the pinned version and allowed answer',()=>{
   assert.deepEqual(questAttemptBody(q,3,'complete',1),{content_version:3,action:'complete',choice_index:1})
-  assert.deepEqual(questAttemptBody({...q,stop_visited:false},3,'skip'),{content_version:3,action:'skip'})
+  assert.throws(()=>questAttemptBody({...q,stop_visited:false},3,'skip'))
   assert.throws(()=>questAttemptBody({...q,stop_visited:false},3,'complete',1))
   assert.throws(()=>questAttemptBody(q,3,'complete',2))
   assert.throws(()=>questAttemptBody({...q,outcome:'completed'},3,'skip'))
@@ -60,4 +60,12 @@ test('historical quest requires safe pinned reference metadata and a private pho
   assert.throws(()=>questAttemptBody(historical,3,'complete'),/verified/)
   const completed={...historical,outcome:'completed',photo_saved:true}
   assert.equal(validate({...state,quests:[completed],progress:{...p,completed:1,revealed_quest_ids:['q1'],stamp_unlocked:true}}).quests[0].photo_saved,true)
+})
+
+test('locked quest prompts are absent while stamp totals remain verifiable',()=>{
+  const hidden={...state,quests:[],pieces:[{id:'q1',outcome:null}],unlocked_stop_ids:[]}
+  assert.equal(validate(hidden).progress.total,1)
+  assert.deepEqual(validate(hidden).quests,[])
+  assert.throws(()=>validate({...hidden,pieces:[]}),/verified/)
+  assert.deepEqual(validate({...hidden,quests:[q],unlocked_stop_ids:['s1']}).unlocked_stop_ids,['s1'])
 })

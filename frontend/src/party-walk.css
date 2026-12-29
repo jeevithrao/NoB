@@ -1,0 +1,19 @@
+.party-lobby { display:flex; flex:1; flex-direction:column; justify-content:center; gap:16px; padding:24px; overflow:auto; }
+.party-lobby h1 { margin:0; font-family:var(--font-heading); font-size:clamp(24px,6vw,34px); }
+.party-lobby p { margin:0; line-height:1.55; }
+.party-eyebrow { color:var(--rust); font-size:12px; letter-spacing:.13em; text-transform:uppercase; font-weight:700; }
+.party-card,.party-status { border:1px solid var(--border,#d8cfc5); border-radius:16px; padding:16px; display:grid; gap:12px; background:var(--card,var(--bg)); }
+.party-card form { display:grid; gap:8px; }
+.party-card label,.party-code span,.party-note { font-size:13px; }
+.party-code { display:grid; gap:3px; }
+.party-code strong { font-family:monospace; font-size:clamp(18px,5vw,25px); letter-spacing:.09em; overflow-wrap:anywhere; }
+.party-join { display:flex; gap:8px; }
+.party-join input { border:1px solid var(--border,#d8cfc5); color:var(--text); background:var(--bg); border-radius:10px; padding:10px; min-width:0; flex:1; }
+.party-join button { width:auto; }
+.party-roster { display:grid; }
+.party-member { display:flex; justify-content:space-between; gap:8px; padding:8px 0; font-size:13px; border-bottom:1px solid var(--border,#d8cfc5); }
+.party-member:last-child { border-bottom:0; }
+.party-status { margin:0 16px 10px; }
+.party-status summary { cursor:pointer; font-weight:600; }
+.party-status[open] > summary { margin-bottom:10px; }
+.party-note { opacity:.8; }

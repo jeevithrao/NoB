@@ -284,14 +284,14 @@ export function syncPending() {
       if(result.quest_stamp){try{result.quest_stamp=validateArchivedStamp(result.quest_stamp)}catch{result.quest_stamp=null}}
       const pkg=loadPackage(p.tourId)
       if(p.contentVersion!==null&&pkg?.sessionId===p.sessionId){
-        const key='nob.quest.'+owner+'.'+p.sessionId+'.'+p.contentVersion
+        const key='nob.quest.v2.'+owner+'.'+p.sessionId+'.'+p.contentVersion
         let hasCache=false;try{hasCache=Boolean(localStorage.getItem(key))}catch{}
         if(hasCache){
           try{
             if(!Object.hasOwn(result,'quest_stamp')){
             const raw=await api.sessions.quests(p.sessionId)
             const data=validateQuestState(raw,p.sessionId,p.contentVersion,pkg.stops.map(s=>s.id))
-            if(data.locked&&data.progress.total)result.quest_stamp={progress:data.progress,quests:data.quests.map(q=>({id:q.id}))}
+            if(data.locked&&data.progress.total)result.quest_stamp={progress:data.progress,quests:(data.pieces??data.quests).map(q=>({id:q.id}))}
             }
           }catch{}
           try{localStorage.removeItem(key)}catch{}

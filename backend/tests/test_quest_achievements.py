@@ -1,10 +1,11 @@
 """Passport history is server-authoritative, version-pinned and owner-scoped."""
+from tests.test_quest_api import listen
 from uuid import uuid4
 
 from app.models import Tour
 from app.services.quests import QuestDefinition
 from tests.factories import make_neighbourhood, make_tour
-from tests.helpers import arrive, auth, complete_walk, signup
+from tests.helpers import auth, complete_walk, signup
 from tests.test_quest_api import attempt
 
 
@@ -29,7 +30,7 @@ async def test_archive_order_privacy_partial_and_legacy_walks(client):
     other_h = auth(stranger["access_token"])
     hood = await make_neighbourhood(client)
     tour, full_id, full = await make_quest_walk(client, owner, hood.id, "Original historic route", ["observation"])
-    await arrive(client, owner["access_token"], full_id, [full[0].stop_id])
+    await listen(client, owner["access_token"], full_id, [full[0].stop_id])
     assert (await attempt(client, owner, full_id, full[0], action="complete", acknowledged=True)).status_code == 200
     # In-progress quests never appear in completed achievement history.
     assert (await client.get("/me/quest-achievements", headers=h)).json()["items"] == []
@@ -46,8 +47,9 @@ async def test_archive_order_privacy_partial_and_legacy_walks(client):
     summary = (await client.get(f"/sessions/{full_id}/summary", headers=h)).json()
     assert summary["completed"] and summary["quest_stamp"]["progress"]["stamp_unlocked"]
     _, partial_id, partial = await make_quest_walk(client, owner, hood.id, "Partly explored", ["observation", "reflection"])
-    await arrive(client, owner["access_token"], partial_id, [partial[0].stop_id])
+    await listen(client, owner["access_token"], partial_id, [partial[0].stop_id])
     assert (await attempt(client, owner, partial_id, partial[0], action="complete", acknowledged=True)).status_code == 200
+    await listen(client, owner["access_token"], partial_id, [partial[1].stop_id])
     assert (await attempt(client, owner, partial_id, partial[1], action="skip")).status_code == 200
     await complete_walk(client, owner["access_token"], partial_id)
     _, empty_id, _ = await make_quest_walk(client, owner, hood.id, "Older walk without quests", [])

@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import get_db
-from app.routers import admin, admin_quests, auth, legal, me, media, neighbourhoods, notifications, purchases, quests, sessions, social, tours
+from app.routers import admin, admin_quests, auth, legal, me, media, neighbourhoods, notifications, purchases, parties, quests, sessions, social, tours
 
 # The interactive docs list every admin route, so they exist only in development.
 _docs = settings.ENVIRONMENT == "development"
@@ -79,7 +79,7 @@ async def security_headers(request: Request, call_next):
         # no-store on every other admin response, regardless of route headers.
         if response.headers.get("Cache-Control") != "private, no-store":
             response.headers["Cache-Control"] = "no-store"
-    if request.url.path.startswith("/sessions/") and "/quests" in request.url.path:
+    if request.url.path.startswith("/sessions/") and ("/quests" in request.url.path or "/party" in request.url.path):
         response.headers["Cache-Control"] = "private, no-store"
     return response
 
@@ -127,6 +127,7 @@ app.include_router(notifications.router)
 app.include_router(purchases.router)
 app.include_router(sessions.router)
 app.include_router(quests.router)
+app.include_router(parties.router)
 app.include_router(social.router)
 app.include_router(admin.router)
 app.include_router(admin_quests.router)

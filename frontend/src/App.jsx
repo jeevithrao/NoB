@@ -7,6 +7,7 @@ import OfflineMapSettings from './OfflineMapSettings.jsx'
 import AudioWaveform from './AudioWaveform.jsx'
 import StampMark from './StampMark.jsx'
 import QuestPanel, {useQuestProgress, QuestStamp} from './QuestPanel.jsx'
+import {PartyLobby, PartyStatus} from './PartyWalk.jsx'
 import AchievementPostcard from './AchievementPostcard.jsx'
 import MyQuestPhotos from './MyQuestPhotos.jsx'
 import QuestPassport from './QuestPassport.jsx'
@@ -232,7 +233,8 @@ function Splash({ ready, onContinue }) {
     setElapsed(false)
     let frame2
     const frame1 = requestAnimationFrame(() => { frame2 = requestAnimationFrame(() => setStarted(true)) })
-    const timer = setTimeout(() => setElapsed(true), 2400)
+    const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const timer = setTimeout(() => setElapsed(true), reduced ? 250 : 5300)
     return () => { cancelAnimationFrame(frame1); cancelAnimationFrame(frame2); clearTimeout(timer) }
   }, [cycle])
   useEffect(() => {
@@ -245,8 +247,10 @@ function Splash({ ready, onContinue }) {
     <Phone caption="Welcome">
       <div className="screen">
         <div className="ob-splash">
-          <BrandLogo className="splash-wordmark" />
-          <div className="ob-kicker">Audio Guide</div>
+          <div className="intro-clip-wrap">
+            <video key={cycle} className="intro-clip" src={`${import.meta.env.BASE_URL}brand/footnotes-intro.mp4`} autoPlay muted playsInline preload="auto" aria-hidden="true" onError={e=>e.currentTarget.hidden=true}/>
+            <BrandLogo className="splash-wordmark intro-static" />
+          </div>
           <div className="ob-loadbar-wrap" aria-hidden="true">
             <div className="ob-loadbar-track">
               <div className="ob-loadbar-fill" style={{ width: progress + '%', transition: started ? 'width 2.2s cubic-bezier(.3,.1,.2,1)' : 'none' }} />
@@ -1623,6 +1627,8 @@ function WalkPlayer({ walk: w, go, live }) {
   const [mapExpanded, setMapExpanded] = useState(false)
   const [cur, setCur] = useState(live ? Math.max(0, Math.min(live.session.stops_visited - 1, stops.length - 1)) : Math.min(1, stops.length - 1))
   const audioRef = useRef(null)
+  const [reached, setReached] = useState(()=>new Set([stops[Math.max(0, Math.min((live?.session?.stops_visited||1)-1, stops.length-1))]?.id]))
+  const [audioNotice,setAudioNotice]=useState('')
   const [dur, setDur] = useState(live ? 0 : STORY_SECS)
   const [audioDone, setAudioDone] = useState(false)
   const [finishing, setFinishing] = useState(false)
@@ -1649,7 +1655,7 @@ function WalkPlayer({ walk: w, go, live }) {
   }
   const {online:questOnline}=useOnline()
   const quests=useQuestProgress({live,api,flush,isCurrent:()=>profile.user?.id===live?.owner,online:questOnline,sealed,storage:typeof localStorage!=='undefined'?localStorage:null,getPending,queueOffline:live&&!testing?(id,body)=>queueOfflineQuest(live,w.id,id,body):null})
-  const questStamp=()=>{const data=quests.confirmed.current;return data?.progress.total?{progress:data.progress,quests:data.quests.map(q=>({id:q.id}))}:null}
+  const questStamp=()=>{const data=quests.confirmed.current;return data?.progress.total?{progress:data.progress,quests:(data.pieces??data.quests).map(q=>({id:q.id}))}:null}
   const [user, setUser] = useState(null)
   const [loc, setLoc] = useState('pending')   // pending | ok | denied | unavailable
   const [t, setT] = useState(0)
@@ -1658,8 +1664,13 @@ function WalkPlayer({ walk: w, go, live }) {
   const stop = stops[cur]
   const next = stops[cur + 1]
   const last = cur === stops.length - 1
+  const atCheckpoint = !live || testing || reached.has(stop.id)
   const total = live ? dur : STORY_SECS
   const ended = live ? audioDone : t >= STORY_SECS
+  const currentQuests=quests.data?.quests.filter(q=>q.stop_id===stop.id&&q.stop_visited)??[]
+  const unresolved=currentQuests.some(q=>q.outcome===null&&!quests.pending.some(p=>p.questId===q.id))
+  const waitingForQuests=quests.enabled&&questOnline&&!quests.data?.unlocked_stop_ids?.includes(stop.id)
+  const canContinue=!live||testing||(audioDone&&!waitingForQuests&&!unresolved&&quests.busy!=='submit')
 
   // live: audio for the current stop, arrival events, geofence, wake lock
   useEffect(() => {
@@ -1669,14 +1680,21 @@ function WalkPlayer({ walk: w, go, live }) {
       a.pause(); a.removeAttribute('src'); a.load()
       setT(0); setDur(0); setAudioDone(false); setPlaying(false); return
     }
+    if(!atCheckpoint){a.pause();a.removeAttribute('src');a.load();setT(0);setDur(0);setAudioDone(false);setPlaying(false);return}
     a.src = live.audio[stop.id]
     a.playbackRate = speed
-    setT(0); setAudioDone(false); setDur(0)
+    setT(0); setAudioDone(false); setDur(0); setAudioNotice('')
     queue('arrived', stop.id)
     a.play().catch(() => setPlaying(false))
-  }, [cur])
-  // Arrivals are queued above; sync before reading quest eligibility.
-  useEffect(()=>{if(questOnline)quests.refresh()},[cur,questOnline])
+  }, [cur,atCheckpoint])
+  // Refresh once narration ends, and retry after an overlapping sync or network loss.
+  useEffect(()=>{
+    if(!questOnline)return
+    quests.refresh()
+    if(!audioDone)return
+    const timer=setInterval(()=>quests.refresh(),5000)
+    return()=>clearInterval(timer)
+  },[cur,questOnline,audioDone])
   useEffect(() => {
     if (!live) return
     const tick = setInterval(() => { flush().catch(() => {}) }, 10000)
@@ -1693,18 +1711,20 @@ function WalkPlayer({ walk: w, go, live }) {
     document.addEventListener('visibilitychange', vis)
     return () => { document.removeEventListener('visibilitychange', vis); if (lock) lock.release().catch(() => {}) }
   }, [])
-  const onPosition = c => {   // entering the next stop's trigger radius moves the walk on, in order
-    if (!live || testing || sealed.current) return
-    const nxt = stops[curRef.current + 1]
-    if (!nxt) return
-    if (metres([c.latitude, c.longitude], nxt.coords) <= Math.max(nxt.radius || 30, 20) + Math.min(c.accuracy || 0, 25)) setCur(curRef.current + 1)
-  }
+  // GPS never advances the player while a story or quest is in progress.
+  // Selecting the next checkpoint opens its directions; narration waits for arrival.
+  useEffect(()=>{
+    if(!live||testing||!user||reached.has(stop.id))return
+    if(metres(user,stop.coords)<=Math.max(stop.radius||30,20))
+      setReached(old=>new Set([...old,stop.id]))
+  },[cur,user,atCheckpoint])
+  const confirmArrival=()=>setReached(old=>new Set([...old,stop.id]))
 
   // walker's position (only if the browser/user allows it)
   useEffect(() => {
     if (!navigator.geolocation) { setLoc('unavailable'); return }
     const id = navigator.geolocation.watchPosition(
-      p => { setUser([p.coords.latitude, p.coords.longitude]); setLoc('ok'); setGps(false); onPosition(p.coords) },
+      p => { setUser([p.coords.latitude, p.coords.longitude]); setLoc('ok'); setGps(false) },
       e => { if (e.code === 1) setLoc('denied'); else setGps(true) },   // 1 = permission denied: stay quiet, the map just has no "you" dot
       { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 })
     return () => navigator.geolocation.clearWatch(id)
@@ -1727,10 +1747,10 @@ function WalkPlayer({ walk: w, go, live }) {
     } else setT(Math.max(0, Math.min(STORY_SECS, v)))
   }
   const skip = d => { if (live) seek((audioRef.current?.currentTime || 0) + d); else setT(x => Math.max(0, Math.min(STORY_SECS, x + d))) }
-  const goTo = i => { setCur(i); setT(0); setPlaying(true) }
+  const goTo = i => { if(quests.operation.current==='submit')return;setCur(i);setT(0);setAudioDone(false);setAudioNotice('');setPlaying(false) }
   const toggle = () => {
     if (live) {
-      if (testing && !live.audio[stop.id]) return
+      if (!atCheckpoint || (testing && !live.audio[stop.id])) return
       const a = audioRef.current
       if (ended) { a.currentTime = 0; setAudioDone(false) }
       if (a.paused || ended) a.play().catch(() => {}); else a.pause()
@@ -1783,8 +1803,18 @@ function WalkPlayer({ walk: w, go, live }) {
           onPlay={() => { setPlaying(true); queue('audio_started', stop.id) }}
           onPause={() => setPlaying(false)}
           onError={() => { if(testing) { setPlaying(false); setDur(0) } }}
-          onEnded={() => { setAudioDone(true); setPlaying(false); queue('audio_finished', stop.id) }} />}
+          onEnded={e => {
+            const a=e.currentTarget
+            setPlaying(false)
+            // Seeking straight to the end does not unlock an unheard story.
+            let heard=0;for(let i=0;i<a.played.length;i++)heard+=a.played.end(i)-a.played.start(i)
+            if(!testing&&(!Number.isFinite(a.duration)||heard<a.duration*.9)){
+              setAudioNotice('Listen to at least 90% of the story to unlock its quests.');return
+            }
+            setAudioDone(true);setAudioNotice('');queue('audio_finished',stop.id)
+          }} />}
         <div className="walk-hdr"><h1 className="wname">{w.t}</h1><span className="wpill">Stop {cur + 1} of {stops.length}</span></div>
+        {live&&!testing&&<PartyStatus api={api} live={live}/>}
         {testing && <div className="preview-notice">Local rehearsal · Progress will not be saved as a real walk</div>}
         {gps && <div className="gps-banner show" role="status"><Ic i={WifiOff} size={15} /> GPS signal lost · Location updates paused</div>}
         <WalkMap stops={stops} route={live?.route} cur={cur} user={user} locOff={loc === 'denied' || loc === 'unavailable'} expanded={mapExpanded} onToggleExpand={() => setMapExpanded(e => !e)} />
@@ -1804,28 +1834,31 @@ function WalkPlayer({ walk: w, go, live }) {
             <button type="button" className="pl-btn speed" aria-label={`Playback speed ${speed} times. Change speed`} onClick={cycleSpeed}>{speed}×</button>
           </div>
           <h2 key={cur} className="audio-stop-name">{stop.n}</h2>
+          {!atCheckpoint&&<div className="checkpoint-arrival"><p>Reach this checkpoint to unlock its story.</p>{(ALLOW_SKIP||loc==='denied'||loc==='unavailable')&&<button type="button" className="btn-ghost" onClick={confirmArrival}>I'm at this checkpoint</button>}</div>}
+          {audioNotice&&<p role="status" className="quest-caption">{audioNotice}</p>}
           {testing && !live.audio[stop.id] && <p role="status">Audio not uploaded yet. You can continue to the next stop.</p>}
           <AudioWaveform current={t} duration={total} playing={playing && !ended} onSeek={seek} />
           <div className="player-row">
             <button type="button" className="pl-btn" aria-label="Back 15 seconds" onClick={() => skip(-15)}><Ic i={RotateCcw} size={26} /><b>15</b></button>
-            <button type="button" className="play-btn big" disabled={testing && !live.audio[stop.id]} aria-label={playing && !ended ? 'Pause' : ended ? 'Replay' : 'Play'} onClick={toggle}><Ic i={playing && !ended ? Pause : Play} size={30} /></button>
+            <button type="button" className="play-btn big" disabled={!atCheckpoint||(testing && !live.audio[stop.id])} aria-label={playing && !ended ? 'Pause' : ended ? 'Replay' : 'Play'} onClick={toggle}><Ic i={playing && !ended ? Pause : Play} size={30} /></button>
             <button type="button" className="pl-btn" aria-label="Forward 15 seconds" onClick={() => skip(15)}><Ic i={RotateCw} size={26} /><b>15</b></button>
           </div>
         </div>
-        {live&&!testing&&<QuestPanel controller={quests} live={live} walk={w} cur={cur} online={questOnline} finishing={finishing||sealed.current}/>}
+        {live&&!testing&&<QuestPanel controller={quests} live={live} walk={w} cur={cur} online={questOnline} audioDone={audioDone} finishing={finishing||sealed.current}/>}
         <div className="next-stop-hint">
+          {live&&!testing&&!canContinue&&<p className="quest-caption">{!audioDone?'Finish the story to continue.':waitingForQuests?'Checking for quests…':'Complete or skip this checkpoint’s quests to continue.'}</p>}
           {last ? (
             <>
               <div className="nsh-label">Last stop</div>
               <div className="nsh-name">You've reached the end of the route</div>
-              <button type="button" className="next-btn" onClick={()=>finish()} disabled={finishing||quests.busy==='submit'}>{finishing ? 'Finishing…' : 'Finish walk'} <Ic i={ChevronRight} size={18} /></button>
+              <button type="button" className="next-btn" onClick={()=>finish()} disabled={finishing||!canContinue}>{finishing ? 'Finishing…' : 'Finish walk'} <Ic i={ChevronRight} size={18} /></button>
             </>
           ) : (
             <>
               <div className="nsh-label">Up next · Stop {String(cur + 2).padStart(2, '0')}</div>
               <div className="nsh-name">{next.n}</div>
               <div className="nsh-dist"><Ic i={Footprints} size={15} /><span>Approx. {fmtDist(toNext)} {user ? 'from you' : 'from this stop'}</span></div>
-              <button type="button" className="next-btn" onClick={() => goTo(cur + 1)}>Next stop <Ic i={ChevronRight} size={18} /></button>
+              <button type="button" className="next-btn" onClick={() => goTo(cur + 1)} disabled={!canContinue}>Next stop <Ic i={ChevronRight} size={18} /></button>
             </>
           )}
         </div>
@@ -1982,7 +2015,7 @@ function Walk({ walk: w, go }) {
       const last=candidate.stops.reduce((n,s,i)=>arrivals.has(s.id)?Math.max(n,i+1):n,0)
       session={...session,stops_visited:Math.max(session.stops_visited||0,last,candidate.stops_visited||0)}
     }
-    setSt({s:'ready',live:{stops:candidate.stops,audio,session,owner,sessionVersion:session.content_version??null,contentVersion:candidate.contentVersion??null,route:candidate.route??null}})
+    setSt({s:(!session.offline&&session.content_version!=null&&!session.stops_visited?'party':'ready'),live:{stops:candidate.stops,audio,session,owner,sessionVersion:session.content_version??null,contentVersion:candidate.contentVersion??null,route:candidate.route??null}})
   }
   useEffect(() => {
     if (!LIVE) return
@@ -2020,6 +2053,7 @@ function Walk({ walk: w, go }) {
   }, [w.id, tryN])
   if (st.s === 'gate') return <StartGate walk={w} stop={st.candidate.stops[0]} go={go} onStart={() => begin(st.candidate, st.audio, st.owner).catch(e => { setSt({ s: 'error', e }) })} />
   if (st.s === 'demo') return <WalkPlayer walk={w} go={go} />
+  if (st.s === 'party') return <Phone caption="Walk together"><div className="screen"><PartyLobby api={api} live={st.live} walk={w} onStart={()=>setSt(old=>({...old,s:'ready'}))}/></div></Phone>
   if (st.s === 'ready') return <WalkPlayer walk={w} go={go} live={st.live} />
   const e = st.e
   const info = st.s === 'error' && (

@@ -2315,3 +2315,12 @@ button.toggle::before { content: ''; position: absolute; inset: -12px -4px; }   
 
 .walk-detail-placeholder{padding:16px var(--space-page,16px)}
 .walk-detail-placeholder .skeleton{width:100%;border-radius:12px}
+
+
+/* Supplied Footnotes intro animation, with an accessible static fallback. */
+.intro-clip-wrap { position:relative; width:min(96%,368px); aspect-ratio:1; display:grid; place-items:center; }
+.intro-clip-wrap .intro-static { position:absolute; inset:auto; width:80%; z-index:0; }
+.intro-clip { width:100%; height:100%; object-fit:contain; position:relative; z-index:1; border-radius:16px; }
+.intro-clip[hidden] { display:none; }
+@media(prefers-reduced-motion:reduce) { .intro-clip { display:none; } }
+.checkpoint-arrival { padding:12px 0; font-size:14px; }

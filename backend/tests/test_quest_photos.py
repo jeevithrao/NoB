@@ -1,4 +1,5 @@
 """Private photo upload, normalization, authorization, retention and deletion."""
+from tests.test_quest_api import listen
 import asyncio
 import io
 from uuid import UUID
@@ -9,7 +10,7 @@ from sqlalchemy import select
 from app.models import QuestPhoto
 from app.services.quest_photos import MAX_OUTPUT, normalize_quest_photo
 from app.services.uploads import UploadRejected
-from tests.helpers import arrive, auth, complete_walk, signup
+from tests.helpers import auth, complete_walk, signup
 from tests.test_quest_api import setup_quests, endpoint, attempt
 
 
@@ -51,7 +52,7 @@ async def test_secure_photo_quest_and_user_deletion(client):
     assert (await client.get(path)).status_code == 401
     assert (await upload(client, stranger, path)).status_code == 404
     assert (await upload(client, owner, path)).status_code == 409
-    await arrive(client, owner["access_token"], sid, [photo.stop_id])
+    await listen(client, owner["access_token"], sid, [photo.stop_id])
     assert (await attempt(client, owner, sid, photo, action="complete", acknowledged=True)).json()["error"]["code"] == "PHOTO_UPLOAD_REQUIRED"
     assert (await upload(client, owner, path, consent="false")).status_code == 422
     assert (await upload(client, owner, path, version=2)).status_code == 409
@@ -89,7 +90,7 @@ async def test_secure_photo_quest_and_user_deletion(client):
 
 async def test_account_erasure_removes_photo_bytes(client):
     _, owner, sid, (photo,), _ = await setup_quests(client, kinds=("photo",))
-    await arrive(client, owner["access_token"], sid, [photo.stop_id])
+    await listen(client, owner["access_token"], sid, [photo.stop_id])
     path = f"/sessions/{sid}/quests/{photo.id}/photo"
     assert (await upload(client, owner, path)).status_code == 200
     response = await client.request("DELETE", "/me", headers=auth(owner["access_token"]), json={"confirm": "DELETE"})

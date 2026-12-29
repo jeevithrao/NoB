@@ -1,7 +1,8 @@
 """Curator provenance, pinned historical image and private comparison upload."""
+from tests.test_quest_api import listen
 from uuid import uuid4
 
-from tests.helpers import arrive, auth, signup
+from tests.helpers import auth, signup
 from tests.test_admin_quests import setup
 from tests.test_quest_photos import fixture_photo, upload
 
@@ -51,6 +52,10 @@ async def test_historical_reference_admin_and_walker_flow(client):
     assert start.status_code == 201, start.text
     sid = start.json()["id"]
     walker_path = f"/sessions/{sid}/quests/{q['id']}"
+    assert (await client.get(f"/sessions/{sid}/quests", headers=user_headers)).json()["quests"] == []
+    assert (await client.get(walker_path + "/reference", headers=user_headers)).status_code == 404
+    assert (await upload(client, owner, walker_path + "/photo", version=version)).status_code == 409
+    await listen(client, owner["access_token"], sid, [q["stop_id"]])
     view = await client.get(f"/sessions/{sid}/quests", headers=user_headers)
     assert view.json()["quests"][0]["historical_reference"] == ref
     assert view.json()["quests"][0]["completion_supported"]
@@ -59,8 +64,6 @@ async def test_historical_reference_admin_and_walker_flow(client):
     assert historical.headers["cache-control"] == "private, no-store"
     stranger = await signup(client)
     assert (await client.get(walker_path + "/reference", headers=auth(stranger["access_token"]))).status_code == 404
-    assert (await upload(client, owner, walker_path + "/photo", version=version)).status_code == 409
-    await arrive(client, owner["access_token"], sid, [q["stop_id"]])
     completed = await upload(client, owner, walker_path + "/photo", version=version)
     assert completed.status_code == 200 and completed.json()["progress"]["stamp_unlocked"], completed.text
     saved_view = await client.get(f"/sessions/{sid}/quests", headers=user_headers)
