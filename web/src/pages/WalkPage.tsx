@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Button } from '../components/Button';
+import { useAuth } from '../context/AuthContext';
 import { toursApi, sessionsApi } from '../api/endpoints';
 import { distanceMeters } from '../lib/geo';
+import { createEventDrainer } from '../../../shared/event-drain.ts';
 import { uuidv4 } from '../lib/uuid';
-import { queueSessionEvent, getQueuedEvents, clearQueuedEvents } from '../lib/offlineQueue';
+import { queueSessionEvent, getQueuedEvents, acknowledgeQueuedEvents } from '../lib/offlineQueue';
 import type { StopWithAudio, TourPackage } from '../api/types';
 
 type Phase = 'loading' | 'route_to_start' | 'walking' | 'finishing' | 'error';
@@ -12,6 +14,7 @@ type Phase = 'loading' | 'route_to_start' | 'walking' | 'finishing' | 'error';
 export function WalkPage() {
   const { tourId } = useParams<{ tourId: string }>();
   const navigate = useNavigate();
+  const { deviceId } = useAuth();
 
   const [phase, setPhase] = useState<Phase>('loading');
   const [errorMessage, setErrorMessage] = useState('');
@@ -19,23 +22,34 @@ export function WalkPage() {
   const [distanceToNext, setDistanceToNext] = useState<number | null>(null);
   const [visited, setVisited] = useState<Set<string>>(new Set());
   const [activeStop, setActiveStop] = useState<StopWithAudio | null>(null);
+  const [narrating, setNarrating] = useState(false);
 
   const visitedRef = useRef<Set<string>>(new Set());
   const watchId = useRef<number | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const pkgRef = useRef<TourPackage | null>(null);
   const sessionIdRef = useRef<string | null>(null);
+  const drainRef = useRef<(() => Promise<void>) | null>(null);
+  const narratingRef = useRef(false);
+  const completingRef = useRef(false);
+  const audioEvents = useRef(new Set<string>());
+  const setNarration = (on: boolean) => { narratingRef.current = on; setNarrating(on); };
 
   useEffect(() => {
-    if (!tourId) return;
+    if (!tourId || !deviceId) return;
     (async () => {
       try {
         const detail = await toursApi.get(tourId);
         const session = await sessionsApi.createOrResume(tourId);
-        const tourPackage = await toursApi.getPackage(tourId);
+        const tourPackage = await toursApi.getPackage(tourId, deviceId);
         setPkg(tourPackage);
         pkgRef.current = tourPackage;
         sessionIdRef.current = session.id;
+        drainRef.current = createEventDrainer(
+          () => getQueuedEvents(session.id),
+          batch => sessionsApi.submitEventsBatch(session.id, batch),
+          ids => acknowledgeQueuedEvents(session.id, ids)
+        );
 
         // Mark stops the backend already recorded as visited (e.g. resuming
         // after closing the tab) as already done.
@@ -50,86 +64,61 @@ export function WalkPage() {
     return () => {
       if (watchId.current !== null) navigator.geolocation.clearWatch(watchId.current);
     };
-  }, [tourId]);
+  }, [tourId, deviceId]);
 
   const flushQueuedEvents = useCallback(async () => {
-    const sid = sessionIdRef.current;
-    if (!sid) return;
-    const queued = getQueuedEvents(sid);
-    if (queued.length === 0) return;
-    try {
-      await sessionsApi.submitEventsBatch(sid, queued);
-      clearQueuedEvents(sid);
-    } catch {
-      // Stays queued — client_event_id makes a later retry safe.
-    }
+    if (!drainRef.current) return false;
+    try { await drainRef.current(); return true; } catch { return false; }
   }, []);
 
   const handleCompleteWalk = useCallback(async () => {
     const sid = sessionIdRef.current;
-    if (!sid || !tourId) return;
+    if (!sid || !tourId || completingRef.current || narratingRef.current) return;
+    completingRef.current = true;
     setPhase('finishing');
     try {
-      await flushQueuedEvents();
+      if (!await flushQueuedEvents()) throw new Error('Walk events are still waiting to sync. Reconnect and retry.');
       await sessionsApi.complete(sid);
       navigate(`/tours/${tourId}/complete`);
     } catch (err: any) {
       setErrorMessage(err?.message || 'Could not confirm completion. Try again.');
+      completingRef.current = false;
       setPhase('walking');
     }
   }, [tourId, navigate, flushQueuedEvents]);
 
-  const playStopAudio = useCallback(
-    async (stop: StopWithAudio) => {
-      const sid = sessionIdRef.current;
-      if (!sid) return;
-      setActiveStop(stop);
-
+  const handleArrivedAtStop = useCallback(async (stop: StopWithAudio) => {
+    const sid = sessionIdRef.current;
+    if (!sid || visitedRef.current.has(stop.id) || narratingRef.current || completingRef.current) return;
+    try {
       queueSessionEvent(sid, {
-        client_event_id: uuidv4(),
-        stop_id: stop.id,
-        event_type: 'audio_started',
-        occurred_at: new Date().toISOString(),
+        client_event_id: uuidv4(), stop_id: stop.id,
+        event_type: 'arrived', occurred_at: new Date().toISOString(),
       });
+    } catch {
+      setErrorMessage('Could not save this checkpoint. Try again.');
+      return;
+    }
+    visitedRef.current.add(stop.id);
+    setVisited(new Set(visitedRef.current));
+    narratingRef.current = true;
+    setNarrating(true);
+    setActiveStop(stop);
+    void flushQueuedEvents();
+  }, [flushQueuedEvents]);
 
-      if (audioRef.current) {
-        audioRef.current.src = stop.audio_url;
-        audioRef.current.play().catch(() => {
-          // Autoplay can be blocked by the browser — the stop still counts
-          // as visited; the person can press play manually.
-        });
-      }
-      await flushQueuedEvents();
-    },
-    [flushQueuedEvents]
-  );
-
-  const handleArrivedAtStop = useCallback(
-    async (stop: StopWithAudio) => {
-      if (visitedRef.current.has(stop.id)) return;
-      visitedRef.current.add(stop.id);
-      setVisited(new Set(visitedRef.current));
-
-      const sid = sessionIdRef.current;
-      if (sid) {
-        queueSessionEvent(sid, {
-          client_event_id: uuidv4(),
-          stop_id: stop.id,
-          event_type: 'arrived',
-          occurred_at: new Date().toISOString(),
-        });
-      }
-
-      await playStopAudio(stop);
-
-      const allStops = pkgRef.current?.stops ?? [];
-      const allVisited = allStops.length > 0 && allStops.every((s) => visitedRef.current.has(s.id));
-      if (allVisited) {
-        await handleCompleteWalk();
-      }
-    },
-    [playStopAudio, handleCompleteWalk]
-  );
+  const recordAudio = (stop: StopWithAudio, type: 'audio_started' | 'audio_finished') => {
+    const sid = sessionIdRef.current, key = stop.id + ':' + type;
+    if (!sid || audioEvents.current.has(key)) return;
+    try {
+      queueSessionEvent(sid, {
+        client_event_id: uuidv4(), stop_id: stop.id,
+        event_type: type, occurred_at: new Date().toISOString(),
+      });
+      audioEvents.current.add(key);
+      void flushQueuedEvents();
+    } catch { setErrorMessage('Could not save audio progress.'); }
+  };
 
   function startWatchingLocation() {
     if (!navigator.geolocation) {
@@ -149,17 +138,17 @@ export function WalkPage() {
         const distance = distanceMeters(
           position.coords.latitude,
           position.coords.longitude,
-          parseFloat(nextStop.lat),
-          parseFloat(nextStop.lng)
+          Number(nextStop.lat),
+          Number(nextStop.lng)
         );
-        setDistanceToNext(distance);
+        setDistanceToNext(Number.isFinite(distance) ? distance : null);
 
         if (distance <= nextStop.trigger_radius_m) {
           handleArrivedAtStop(nextStop);
         }
       },
       (geoError) => {
-        setErrorMessage(`Location error: ${geoError.message}. You can still play stops manually below.`);
+        setErrorMessage(`Location error: ${geoError.message}. Check location permissions and try again.`);
       },
       { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
     );
@@ -211,12 +200,15 @@ export function WalkPage() {
 
       {activeStop && (
         <div className="mt-6 border-2 border-oxide rounded-md p-5 bg-paper">
-          <p className="font-mono text-[11px] tracking-widest text-oxide uppercase mb-1">Now playing</p>
+          <p className="font-mono text-[11px] tracking-widest text-oxide uppercase mb-1">{narrating ? 'Now playing' : 'Last checkpoint'}</p>
           <h2 className="font-display text-lg font-semibold text-kaapi">{activeStop.name}</h2>
           {activeStop.narrative_text && (
             <p className="text-kaapi/70 text-sm mt-2 leading-relaxed">{activeStop.narrative_text}</p>
           )}
-          <audio ref={audioRef} controls className="w-full mt-4" />
+          <audio key={activeStop.id} ref={audioRef} src={activeStop.audio_url} autoPlay controls className="w-full mt-4"
+            onPlay={() => recordAudio(activeStop, 'audio_started')}
+            onEnded={() => { recordAudio(activeStop, 'audio_finished'); setNarration(false); }}
+            onError={() => { setNarration(false); setErrorMessage('Narration could not be played. You can continue the walk.'); }} />
         </div>
       )}
 
@@ -239,6 +231,7 @@ export function WalkPage() {
             {!visited.has(stop.id) && (
               <button
                 onClick={() => handleArrivedAtStop(stop)}
+                disabled={narrating || phase === 'finishing'}
                 className="font-mono text-[10px] text-kaapi/40 underline hover:text-oxide"
               >
                 mark manually
@@ -251,10 +244,11 @@ export function WalkPage() {
       <Button
         variant="secondary"
         loading={phase === 'finishing'}
+        disabled={narrating}
         onClick={handleCompleteWalk}
         className="mt-8 w-full"
       >
-        End walk now
+        {narrating ? 'Listen to narration first' : visited.size === pkg.stops.length ? 'Complete walk' : 'End walk now'}
       </Button>
     </div>
   );

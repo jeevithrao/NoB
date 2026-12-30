@@ -34,11 +34,18 @@ class WalkerQuest(BaseModel):
     historical_reference: HistoricalReference | None = None
 
 
+class SessionQuestPiece(BaseModel):
+    id: UUID
+    outcome: QuestOutcome | None
+
+
 class SessionQuests(BaseModel):
     session_id: UUID
     content_version: int | None
     locked: bool
     quests: list[WalkerQuest]
+    pieces: list[SessionQuestPiece]
+    unlocked_stop_ids: list[UUID]
     progress: QuestStampProgress
 
 

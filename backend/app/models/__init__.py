@@ -23,3 +23,5 @@ from app.models.quest_progress import QuestProgress
 from app.models.quest_photo import QuestPhoto
 
 from app.models.quest_reference import QuestReference
+
+from app.models.walk_party import WalkParty, WalkPartyMember

@@ -1,7 +1,7 @@
 // Live-data layer. Without VITE_API_URL the app runs exactly as the original prototype (hardcoded data.js).
 // With it, `hydrate*` fetch from the API and swap the contents of the SAME arrays the screens already import,
 // so the screen code stays almost untouched. Screens re-render because App bumps a version after each hydrate.
-import { createApi, formatPrice } from './api'
+import { createApi, formatPrice, formatDistance, formatDuration, metaLine, starString } from './api'
 import { fetchCataloguePages } from './catalogue-pages.js'
 import { validateQuestState } from './quest-progress.js'
 import { validateArchivedStamp } from './quest-achievements.js'
@@ -20,8 +20,7 @@ export const onSessionEnded = f => { endedListeners.add(f); return () => endedLi
 
 const BGS = ['#A28D6E', '#2E2520', '#B8A898']
 const swap = (arr, next) => { arr.splice(0, arr.length, ...next) }
-const stars = n => (n == null ? '' : '★'.repeat(Math.round(n)) + '☆'.repeat(5 - Math.round(n)))
-const slugOf = name => name.toLowerCase().replace(/\s+/g, '-')
+const stars = n => (n == null ? '' : starString(n))
 
 export function friendlyError(e, fallback = 'Something went wrong. Please try again.') {
   if (e && e.fields && Object.keys(e.fields).length) return Object.values(e.fields)[0]
@@ -50,11 +49,11 @@ export function toWalk(t, d = {}, i = 0) {
     coverImage: managedPhoto(x.cover_image, import.meta.env.VITE_API_URL),
     galleryImages: managedGallery(x.gallery_images, import.meta.env.VITE_API_URL),
     id: x.id, icon: hood.emoji, t: x.name, tag: hood.name, neighbourhood: hood.slug,
-    meta: [x.distance_km!=null?x.distance_km+" km":null,x.duration_min!=null?x.duration_min+" min":null].filter(Boolean).join(" · "), bg: BGS[i % BGS.length],
+    meta: metaLine(x), bg: BGS[i % BGS.length],
     price: formatPrice(x.price_paise), pricePaise: x.price_paise, free: x.is_free,
     stars: stars(x.avg_rating), rating: x.avg_rating == null ? 'New' : Number(x.avg_rating).toFixed(1),
     reviewCount: x.rating_count || 0,
-    distance: x.distance_km==null?"":x.distance_km+" km", duration: x.duration_min==null?"":x.duration_min+" min",
+    distance: formatDistance(x.distance_km), duration: formatDuration(x.duration_min),
     previewOnly: x.coming_soon===true && x.is_published!==true, overview:x.description||"", recommendedWindows:x.recommended_windows||[], timingNote:x.timing_note||"",
     start: x.start_point || '', theme: x.theme || '', desc: x.description || '',
     stops: (x.stops_preview || []).map(s => ({ e: s.icon, n: s.name, d: s.blurb })),
@@ -137,7 +136,6 @@ export function downloadJson(data, name) {
   const a = document.createElement('a'); a.href = url; a.download = name; a.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
-export { slugOf }
 
 
 // In live mode never show the prototype's demo rows, even for a moment.
@@ -284,14 +282,14 @@ export function syncPending() {
       if(result.quest_stamp){try{result.quest_stamp=validateArchivedStamp(result.quest_stamp)}catch{result.quest_stamp=null}}
       const pkg=loadPackage(p.tourId)
       if(p.contentVersion!==null&&pkg?.sessionId===p.sessionId){
-        const key='nob.quest.'+owner+'.'+p.sessionId+'.'+p.contentVersion
+        const key='nob.quest.v2.'+owner+'.'+p.sessionId+'.'+p.contentVersion
         let hasCache=false;try{hasCache=Boolean(localStorage.getItem(key))}catch{}
         if(hasCache){
           try{
             if(!Object.hasOwn(result,'quest_stamp')){
             const raw=await api.sessions.quests(p.sessionId)
             const data=validateQuestState(raw,p.sessionId,p.contentVersion,pkg.stops.map(s=>s.id))
-            if(data.locked&&data.progress.total)result.quest_stamp={progress:data.progress,quests:data.quests.map(q=>({id:q.id}))}
+            if(data.locked&&data.progress.total)result.quest_stamp={progress:data.progress,quests:(data.pieces??data.quests).map(q=>({id:q.id}))}
             }
           }catch{}
           try{localStorage.removeItem(key)}catch{}

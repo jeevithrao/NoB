@@ -10,9 +10,10 @@ import {
   getDownloadedTour,
   queueSessionEvent,
   getQueuedEvents,
-  clearQueuedEvents,
+  acknowledgeQueuedEvents,
 } from '../api/offlineStorage';
 import { distanceMeters } from '../api/geo';
+import { createEventDrainer } from '../../../shared/event-drain';
 import { sessionsApi } from '../api/endpoints';
 import { uuidv4 } from '../api/uuid';
 import { colors, spacing } from '../theme';
@@ -28,38 +29,49 @@ export function ActiveWalkScreen({ route, navigation }: Props) {
   const [activeStop, setActiveStop] = useState<StopWithAudio | null>(null);
   const [nearestDistance, setNearestDistance] = useState<number | null>(null);
   const [completing, setCompleting] = useState(false);
+  const [narrating, setNarrating] = useState(false);
 
   const playerRef = useRef<AudioPlayer | null>(null);
   const locationSubscription = useRef<Location.LocationSubscription | null>(null);
   const visitedRef = useRef<Set<string>>(new Set());
+  const narratingRef = useRef(false);
+  const completingRef = useRef(false);
+  const drainer = useRef<ReturnType<typeof createEventDrainer> | null>(null);
+  const setNarration = (value: boolean) => { narratingRef.current = value; setNarrating(value); };
+  if (!drainer.current) drainer.current = createEventDrainer(
+    () => getQueuedEvents(sessionId),
+    batch => sessionsApi.submitEventsBatch(sessionId, batch),
+    ids => acknowledgeQueuedEvents(sessionId, ids)
+  );
 
   useEffect(() => {
     let cancelled = false;
 
     (async () => {
       const downloaded = await getDownloadedTour(tourId);
-      if (!downloaded) return;
+      if (!downloaded || cancelled) return;
       setTour(downloaded);
 
       await setAudioModeAsync({
-        playsInSilentModeIOS: true,
-        staysActiveInBackground: true,
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,
       });
 
-      locationSubscription.current = await Location.watchPositionAsync(
+      const subscription = await Location.watchPositionAsync(
         { accuracy: Location.Accuracy.High, timeInterval: 3000, distanceInterval: 5 },
         (position) => {
           if (cancelled) return;
-          handlePositionUpdate(
+          void handlePositionUpdate(
             downloaded,
             position.coords.latitude,
             position.coords.longitude
-          );
+          ).catch(() => Alert.alert('Could not record checkpoint', 'Please try again.'));
         }
       );
-    })();
+      if (cancelled) subscription.remove(); else locationSubscription.current = subscription;
+    })().catch(() => { if (!cancelled) Alert.alert('Walk unavailable', 'Check location and audio permissions.'); });
 
-    flushQueuedEvents();
+    void flushQueuedEvents();
 
     return () => {
       cancelled = true;
@@ -81,10 +93,10 @@ export function ActiveWalkScreen({ route, navigation }: Props) {
     const distance = distanceMeters(
       lat,
       lng,
-      parseFloat(nextStop.lat),
-      parseFloat(nextStop.lng)
+      Number(nextStop.lat),
+      Number(nextStop.lng)
     );
-    setNearestDistance(distance);
+    setNearestDistance(Number.isFinite(distance) ? distance : null);
 
     if (distance <= nextStop.trigger_radius_m) {
       await handleArrivedAtStop(downloaded, nextStop);
@@ -95,27 +107,23 @@ export function ActiveWalkScreen({ route, navigation }: Props) {
     downloaded: DownloadedTour,
     stop: StopWithAudio
   ) {
-    if (visitedRef.current.has(stop.id)) return;
+    if (visitedRef.current.has(stop.id) || narratingRef.current || completingRef.current) return;
+    setNarration(true);
     visitedRef.current.add(stop.id);
     setVisitedStopIds(new Set(visitedRef.current));
     setActiveStop(stop);
 
-    await queueSessionEvent(sessionId, {
+    try { await queueSessionEvent(sessionId, {
       client_event_id: uuidv4(),
       stop_id: stop.id,
       event_type: 'arrived',
       occurred_at: new Date().toISOString(),
-    });
+    }); } catch (error) {
+      visitedRef.current.delete(stop.id);setVisitedStopIds(new Set(visitedRef.current));setNarration(false);throw error;
+    }
 
     await playStopAudio(downloaded, stop);
-    await flushQueuedEvents();
-
-    const allVisited = downloaded.tourPackage.stops.every((s) =>
-      visitedRef.current.has(s.id)
-    );
-    if (allVisited) {
-      await handleCompleteWalk();
-    }
+    void flushQueuedEvents();
   }
 
   async function playStopAudio(downloaded: DownloadedTour, stop: StopWithAudio) {
@@ -125,8 +133,6 @@ export function ActiveWalkScreen({ route, navigation }: Props) {
       const localUri = downloaded.audioLocalPaths[stop.id] || stop.audio_url;
       const player = createAudioPlayer({ uri: localUri });
       playerRef.current = player;
-      player.play();
-
       await queueSessionEvent(sessionId, {
         client_event_id: uuidv4(),
         stop_id: stop.id,
@@ -134,42 +140,52 @@ export function ActiveWalkScreen({ route, navigation }: Props) {
         occurred_at: new Date().toISOString(),
       });
 
+      let finished = false;
       player.addListener('playbackStatusUpdate', async (status) => {
+        if (finished) return;
+        if (status.error || status.playbackState === 'failed') {
+          finished = true;
+          setNarration(false);
+          Alert.alert('Audio unavailable', 'The checkpoint was recorded, but narration could not be played.');
+          return;
+        }
         if (status.didJustFinish) {
-          await queueSessionEvent(sessionId, {
-            client_event_id: uuidv4(),
-            stop_id: stop.id,
-            event_type: 'audio_finished',
-            occurred_at: new Date().toISOString(),
-          });
-          await flushQueuedEvents();
+          finished = true;
+          try {
+            await queueSessionEvent(sessionId, {
+              client_event_id: uuidv4(),
+              stop_id: stop.id,
+              event_type: 'audio_finished',
+              occurred_at: new Date().toISOString(),
+            });
+            void flushQueuedEvents();
+          } catch { Alert.alert('Could not record audio completion', 'Audio progress could not be saved on this device.'); }
+          finally { setNarration(false); }
         }
       });
+      player.play();
     } catch {
-      // Audio failing should not block the walk
+      setNarration(false);
+      Alert.alert('Audio unavailable', 'The checkpoint was recorded, but narration could not be played.');
     }
   }
 
   async function flushQueuedEvents() {
-    const queued = getQueuedEvents(sessionId);
-    if (queued.length === 0) return;
-    try {
-      await sessionsApi.submitEventsBatch(sessionId, queued);
-      clearQueuedEvents(sessionId);
-    } catch {
-      // stays queued for next flush
-    }
+    try { await drainer.current!(); return true; }
+    catch { return false; } // preserved locally for the next attempt
   }
 
   async function handleCompleteWalk() {
-    if (completing) return;
+    if (completingRef.current || narratingRef.current) return;
+    completingRef.current = true;
     setCompleting(true);
     try {
-      await flushQueuedEvents();
+      if (!await flushQueuedEvents()) throw new Error('Walk events are still waiting to sync. Reconnect and retry.');
       await sessionsApi.complete(sessionId);
-      navigation.replace('WalkComplete', { tourId });
+      navigation.replace('WalkComplete', { tourId, sessionId });
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'Could not complete walk. Try again.');
+      completingRef.current = false;
       setCompleting(false);
     }
   }
@@ -191,7 +207,7 @@ export function ActiveWalkScreen({ route, navigation }: Props) {
       {/* Active stop card */}
       {activeStop && (
         <View style={styles.activeCard}>
-          <Text style={styles.activeLabel}>NOW PLAYING</Text>
+          <Text style={styles.activeLabel}>{narrating ? 'NOW PLAYING' : 'LAST CHECKPOINT'}</Text>
           <Text style={styles.activeName}>{activeStop.name}</Text>
           {activeStop.narrative_text && (
             <Text style={styles.activeNarrative}>{activeStop.narrative_text}</Text>
@@ -240,9 +256,9 @@ export function ActiveWalkScreen({ route, navigation }: Props) {
       {/* Complete button — shown after last stop visited */}
       {remainingStops.length === 0 && (
         <PrimaryButton
-          label={completing ? 'Saving…' : 'Complete walk'}
+          title={completing ? 'Saving…' : narrating ? 'Listen to the final narration' : 'Complete walk'}
           onPress={handleCompleteWalk}
-          disabled={completing}
+          disabled={completing || narrating}
         />
       )}
     </ScreenContainer>

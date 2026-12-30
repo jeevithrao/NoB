@@ -104,3 +104,12 @@ button.status:focus-visible{outline:2px solid var(--rust)}
 .quest-card .edit-field{min-width:0}
 .quest-card textarea{width:100%;resize:vertical}
 .quest-card .editor-actions{flex-wrap:wrap}
+
+/* Quick walk authoring: keep the canvas above the table and all controls touch friendly. */
+.quick-checkpoints{padding:1rem;border:1px solid var(--line);border-radius:12px;margin:1rem 0;background:#fffdf7}
+.quick-checkpoints h3{margin:0 0 .4rem}.quick-map-actions,.map-navigation{display:flex;gap:.45rem;align-items:end;flex-wrap:wrap;margin:.65rem 0}
+.quick-map-actions label{display:grid;gap:.3rem;flex:1;min-width:150px}.quick-map-actions select{width:100%}
+.quick-import{margin-top:.7rem}.quick-import summary{cursor:pointer;font-weight:650}.quick-import label{display:block;margin:.7rem 0 .3rem}.quick-import textarea{display:block;width:100%;box-sizing:border-box;min-height:90px;resize:vertical;padding:.65rem;border:1px solid var(--line);border-radius:8px;font:inherit}.quick-import button{margin-top:.5rem}.quick-import input{max-width:100%}
+.map-navigation button{min-width:40px;min-height:40px;padding:.35rem .65rem}.walk-map.placing{cursor:crosshair}.walk-map.placing:focus-visible{outline:2px solid #3e6b61;outline-offset:2px}
+
+.route-draw-tools{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.5rem 0}.route-draw-tools button{min-height:40px}

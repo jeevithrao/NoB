@@ -12,6 +12,7 @@ from app.dependencies import get_current_user, get_login_device
 from app.models import Purchase, QuestPhoto, QuestProgress, QuestReference, SessionEvent, Tour, TourSession, User
 from app.schemas.quest import QuestAttempt, QuestAttemptResult, SessionQuests, WalkerQuest
 from app.services.content_versions import get_manifest
+from app.services.party_quests import assigned_quests, slots_by_session
 from app.services.quests import MAX_PHOTO_QUESTS, QuestDefinition, evaluate_submission, stamp_progress
 from app.services.quest_photos import MAX_ACCOUNT_PHOTOS, read_quest_photo
 from app.services.uploads import UploadRejected
@@ -55,14 +56,21 @@ async def _state(db: AsyncSession, session: TourSession):
         return [], {}, set()
     manifest = await get_manifest(db, session.tour_id, session.content_version)
     quests = [QuestDefinition.model_validate(q) for q in manifest.get("quests", [])]
+    slots = await slots_by_session(db, [session.id])
+    quests = assigned_quests(quests, slots.get(session.id))
     rows = (await db.execute(
         select(QuestProgress).where(QuestProgress.session_id == session.id)
     )).scalars().all()
     outcomes = {row.quest_id: row.outcome for row in rows}
-    visited = set((await db.execute(
-        select(SessionEvent.stop_id).where(SessionEvent.session_id == session.id, SessionEvent.event_type == "arrived")
-    )).scalars().all())
-    return quests, outcomes, visited
+    events = (await db.execute(
+        select(SessionEvent.stop_id, SessionEvent.event_type).where(
+            SessionEvent.session_id == session.id,
+            SessionEvent.event_type.in_(("arrived", "audio_finished"))
+        )
+    )).all()
+    arrived = {stop for stop, kind in events if kind == "arrived"}
+    heard = {stop for stop, kind in events if kind == "audio_finished"}
+    return quests, outcomes, arrived & heard
 
 
 @router.get("/{session_id}/quests", response_model=SessionQuests)
@@ -83,10 +91,12 @@ async def get_session_quests(
     if reference_ids:
         available_references = set((await db.execute(select(QuestReference.id).where(QuestReference.id.in_(reference_ids)))).scalars())
     return SessionQuests(
+        pieces=[{"id": q.id, "outcome": outcomes.get(q.id)} for q in quests],
+        unlocked_stop_ids=sorted(visited),
         session_id=session.id, content_version=session.content_version,
         locked=session.completed or not session.is_resumable or session.content_version is None,
         quests=[WalkerQuest(**q.walker_data(), outcome=outcomes.get(q.id), stop_visited=q.stop_id in visited,
-                            completion_supported=q.kind != "historical_photo" or (q.historical_reference is not None and q.historical_reference.image_id in available_references), photo_saved=q.id in photo_ids) for q in quests],
+                            completion_supported=q.kind != "historical_photo" or (q.historical_reference is not None and q.historical_reference.image_id in available_references), photo_saved=q.id in photo_ids) for q in quests if q.stop_id in visited or q.id in outcomes],
         progress=stamp_progress(quests, outcomes),
     )
 
@@ -116,8 +126,8 @@ async def attempt_session_quest(
         return QuestAttemptResult(quest_id=quest_id, outcome=existing, progress=stamp_progress(quests, outcomes))
     if session.completed or not session.is_resumable:
         raise _error(409, "SESSION_LOCKED", "This walk is already closed.")
-    if body.action == "complete" and quest.stop_id not in visited:
-        raise _error(409, "STOP_NOT_VISITED", "Visit this checkpoint before attempting the quest.")
+    if quest.stop_id not in visited:
+        raise _error(409, "CHECKPOINT_LOCKED", "Reach this checkpoint and finish its audio before attempting the quest.")
     if body.action == "complete" and quest.kind == "historical_photo" and quest.historical_reference is None:
         raise _error(409, "PHOTO_QUEST_UNAVAILABLE", "Historical reference images are not available yet.")
     if body.action == "complete" and quest.kind in ("photo", "historical_photo"):
@@ -183,7 +193,7 @@ async def upload_quest_photo(
     if session.completed or not session.is_resumable:
         raise _error(409, "SESSION_LOCKED", "This walk is already closed.")
     if quest.stop_id not in visited:
-        raise _error(409, "STOP_NOT_VISITED", "Visit this checkpoint before uploading.")
+        raise _error(409, "CHECKPOINT_LOCKED", "Reach this checkpoint and finish its audio before uploading.")
     account_count = await db.scalar(select(func.count()).select_from(QuestPhoto)
                                     .join(TourSession, TourSession.id == QuestPhoto.session_id)
                                     .where(TourSession.user_id == user.id))
@@ -253,8 +263,8 @@ async def get_quest_reference(
 ):
     """Retrieve only the historical image from this owner's pinned walk."""
     session = await _owned_session(db, session_id, current_user, login_device, write=False)
-    quests, _, _ = await _state(db, session)
-    q = next((q for q in quests if q.id == quest_id and q.kind == "historical_photo"), None)
+    quests, outcomes, visited = await _state(db, session)
+    q = next((q for q in quests if q.id == quest_id and q.kind == "historical_photo" and (q.stop_id in visited or q.id in outcomes)), None)
     if q and q.historical_reference:
         raw = await db.scalar(select(QuestReference.image_data).where(QuestReference.id == q.historical_reference.image_id))
         if raw is not None:

@@ -20,6 +20,7 @@ on:
       - 'scripts/api_latency_report.py'
       - 'scripts/test_api_latency_report.py'
       - 'frontend/**'
+      - 'shared/**'
       - 'admin/**'
       - 'backend/app/**'
       - 'backend/alembic/**'

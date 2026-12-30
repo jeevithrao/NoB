@@ -39,14 +39,13 @@ export function RouteToStartScreen({ route, navigation }: Props) {
 
       const position = await Location.getCurrentPositionAsync({});
       const firstStop = downloaded.tourPackage.stops[0];
-      setDistanceToStart(
-        distanceMeters(
-          position.coords.latitude,
-          position.coords.longitude,
-          parseFloat(firstStop.lat),
-          parseFloat(firstStop.lng)
-        )
+      const distance = distanceMeters(
+        position.coords.latitude,
+        position.coords.longitude,
+        Number(firstStop.lat),
+        Number(firstStop.lng)
       );
+      setDistanceToStart(Number.isFinite(distance) ? distance : null);
     })();
   }, [tourId]);
 

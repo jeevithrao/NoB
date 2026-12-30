@@ -45,6 +45,23 @@ with sync_playwright() as p:
     assert not tiles
     btn('Show street map').click();expect(page.get_by_text('© OpenStreetMap contributors')).to_be_visible();page.wait_for_timeout(250);assert 0<len(tiles)<=24,tiles
     btn('Hide street map').click();expect(page.get_by_text('© OpenStreetMap contributors')).to_have_count(0)
+    # Drawing and coordinate import are geometry only, not audio stops.
+    field('Map action').select_option('route-point')
+    draw=page.get_by_role('group',name='Click map to place route point, or press Enter to place at map centre')
+    draw.click(position={'x':100,'y':100})
+    draw.click(position={'x':200,'y':150})
+    expect(page.locator('[data-route-point]')).to_have_count(2)
+    btn('Undo last route point').click()
+    expect(page.locator('[data-route-point]')).to_have_count(1)
+    page.get_by_text('Paste ordered route coordinates',exact=True).click()
+    field('Route points (latitude, longitude, one per line)').fill('12.9,77.6\n12.905,77.603\n12.91,77.61')
+    page.once('dialog',lambda d:d.accept());btn('Replace path from list').click()
+    expect(page.get_by_text('3 route points loaded.',exact=False)).to_be_visible()
+    expect(page.locator('[data-route-point]')).to_have_count(3)
+    expect(page.locator('[data-stop-marker]')).to_have_count(2)
+    assert page.evaluate('mutations.length')==0
+    page.once('dialog',lambda d:d.accept());btn('Restore saved path').click()
+    field('Map action').select_option('browse')
     gpx('<!DOCTYPE gpx><gpx/>');expect(page.get_by_role('alert')).to_contain_text('without DTDs')
     gpx('<gpx><trk><trkseg/><trkseg/></trk></gpx>');expect(page.get_by_role('alert')).to_contain_text('single continuous')
     gpx('<gpx><rte><rtept lat="12.9" lon="77.6"/><rtept lat="12.91" lon="77.61"/></rte></gpx>')

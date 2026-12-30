@@ -4,7 +4,7 @@ import {validateQuestState, questAttemptBody, stampSegments} from './quest-progr
 import './quest-panel.css'
 
 const networkMessage = 'Reconnect to refresh quests. Your walk and audio can continue offline.'
-const cacheKey=live=>live?.owner&&live.session?.id&&Number.isSafeInteger(live.sessionVersion)?'nob.quest.'+live.owner+'.'+live.session.id+'.'+live.sessionVersion:null
+const cacheKey=live=>live?.owner&&live.session?.id&&Number.isSafeInteger(live.sessionVersion)?'nob.quest.v2.'+live.owner+'.'+live.session.id+'.'+live.sessionVersion:null
 function cachedState(live,storage){try{const key=cacheKey(live);if(key&&storage){return validateQuestState(JSON.parse(storage.getItem(key)),live.session.id,live.sessionVersion,live.stops.map(s=>s.id))}}catch{}return null}
 function deadline(task, ms=15000) {
   const controller = new AbortController()
@@ -49,8 +49,7 @@ export function useQuestProgress({live,api,flush,isCurrent,online,sealed,storage
         const saved=confirmed.current
         const quest=saved?.quests.find(q=>q.id===id)
         if(!quest||saved.locked)throw new Error('Connect once to download these quests.')
-        const local=getPending?.()
-        const visited=quest.stop_visited||Boolean(local?.sessionId===live.session.id&&local.events.some(e=>e.stopId===quest.stop_id&&e.type==='arrived'))
+        const visited=quest.stop_visited
         const body=questAttemptBody({...quest,stop_visited:visited},live.sessionVersion,action,selected)
         const record=queueOffline(id,body)
         setPending(record.questAttempts)
@@ -119,7 +118,8 @@ export function useQuestProgress({live,api,flush,isCurrent,online,sealed,storage
 
 export function QuestStamp({data,slug,label}) {
   if(!data?.progress?.total)return null
-  const {progress,quests}=data
+  const {progress}=data
+  const quests=data.pieces??data.quests
   const revealed=new Set(progress.revealed_quest_ids)
   const segments=stampSegments(quests.length)
   return <div className="quest-stamp-wrap">
@@ -202,25 +202,26 @@ function QuestCard({quest,stop,disabled,onAttempt,onUpload,onReference,online}) 
   </article>
 }
 
-export default function QuestPanel({controller:q,live,walk,cur,online,finishing}) {
-  const [show,setShow]=useState(false)
+// Only the current checkpoint's unlocked prompts are ever rendered.
+export default function QuestPanel({controller:q,live,walk,cur,online,finishing,audioDone=true}) {
   if(!q.enabled)return null
-  // Existing walks with no quests keep the original audio experience.
-  if(q.data?.quests.length===0&&!q.error)return null
-  if(!q.data&&!q.error&&online)return null
-  const disabled=(!online&&!q.offlineEnabled)||Boolean(q.busy)||finishing||q.data?.locked||(online&&Boolean(q.error))
   const current=live.stops[cur]?.id
-  const ordered=q.data?[...q.data.quests.filter(x=>x.stop_id===current),...q.data.quests.filter(x=>x.stop_id!==current)]:[]
-  return <section className="quest-panel" aria-label="Walk quests">
+  const ordered=q.data?.quests.filter(x=>x.stop_id===current&&x.stop_visited)??[]
+  if(!audioDone&&!ordered.length)return null
+  if(!ordered.length&&!q.error){
+    if(audioDone&&online&&!q.data?.unlocked_stop_ids?.includes(current))return <section className="quest-panel" role="status">Checking this checkpoint for quests…</section>
+    if(audioDone&&!online)return <section className="quest-panel" role="status">Reconnect to unlock this checkpoint's quests.</section>
+    return null
+  }
+  const disabled=(!online&&!q.offlineEnabled)||Boolean(q.busy)||finishing||q.data?.locked||(online&&Boolean(q.error))
+  return <section className="quest-panel" aria-label="Checkpoint quests">
+    <h2>Checkpoint {cur+1} · Quests</h2>
     {q.data&&<QuestStamp data={q.data} slug={walk.neighbourhood}/>}
-    {!online&&<p className="quest-caption" role="status">{q.offlineEnabled&&q.data?'Offline · Answers are saved for verification on reconnect.':networkMessage}</p>}
-    {q.pending.length>0&&<p role="status" className="quest-caption">{q.pending.length} quest {q.pending.length===1?'attempt':'attempts'} waiting to sync</p>}
+    {!online&&<p className="quest-caption" role="status">{q.offlineEnabled&&ordered.length?'Offline · Answers are saved for verification on reconnect.':networkMessage}</p>}
     {q.error&&<p role="alert" className="quest-caption">{q.error}</p>}
-    {q.feedback&&<p role="status" className="quest-feedback">{q.feedback}</p>}
-    <div className="quest-actions">
-      {ordered.length>0&&<button className="btn-ghost" type="button" aria-expanded={show} onClick={()=>setShow(x=>!x)}>{show?'Hide quests':'View quests'}</button>}
-      <button type="button" className="quest-text-btn" disabled={!online||Boolean(q.busy)||finishing} onClick={q.refresh}>{q.busy?'Syncing…':'Refresh quests'}</button>
-    </div>
-    {show&&ordered.map(quest=><QuestCard key={quest.id} quest={{...quest,stop_visited:quest.stop_visited||(!online&&q.localVisited(quest.stop_id))}} stop={live.stops.find(s=>s.id===quest.stop_id)} disabled={disabled||q.pending.some(p=>p.questId===quest.id)} onAttempt={q.attempt} onUpload={q.uploadPhoto} onReference={q.loadReference} online={online}/>)}
+    {q.feedback&&ordered.length>0&&<p role="status" className="quest-feedback">{q.feedback}</p>}
+    {ordered.map(quest=><QuestCard key={quest.id} quest={quest} stop={live.stops[cur]} disabled={disabled||q.pending.some(p=>p.questId===quest.id)} onAttempt={q.attempt} onUpload={q.uploadPhoto} onReference={q.loadReference} online={online}/>)}
+    {q.pending.some(p=>ordered.some(q=>q.id===p.questId))&&<p role="status" className="quest-caption">Answer waiting to sync</p>}
+    {<button type="button" className="quest-text-btn" disabled={!online||Boolean(q.busy)||finishing} onClick={q.refresh}>Refresh quests</button>}
   </section>
 }

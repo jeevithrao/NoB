@@ -11,6 +11,16 @@ from tests.factories import make_tour
 from tests.helpers import arrive, auth, buy, complete_walk, signup, start_walk
 
 
+async def listen(client, token, sid, stops):
+    await arrive(client, token, sid, stops)
+    r = await client.post(f"/sessions/{sid}/events/batch", headers=auth(token), json={"events": [
+        {"client_event_id": str(uuid4()), "stop_id": str(stop), "event_type": kind,
+         "occurred_at": datetime.now(timezone.utc).isoformat()}
+        for stop in stops for kind in ("audio_started", "audio_finished")
+    ]})
+    assert r.status_code == 200, r.text
+
+
 async def setup_quests(client, *, free=True, kinds=("quiz", "observation")):
     tour = await make_tour(client, is_free=free, stops=len(kinds))
     quests = [
@@ -49,10 +59,16 @@ async def test_quest_flow_and_progress(client):
     assert initial.headers["cache-control"] == "private, no-store"
     assert "correct_option_index" not in initial.text
     assert initial.json()["progress"]["total"] == 2
-    assert not initial.json()["quests"][0]["stop_visited"]
+    assert initial.json()["quests"] == []
+    assert len(initial.json()["pieces"]) == 2
     before = await attempt(client, user, sid, quiz, action="complete", choice_index=1)
-    assert before.status_code == 409 and before.json()["error"]["code"] == "STOP_NOT_VISITED"
+    assert before.status_code == 409 and before.json()["error"]["code"] == "CHECKPOINT_LOCKED"
     await arrive(client, user["access_token"], sid, [quiz.stop_id])
+    assert (await client.get(endpoint(sid), headers=headers)).json()["quests"] == []
+    assert (await attempt(client, user, sid, quiz, action="skip")).status_code == 409
+    await listen(client, user["access_token"], sid, [quiz.stop_id])
+    unlocked = (await client.get(endpoint(sid), headers=headers)).json()
+    assert [q["id"] for q in unlocked["quests"]] == [str(quiz.id)]
     wrong = await attempt(client, user, sid, quiz, action="complete", choice_index=0)
     assert wrong.status_code == 200 and wrong.json()["outcome"] == "incorrect"
     assert wrong.json()["progress"]["completed"] == 0
@@ -63,10 +79,11 @@ async def test_quest_flow_and_progress(client):
     assert correct.json()["progress"]["revealed_quest_ids"] == [str(quiz.id)]
     retry = await attempt(client, user, sid, quiz, action="skip")
     assert retry.json()["outcome"] == "completed"
+    assert (await attempt(client, user, sid, obs, action="skip")).status_code == 409
+    await listen(client, user["access_token"], sid, [obs.stop_id])
     skipped = await attempt(client, user, sid, obs, action="skip")
     assert skipped.json()["progress"]["skipped"] == 1
     assert not skipped.json()["progress"]["stamp_unlocked"]
-    await arrive(client, user["access_token"], sid, [obs.stop_id])
     final = await attempt(client, user, sid, obs, action="complete", acknowledged=True)
     assert final.json()["progress"] == {
         "total": 2, "completed": 2, "skipped": 0,
@@ -95,7 +112,7 @@ async def test_quest_access_and_version(client):
         tour.quest_definitions = [quiz.model_dump(mode="json") | {"correct_option_index": 0}]
         tour.content_version = 2
         await db.commit()
-    await arrive(client, user["access_token"], sid, [quiz.stop_id])
+    await listen(client, user["access_token"], sid, [quiz.stop_id])
     assert (await attempt(client, user, sid, quiz, action="complete", choice_index=1)).json()["outcome"] == "completed"
     await complete_walk(client, user["access_token"], sid)
     closed = await attempt(client, user, sid, obs, action="skip")
@@ -104,7 +121,7 @@ async def test_quest_access_and_version(client):
 
 async def test_concurrent_attempts_never_duplicate_or_downgrade(client):
     _, user, sid, (quiz,), _ = await setup_quests(client, kinds=("quiz",))
-    await arrive(client, user["access_token"], sid, [quiz.stop_id])
+    await listen(client, user["access_token"], sid, [quiz.stop_id])
     results = await asyncio.gather(
         attempt(client, user, sid, quiz, action="skip"),
         *[attempt(client, user, sid, quiz, action="complete", choice_index=1) for _ in range(4)],
@@ -118,7 +135,7 @@ async def test_concurrent_attempts_never_duplicate_or_downgrade(client):
 
 async def test_photo_is_fail_closed_and_legacy_unversioned(client):
     t, user, sid, (photo,), _ = await setup_quests(client, kinds=("historical_photo",))
-    await arrive(client, user["access_token"], sid, [photo.stop_id])
+    await listen(client, user["access_token"], sid, [photo.stop_id])
     view = (await client.get(endpoint(sid), headers=auth(user["access_token"]))).json()
     assert not view["quests"][0]["completion_supported"]
     rejected = await attempt(client, user, sid, photo, action="complete", acknowledged=True)

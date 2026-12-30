@@ -28,19 +28,27 @@ export function validateQuestState(data, sessionId, version, stopIds) {
       choices:q.choices.slice(), outcome:q.outcome, stop_visited:q.stop_visited,
       completion_supported:q.completion_supported,photo_saved:q.photo_saved===true,historical_reference:ref===null?null:Object.fromEntries(['image_id','title','era','credit','source_url','rights','rights_note'].map(k=>[k,ref[k]]))}
   })
-  const revealed = quests.filter(q => q.outcome === 'completed').map(q => q.id)
-  const skipped = quests.filter(q => q.outcome === 'skipped').length
+  // The API sends only unlocked prompts. The ordered piece manifest contains
+  // identifiers/outcomes, never future questions. Old offline caches are accepted.
+  const pieces = data.pieces ?? quests.map(q=>({id:q.id,outcome:q.outcome}))
+  if (!Array.isArray(pieces)||pieces.length>100||pieces.some(q=>!q||typeof q.id!=='string'||!q.id||!outcomes.has(q.outcome))||new Set(pieces.map(q=>q.id)).size!==pieces.length) fail()
+  const pieceMap = new Map(pieces.map(q=>[q.id,q.outcome]))
+  if(quests.some(q=>!pieceMap.has(q.id)||pieceMap.get(q.id)!==q.outcome))fail()
+  const unlockedStops=data.unlocked_stop_ids??quests.filter(q=>q.stop_visited).map(q=>q.stop_id)
+  if(!Array.isArray(unlockedStops)||unlockedStops.some(id=>!stops.has(id)))fail()
+  const revealed = pieces.filter(q => q.outcome === 'completed').map(q => q.id)
+  const skipped = pieces.filter(q => q.outcome === 'skipped').length
   const p = data.progress
-  const unlocked = quests.length > 0 && revealed.length === quests.length
-  if (!p || p.total !== quests.length || p.completed !== revealed.length || p.skipped !== skipped ||
+  const unlocked = pieces.length > 0 && revealed.length === pieces.length
+  if (!p || p.total !== pieces.length || p.completed !== revealed.length || p.skipped !== skipped ||
       p.stamp_unlocked !== unlocked || !Array.isArray(p.revealed_quest_ids) ||
       JSON.stringify(p.revealed_quest_ids) !== JSON.stringify(revealed)) fail()
-  return {session_id:sessionId,content_version:version,locked:data.locked,quests,
-    progress:{total:quests.length,completed:revealed.length,skipped,revealed_quest_ids:revealed,stamp_unlocked:unlocked}}
+  return {session_id:sessionId,content_version:version,locked:data.locked,quests,pieces,unlocked_stop_ids:[...new Set(unlockedStops)],
+    progress:{total:pieces.length,completed:revealed.length,skipped,revealed_quest_ids:revealed,stamp_unlocked:unlocked}}
 }
 export function questAttemptBody(quest, version, action, selected) {
   if (!Number.isSafeInteger(version) || version < 1 || !quest || quest.outcome === 'completed') fail()
-  if (action === 'skip' && quest.outcome === null) return {content_version:version,action:'skip'}
+  if (action === 'skip' && quest.outcome === null && quest.stop_visited) return {content_version:version,action:'skip'}
   if (action !== 'complete' || !quest.stop_visited || !quest.completion_supported) fail()
   if (quest.kind === 'quiz') {
     if (!Number.isInteger(selected) || selected < 0 || selected >= quest.choices.length) fail()

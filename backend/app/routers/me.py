@@ -42,6 +42,7 @@ from app.schemas.me import (
 )
 from app.schemas.user import UserOut
 from app.schemas.quest import QuestAchievement, QuestAchievementPage, QuestPhotoItem
+from app.services.party_quests import slots_by_session
 from app.services.quest_archive import archive_stamp, outcomes_by_session
 from app.routers.quests import _lock_photo_owner
 from app.services.consent import record_current_consent
@@ -261,11 +262,12 @@ async def my_quest_achievements(
                              .limit(limit + 1))).all()
     page = rows[:limit]
     outcomes = await outcomes_by_session(db, [r.session_id for r in page])
+    slots = await slots_by_session(db, [r.session_id for r in page])
     items = [QuestAchievement(
         session_id=r.session_id, tour_id=r.tour_id, tour_name=r.tour_name, completed_at=r.completed_at,
         neighbourhood_name=r.neighbourhood_name, neighbourhood_slug=r.neighbourhood_slug,
         distance_km=r.distance_km, duration_min=r.duration_min,
-        quest_stamp=archive_stamp(r.quest_definitions, outcomes.get(r.session_id, {})),
+        quest_stamp=archive_stamp(r.quest_definitions, outcomes.get(r.session_id, {}), slots.get(r.session_id)),
     ) for r in page]
     return QuestAchievementPage(items=items, next_cursor=page[-1].session_id if len(rows) > limit else None)
 
@@ -402,3 +404,4 @@ async def delete_my_account(
     current_user.notifications_enabled = False
     current_user.deleted_at = datetime.now(timezone.utc)
     await db.commit()
+

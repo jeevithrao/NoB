@@ -45,6 +45,9 @@ fi
 pids+=("$!")
 wait_http http://localhost:5173/ "${pids[-1]}"
 export NOB_URL=http://localhost:5173
+if [[ $mode == prototype ]]; then
+  python frontend/e2e/splash_animation.py
+fi
 python frontend/e2e/ux_polish.py | tee "ci-logs/$mode-regression.log"
 
 if [[ $mode == live ]]; then

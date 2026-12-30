@@ -19,7 +19,7 @@ if(new URLSearchParams(location.search).get('historical')==='1'){
 window.fixture={writes:0,flushes:0,valid:true,visit:()=>appendOutbox(localStorage,owner,identity,[{id:'arrive2',stopId:'s2',type:'arrived',at:new Date()}])}
 const progress=()=>{const revealed=definitions.filter(q=>q.outcome==='completed').map(q=>q.id);return {total:2,completed:revealed.length,skipped:definitions.filter(q=>q.outcome==='skipped').length,revealed_quest_ids:revealed,stamp_unlocked:revealed.length===2}}
 const api={sessions:{
-  quests:async()=>({session_id:'session',content_version:window.fixture.valid?3:4,locked:false,quests:structuredClone(definitions),progress:progress()}),
+  quests:async()=>({session_id:'session',content_version:window.fixture.valid?3:4,locked:false,quests:structuredClone(definitions.filter(q=>q.stop_visited)),pieces:definitions.map(q=>({id:q.id,outcome:q.outcome})),unlocked_stop_ids:definitions.filter(q=>q.stop_visited).map(q=>q.stop_id),progress:progress()}),
   questReference:async(sid,id)=>{
     if(sid!=='session'||id!=='q1')throw Error('Invalid reference request')
     const canvas=document.createElement('canvas');canvas.width=20;canvas.height=20
@@ -46,12 +46,14 @@ const api={sessions:{
 function Test(){
   const [online,setOnline]=useState(true)
   const [finish,setFinish]=useState(false)
+  const [cur,setCur]=useState(0)
   const sealed=useRef(false)
   const controller=useQuestProgress({live,api,flush:async()=>{window.fixture.flushes++;return drainOutbox({storage:localStorage,owner,isCurrent:()=>true,send:async(_,batch)=>{definitions[1].stop_visited=true;return {accepted:batch.length,duplicate:0,session:{id:'session',tour_id:'tour',content_version:3,completed:false}}},attempt:api.sessions.attemptQuest})},isCurrent:()=>true,online,sealed,storage:localStorage,getPending:()=>readOutbox(localStorage,owner),queueOffline:(id,body)=>appendQuestAttempt(localStorage,owner,identity,id,body,'queued-'+id)})
-  useEffect(()=>{if(online)controller.refresh()},[online])
+  useEffect(()=>{if(online)controller.refresh()},[online,cur])
   return <><button type="button" onClick={()=>setOnline(x=>!x)}>Toggle network</button>
+    <button type="button" onClick={()=>{window.fixture.visit();setCur(1)}}>Next fixture checkpoint</button>
     <button type="button" onClick={()=>{sealed.current=true;setFinish(true)}}>Finish fixture</button>
-    {finish?<><QuestStamp data={controller.confirmed.current} slug={walk.neighbourhood}/><AchievementPostcard summary={{completed:true,tour_name:walk.t,distance_km:1.2,duration_min:45,quest_stamp:controller.confirmed.current}} walk={walk}/></>:<QuestPanel controller={controller} live={live} walk={walk} cur={0} online={online} finishing={finish}/>}</>
+    {finish?<><QuestStamp data={controller.confirmed.current} slug={walk.neighbourhood}/><AchievementPostcard summary={{completed:true,tour_name:walk.t,distance_km:1.2,duration_min:45,quest_stamp:controller.confirmed.current}} walk={walk}/></>:<QuestPanel controller={controller} live={live} walk={walk} cur={cur} online={online} finishing={finish}/>}</>
 }
 const archive=Array.from({length:13},(_,i)=>({
   session_id:'archive-'+i,tour_id:'tour-'+i,tour_name:i===0?'Unlocked historic walk':'Partial walk '+i,
