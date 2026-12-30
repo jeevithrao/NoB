@@ -1,5 +1,6 @@
 {
   "expo": {
+    "experiments": { "onDemandFilesystem": false },
     "name": "Neighbourhoods of Bangalore",
     "slug": "nob-mobile",
     "scheme": "nob",

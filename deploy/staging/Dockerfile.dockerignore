@@ -1,5 +1,7 @@
 **
 !frontend/
+!shared/
+!shared/geo.ts
 !frontend/package.json
 !frontend/package-lock.json
 !frontend/index.html

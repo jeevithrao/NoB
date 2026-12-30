@@ -283,5 +283,10 @@ export function createApi({ baseUrl = 'http://localhost:8000', storage, fetchImp
 export const formatPrice = paise => (paise <= 0 ? 'Free' : '₹' + (paise % 100 ? (paise / 100).toFixed(2) : paise / 100))
 export const formatDistance = km => (km == null ? '' : `${km} km`)
 export const formatDuration = min => (min == null ? '' : `${min} min`)
-export const metaLine = t => [t.distance_km != null && `${t.distance_km}km`, t.duration_min != null && `${t.duration_min} min`].filter(Boolean).join(' · ')
-export const starString = (n, outOf = 5) => '★'.repeat(Math.round(n || 0)) + '☆'.repeat(outOf - Math.round(n || 0))
+export const metaLine = t => [formatDistance(t.distance_km), formatDuration(t.duration_min)].filter(Boolean).join(' · ')
+export const starString = (n, outOf = 5) => {
+  const total = Number.isInteger(outOf) && outOf >= 0 && outOf <= 100 ? outOf : 5
+  const rounded = Math.round(Number(n) || 0)
+  const count = Math.min(total, Math.max(0, rounded))
+  return '★'.repeat(count) + '☆'.repeat(total - count)
+}

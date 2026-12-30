@@ -12,6 +12,7 @@ import AchievementPostcard from './AchievementPostcard.jsx'
 import MyQuestPhotos from './MyQuestPhotos.jsx'
 import QuestPassport from './QuestPassport.jsx'
 import { afterSplash, afterIntro } from './entry-flow.js'
+import { distanceMeters } from '../../shared/geo.ts'
 import { purchaseLabel, walkEntryAction } from './walk-entry.js'
 import 'leaflet/dist/leaflet.css'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
@@ -1487,12 +1488,8 @@ function Notifications({ go }) {
 }
 
 /* ───────── ACTIVE WALK ───────── */
-const rad = d => (d * Math.PI) / 180
-const metres = ([a, b], [c, d]) => {
-  const h = Math.sin(rad(c - a) / 2) ** 2 + Math.cos(rad(a)) * Math.cos(rad(c)) * Math.sin(rad(d - b) / 2) ** 2
-  return 2 * 6371000 * Math.asin(Math.sqrt(h))
-}
-const fmtDist = m => (m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(1)} km`)
+const metres = ([a, b], [c, d]) => distanceMeters(a, b, c, d)
+const fmtDist = m => !Number.isFinite(m) ? 'unknown distance' : (m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(1)} km`)
 const SPEEDS = [1, 1.25, 1.5, 0.75]
 const STORY_SECS = 220   // PLACEHOLDER: every stop's audio is 3:40 until real audio files exist
 
@@ -1890,7 +1887,8 @@ function StartGate({ walk: w, stop, onStart, go }) {
   const [err, setErr] = useState('')
   const [roadM, setRoadM] = useState(null)
   const need = Math.max(stop.radius || 30, 20)
-  const dist = user ? metres(user, stop.coords) : null
+  const measured = user ? metres(user, stop.coords) : NaN
+  const dist = Number.isFinite(measured) ? measured : null
   const arrived = dist != null && dist <= need + Math.min(acc || 0, 25)
 
   useEffect(() => {
@@ -1956,6 +1954,7 @@ function StartGate({ walk: w, stop, onStart, go }) {
             {arrived ? 'You are at the start. Put your headphones in and begin when you are ready.'
               : loc === 'pending' ? 'Finding your location…'
               : manual ? (loc === 'denied' ? 'Location is off, so we cannot see where you are.' : 'We cannot get your location right now.')
+              : away == null ? 'Distance unavailable. Check your location and the starting pin.'
               : `${fmtDist(away)} away · about ${mins} min on foot${roadM == null ? ' (straight line)' : ''}`}
           </div>
           {err && <div className="pay-error" role="alert" style={{ margin: '8px 0 0' }}><span>{err}</span></div>}

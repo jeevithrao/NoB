@@ -84,7 +84,7 @@ export function ActiveWalkScreen({ route, navigation }: Props) {
       parseFloat(nextStop.lat),
       parseFloat(nextStop.lng)
     );
-    setNearestDistance(distance);
+    setNearestDistance(Number.isFinite(distance) ? distance : null);
 
     if (distance <= nextStop.trigger_radius_m) {
       await handleArrivedAtStop(downloaded, nextStop);

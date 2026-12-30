@@ -152,7 +152,7 @@ export function WalkPage() {
           parseFloat(nextStop.lat),
           parseFloat(nextStop.lng)
         );
-        setDistanceToNext(distance);
+        setDistanceToNext(Number.isFinite(distance) ? distance : null);
 
         if (distance <= nextStop.trigger_radius_m) {
           handleArrivedAtStop(nextStop);

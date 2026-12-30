@@ -13,7 +13,7 @@ Local dev flags: `MOCK_PAYMENTS=true`, `EXPOSE_DEV_OTP=true`, `ALLOWED_ORIGINS=h
 Docs UI: http://localhost:8000/docs
 
 ## 2. Point the frontend at it
-In `nob-react/`: copy `docs/frontend-kit/api.js` to `src/api.js`, add `.env` with `VITE_API_URL=http://localhost:8000`, then run `npm run dev` (port 5173). Replace `data.js` reads with `api.*` calls using the table in `docs/frontend-kit/README.md`.
+In `nob-react/`: copy `frontend/src/api.js` to `src/api.js` (the docs kit re-exports it), add `.env` with `VITE_API_URL=http://localhost:8000`, then run `npm run dev` (port 5173). Replace `data.js` reads with `api.*` calls using the table in `docs/frontend-kit/README.md`.
 
 ## 3. Check both sides agree
 `node docs/frontend-kit/smoke.mjs` (full journey) and `python backend/scripts/smoke_e2e.py`.
