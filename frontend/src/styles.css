@@ -2318,9 +2318,21 @@ button.toggle::before { content: ''; position: absolute; inset: -12px -4px; }   
 
 
 /* Supplied Footnotes intro animation, with an accessible static fallback. */
-.intro-clip-wrap { position:relative; width:min(96%,368px); aspect-ratio:1; display:grid; place-items:center; }
-.intro-clip-wrap .intro-static { position:absolute; inset:auto; width:80%; z-index:0; }
-.intro-clip { width:100%; height:100%; object-fit:contain; position:relative; z-index:1; border-radius:16px; }
-.intro-clip[hidden] { display:none; }
-@media(prefers-reduced-motion:reduce) { .intro-clip { display:none; } }
+/* A single local wordmark, animated in independently clipped layers. No video
+   decoding, loop, blank final frame or network dependency. */
+.brand-intro { position: relative; width:min(96%,368px); aspect-ratio:1774/886; margin-bottom:28px; }
+.brand-intro-layer,.brand-intro-final { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+.brand-intro-layer { opacity:0; animation-timing-function:cubic-bezier(.22,.72,.25,1); animation-fill-mode:both; }
+.brand-intro-initial { animation-name:brand-initial; animation-duration:.65s; animation-delay:.08s; }
+.brand-intro-left-step { clip-path:inset(0 71.5% 31% 14.7%); animation-name:brand-step; animation-duration:.62s; animation-delay:.48s; transform-origin:22% 50%; }
+.brand-intro-right-step { clip-path:inset(0 60% 31% 28.5%); animation-name:brand-step; animation-duration:.62s; animation-delay:.82s; transform-origin:34% 50%; }
+.brand-intro-letters { animation-name:brand-letters; animation-duration:.95s; animation-delay:1.08s; }
+.brand-intro-subtitle { clip-path:inset(69% 0 0 0); animation-name:brand-subtitle; animation-duration:.58s; animation-delay:1.8s; }
+.brand-intro-final { opacity:0; animation:brand-complete .22s linear 2.48s both; }
+@keyframes brand-initial { from { opacity:0; clip-path:inset(0 100% 31% 0); } to { opacity:1; clip-path:inset(0 85.3% 31% 0); } }
+@keyframes brand-step { 0% { opacity:0; transform:translateY(-8%) scale(1.12) rotate(-4deg); } 65% { opacity:1; transform:translateY(1%) scale(.98); } 100% { opacity:1; transform:none; } }
+@keyframes brand-letters { from { opacity:.4; clip-path:inset(0 60% 31% 40%); } to { opacity:1; clip-path:inset(0 0 31% 40%); } }
+@keyframes brand-subtitle { from { opacity:0; transform:translateY(4%); } to { opacity:1; transform:none; } }
+@keyframes brand-complete { from { opacity:0; } to { opacity:1; } }
+@media(prefers-reduced-motion:reduce) { .brand-intro-layer { display:none; animation:none; } .brand-intro-final { opacity:1; animation:none; } }
 .checkpoint-arrival { padding:12px 0; font-size:14px; }

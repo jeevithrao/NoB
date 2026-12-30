@@ -234,7 +234,7 @@ function Splash({ ready, onContinue }) {
     let frame2
     const frame1 = requestAnimationFrame(() => { frame2 = requestAnimationFrame(() => setStarted(true)) })
     const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const timer = setTimeout(() => setElapsed(true), reduced ? 250 : 5300)
+    const timer = setTimeout(() => setElapsed(true), reduced ? 250 : 3200)
     return () => { cancelAnimationFrame(frame1); cancelAnimationFrame(frame2); clearTimeout(timer) }
   }, [cycle])
   useEffect(() => {
@@ -247,13 +247,16 @@ function Splash({ ready, onContinue }) {
     <Phone caption="Welcome">
       <div className="screen">
         <div className="ob-splash">
-          <div className="intro-clip-wrap">
-            <video key={cycle} className="intro-clip" src={`${import.meta.env.BASE_URL}brand/footnotes-intro.mp4`} autoPlay muted playsInline preload="auto" aria-hidden="true" onError={e=>e.currentTarget.hidden=true}/>
-            <BrandLogo className="splash-wordmark intro-static" />
+          <div className="brand-intro" key={cycle} role="img" aria-label="Footnotes of Bangalore">
+            {['initial', 'left-step', 'right-step', 'letters', 'subtitle'].map(part =>
+              <img key={part} className={`brand-intro-layer brand-intro-${part}`}
+                src={`${import.meta.env.BASE_URL}brand/footnotes-wordmark.png`} alt="" width="1774" height="886" aria-hidden="true" />
+            )}
+            <img className="brand-intro-final" src={`${import.meta.env.BASE_URL}brand/footnotes-wordmark.png`} alt="" width="1774" height="886" aria-hidden="true" />
           </div>
           <div className="ob-loadbar-wrap" aria-hidden="true">
             <div className="ob-loadbar-track">
-              <div className="ob-loadbar-fill" style={{ width: progress + '%', transition: started ? 'width 2.2s cubic-bezier(.3,.1,.2,1)' : 'none' }} />
+              <div className="ob-loadbar-fill" style={{ width: progress + '%', transition: started ? 'width 2.5s cubic-bezier(.3,.1,.2,1)' : 'none' }} />
             </div>
           </div>
           {!ready && <span className="sr-only" role="status">Loading walks…</span>}

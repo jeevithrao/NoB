@@ -241,22 +241,78 @@ export function routeMapPoints(rows) {
     }catch{return []}
   })
 }
+// Import candidate checkpoints separately from the actual walking polyline.
+function checkpoint(name,lat,lng,index) {
+  const form = stopFields({name: String(name||'').trim() || 'Checkpoint '+index, lat:String(lat??'').trim(), lng:String(lng??'').trim()})
+  const body = validateStop(form)
+  return {name:body.name,lat:body.lat,lng:body.lng}
+}
+function checkpointCsv(line) {
+  if (!line.includes('"')) return line.split(',')
+  const fields=[];let value='', quoted=false
+  for(let i=0;i<line.length;i++){
+    const c=line[i]
+    if(c==='"'){if(quoted&&line[i+1]==='"'){value+='"';i++}else quoted=!quoted}
+    else if(c===','&&!quoted){fields.push(value);value=''}
+    else value+=c
+  }
+  if(quoted)throw Error('Unclosed CSV quote.')
+  fields.push(value);return fields
+}
+export function parseCheckpointList(source) {
+  if(typeof source!=='string'||source.length>200000)throw Error('Paste at most 200 KB of checkpoint data.')
+  const lines=source.replace(/^\uFEFF/,'').split(/\r?\n/).map((text,i)=>({text:text.trim(),line:i+1})).filter(x=>x.text)
+  if(lines.length&&/^name\s*[,\t]\s*lat(?:itude)?\s*[,\t]\s*(?:lng|lon|longitude)$/i.test(lines[0].text))lines.shift()
+  if(!lines.length||lines.length>200)throw Error('Import 1–200 checkpoints at a time.')
+  return lines.map(({text,line},i)=>{
+    try{
+      // Also accept the field-notes format: "2. 12.942026/77.569701 - Water tank".
+      const noteText=text.replace(/^\d+\.\s*/,'')
+      const notes=[...noteText.matchAll(/(-?\d+(?:\.\d+)?)\s*\/\s*(-?\d+(?:\.\d+)?)/g)]
+      if(notes.length>1)throw Error('Enter one coordinate pair per line.')
+      if(notes.length===1){
+        const note=notes[0],label=(noteText.slice(0,note.index)+' '+noteText.slice(note.index+note[0].length)).trim().replace(/^[-–: ]+|[-–: ]+$/g,'').trim()
+        return checkpoint(label,note[1],note[2],i+1)
+      }
+      const fields=text.includes('\t')?text.split('\t'):checkpointCsv(text)
+      if(fields.length!==3)throw Error('Use name, latitude, longitude (CSV or tab-separated).')
+      return checkpoint(fields[0],fields[1],fields[2],i+1)
+    }catch(ex){throw Error('Line '+line+': '+ex.message)}
+  })
+}
+export function parseGpxWaypoints(source) {
+  if(typeof source!=='string'||source.length>5*1024*1024||/<!\s*(?:DOCTYPE|ENTITY)/i.test(source))throw Error('GPX must be plain XML without DTDs or entities (max 5 MB).')
+  const xml=new DOMParser().parseFromString(source,'application/xml'),root=xml.documentElement
+  if(root.localName!=='gpx'||xml.getElementsByTagName('parsererror').length)throw Error('Invalid GPX XML.')
+  const nodes=Array.from(root.children).filter(n=>n.localName==='wpt')
+  if(!nodes.length)throw Error('No explicit GPX waypoints found. Track and route points are geometry, not checkpoints.')
+  if(nodes.length>200)throw Error('At most 200 checkpoint waypoints are supported.')
+  return nodes.map((node,i)=>checkpoint(Array.from(node.children).find(n=>n.localName==='name')?.textContent,node.getAttribute('lat'),node.getAttribute('lon'),i+1))
+}
+export function applyCheckpoint(row,point,name) {
+  const candidate=checkpoint(name||row.form.name,point[1].toFixed(7),point[0].toFixed(7),1)
+  row.form.name=candidate.name;row.form.lat=String(candidate.lat);row.form.lng=String(candidate.lng);row.locationInput=''
+  return row
+}
 // Web Mercator fit, only one visible viewport; no offline prefetch or API requests.
-export function mapViewport(points,width=800,height=400) {
-  if(!points.length||points.some(p=>!p.every(Number.isFinite)||Math.abs(p[1])>85.05112878))return null
+export function mapViewport(points,width=800,height=400,view=null) {
+  if((!points.length&&!view)||points.some(p=>!p.every(Number.isFinite)||Math.abs(p[1])>85.05112878))return null
+  if(view&&(!Array.isArray(view.center)||view.center.length!==2||!view.center.every(Number.isFinite)||Math.abs(view.center[0])>180||Math.abs(view.center[1])>85.05112878||!Number.isInteger(view.z)))return null
   const world=([lng,lat])=>[(lng+180)/360,(1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2]
   const xy=points.map(world), minX=Math.min(...xy.map(p=>p[0])),maxX=Math.max(...xy.map(p=>p[0])),minY=Math.min(...xy.map(p=>p[1])),maxY=Math.max(...xy.map(p=>p[1]))
   let z=19
   while(z>0&&((maxX-minX)*256*2**z>width-88||(maxY-minY)*256*2**z>height-88))z--
-  const scale=256*2**z, cx=(minX+maxX)/2*scale,cy=(minY+maxY)/2*scale
+  if(view)z=Math.max(3,Math.min(19,view.z))
+  const scale=256*2**z, center= view?world(view.center):[(minX+maxX)/2,(minY+maxY)/2], cx=center[0]*scale,cy=center[1]*scale
   const left=cx-width/2,top=cy-height/2
   const project=p=>{const [x,y]=world(p);return [x*scale-left,y*scale-top]}
+  const unproject=(x,y)=>{const lng=((x+left)/scale)*360-180,lat=Math.atan(Math.sinh(Math.PI*(1-2*(y+top)/scale)))*180/Math.PI;return [Math.max(-180,Math.min(180,lng)),Math.max(-85.05112878,Math.min(85.05112878,lat))]}
   const tiles=[]
   const limit=2**z
   for(let y=Math.floor(top/256);y<=Math.floor((top+height-1)/256);y++)for(let x=Math.floor(left/256);x<=Math.floor((left+width-1)/256);x++){
     if(y>=0&&y<limit)tiles.push({z,x:((x%limit)+limit)%limit,y,left:x*256-left,top:y*256-top})
   }
-  return {project,tiles,z,width,height}
+  return {project,unproject,center:unproject(width/2,height/2),tiles,z,width,height}
 }
 
 export const QUEST_KINDS = [
