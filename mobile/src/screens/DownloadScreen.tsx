@@ -48,7 +48,8 @@ export function DownloadScreen({ route, navigation }: Props) {
         }
       }
 
-      const pkg = await toursApi.getPackage(tourId);
+      if (!deviceId) throw new Error('Device is not ready. Try again.');
+      const pkg = await toursApi.getPackage(tourId, deviceId);
       const audioLocalPaths: Record<string, string> = {};
       const tourDir = new Directory(Paths.document, 'tours', tourId);
       tourDir.create({ intermediates: true, idempotent: true });

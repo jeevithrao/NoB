@@ -68,6 +68,7 @@ interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
   body?: unknown;
   auth?: boolean; // defaults to true
+  headers?: Record<string, string>;
   _isRetry?: boolean; // internal — prevents infinite refresh loops
 }
 
@@ -84,10 +85,12 @@ interface RequestOptions {
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, auth = true, _isRetry = false } = options;
 
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers = new Headers(options.headers);
+  headers.set('Content-Type', 'application/json');
+  headers.delete('Authorization');
   if (auth) {
     const token = getAccessToken();
-    if (token) headers.Authorization = `Bearer ${token}`;
+    if (token) headers.set('Authorization', `Bearer ${token}`);
   }
 
   const response = await fetch(`${API_BASE_URL}${path}`, {

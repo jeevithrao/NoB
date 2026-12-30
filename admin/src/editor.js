@@ -267,7 +267,7 @@ export function parseCheckpointList(source) {
   return lines.map(({text,line},i)=>{
     try{
       // Also accept the field-notes format: "2. 12.942026/77.569701 - Water tank".
-      const noteText=text.replace(/^\d+\.\s*/,'')
+      const noteText=text.replace(/^\d+\.\s+/,'')
       const notes=[...noteText.matchAll(/(-?\d+(?:\.\d+)?)\s*\/\s*(-?\d+(?:\.\d+)?)/g)]
       if(notes.length>1)throw Error('Enter one coordinate pair per line.')
       if(notes.length===1){
@@ -279,6 +279,25 @@ export function parseCheckpointList(source) {
       return checkpoint(fields[0],fields[1],fields[2],i+1)
     }catch(ex){throw Error('Line '+line+': '+ex.message)}
   })
+}
+// Route vertices are ordered geometry only, never checkpoint records.
+export function parseRoutePointList(source) {
+  if(typeof source!=='string'||source.length>500000)throw Error('Paste at most 500 KB of route coordinates.')
+  const lines=source.replace(/^\uFEFF/,'').split(/\r?\n/).map((text,i)=>({text:text.trim(),line:i+1})).filter(x=>x.text)
+  if(lines.length&&/^(?:name\s*[,\t]\s*)?lat(?:itude)?\s*[,\t]\s*(?:lng|lon|longitude)$/i.test(lines[0].text))lines.shift()
+  if(lines.length<2||lines.length>5000)throw Error('Enter 2–5000 route points in walking order.')
+  const points=lines.map(({text,line})=>{
+    try{
+      const noteText=text.replace(/^\d+\.\s+/,'')
+      const notes=[...noteText.matchAll(/(-?\d+(?:\.\d+)?)\s*\/\s*(-?\d+(?:\.\d+)?)/g)]
+      if(notes.length>1)throw Error('Enter only one latitude/longitude pair per line.')
+      if(notes.length===1)return routePoint(notes[0][2],notes[0][1])
+      const fields=noteText.includes('\t')?noteText.split('\t'):checkpointCsv(noteText)
+      if(fields.length!==2&&fields.length!==3)throw Error('Use latitude, longitude or name, latitude, longitude.')
+      return routePoint(fields.at(-1),fields.at(-2))
+    }catch(ex){throw Error('Line '+line+': '+ex.message)}
+  })
+  return validateRoute(points).coordinates
 }
 export function parseGpxWaypoints(source) {
   if(typeof source!=='string'||source.length>5*1024*1024||/<!\s*(?:DOCTYPE|ENTITY)/i.test(source))throw Error('GPX must be plain XML without DTDs or entities (max 5 MB).')

@@ -11,22 +11,37 @@ export async function getDownloadedTour(tourId: string): Promise<DownloadedTour 
   return raw ? JSON.parse(raw) : null;
 }
 
-/** Session events are queued here first — written locally the instant they
- * happen so a GPS trigger during the walk never depends on network
- * availability — then flushed to the backend opportunistically. */
-export async function queueSessionEvent(sessionId: string, event: SessionEventIn): Promise<void> {
-  const key = STORAGE_KEYS.PENDING_EVENTS_PREFIX + sessionId;
-  const raw = await AsyncStorage.getItem(key);
-  const queue: SessionEventIn[] = raw ? JSON.parse(raw) : [];
-  queue.push(event);
-  await AsyncStorage.setItem(key, JSON.stringify(queue));
+/** Serialize AsyncStorage read/modify/write operations for each session. */
+const tails = new Map<string, Promise<unknown>>();
+function serialized<T>(sessionId: string, task: () => Promise<T>): Promise<T> {
+  const prior = tails.get(sessionId) || Promise.resolve();
+  const next = prior.catch(() => {}).then(task);
+  tails.set(sessionId, next);
+  void next.finally(() => {
+    if (tails.get(sessionId) === next) tails.delete(sessionId);
+  }).catch(() => {});
+  return next;
 }
-
-export async function getQueuedEvents(sessionId: string): Promise<SessionEventIn[]> {
-  const raw = await AsyncStorage.getItem(STORAGE_KEYS.PENDING_EVENTS_PREFIX + sessionId);
+const eventKey = (sessionId: string) => STORAGE_KEYS.PENDING_EVENTS_PREFIX + sessionId;
+async function readEvents(sessionId: string): Promise<SessionEventIn[]> {
+  const raw = await AsyncStorage.getItem(eventKey(sessionId));
   return raw ? JSON.parse(raw) : [];
 }
 
-export async function clearQueuedEvents(sessionId: string): Promise<void> {
-  await AsyncStorage.removeItem(STORAGE_KEYS.PENDING_EVENTS_PREFIX + sessionId);
+export function queueSessionEvent(sessionId: string, event: SessionEventIn): Promise<void> {
+  return serialized(sessionId, async () => {
+    const queue = await readEvents(sessionId);
+    queue.push(event);
+    await AsyncStorage.setItem(eventKey(sessionId), JSON.stringify(queue));
+  });
+}
+export function getQueuedEvents(sessionId: string): Promise<SessionEventIn[]> {
+  return serialized(sessionId, () => readEvents(sessionId));
+}
+export function acknowledgeQueuedEvents(sessionId: string, ids: string[]): Promise<void> {
+  return serialized(sessionId, async () => {
+    const acknowledged = new Set(ids);
+    const queued = (await readEvents(sessionId)).filter(e => !acknowledged.has(e.client_event_id));
+    await AsyncStorage.setItem(eventKey(sessionId), JSON.stringify(queued));
+  });
 }

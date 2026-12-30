@@ -42,8 +42,8 @@ export function RouteToStartScreen({ route, navigation }: Props) {
       const distance = distanceMeters(
         position.coords.latitude,
         position.coords.longitude,
-        parseFloat(firstStop.lat),
-        parseFloat(firstStop.lng)
+        Number(firstStop.lat),
+        Number(firstStop.lng)
       );
       setDistanceToStart(Number.isFinite(distance) ? distance : null);
     })();

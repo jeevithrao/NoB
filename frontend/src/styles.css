@@ -2336,3 +2336,7 @@ button.toggle::before { content: ''; position: absolute; inset: -12px -4px; }   
 @keyframes brand-complete { from { opacity:0; } to { opacity:1; } }
 @media(prefers-reduced-motion:reduce) { .brand-intro-layer { display:none; animation:none; } .brand-intro-final { opacity:1; animation:none; } }
 .checkpoint-arrival { padding:12px 0; font-size:14px; }
+
+/* Direction indicators follow the saved route order, never checkpoint triggers. */
+.route-direction-marker { width:20px; height:20px; display:grid; place-items:center; pointer-events:none!important; }
+.route-direction-marker span { display:grid; place-items:center; width:18px; height:18px; color:#fffdf7; background:#3e6b61; border:1.5px solid #fffdf7; border-radius:50%; font-size:10px; line-height:1; box-shadow:0 1px 2px #26382b55; }

@@ -13,6 +13,7 @@ import MyQuestPhotos from './MyQuestPhotos.jsx'
 import QuestPassport from './QuestPassport.jsx'
 import { afterSplash, afterIntro } from './entry-flow.js'
 import { distanceMeters } from '../../shared/geo.ts'
+import { routeDirectionMarkers } from './route-directions.js'
 import { purchaseLabel, walkEntryAction } from './walk-entry.js'
 import 'leaflet/dist/leaflet.css'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
@@ -1533,6 +1534,12 @@ function RouteOnlyWalkMap({ stops, route, cur, user, locOff, mapStatus, expanded
       const dash = fallback ? '5 8' : null
       L.polyline(geometry.line, { color: '#FFFDF7', weight: 8, opacity: 1, lineJoin: 'round', dashArray: dash, smoothFactor: 0, interactive: false }).addTo(m)
       L.polyline(geometry.line, { className: 'nob-active-route', color: '#3E6B61', weight: 5, opacity: 1, lineJoin: 'round', dashArray: dash, smoothFactor: 0, interactive: false }).addTo(m)
+    }
+    for (const arrow of routeDirectionMarkers(geometry)) {
+      L.marker(arrow.point, {
+        icon: L.divIcon({ className:'route-direction-marker', html:`<span style="transform:rotate(${arrow.angle}deg)">▲</span>`, iconSize:[20,20], iconAnchor:[10,10] }),
+        interactive:false, keyboard:false, zIndexOffset:-500
+      }).addTo(m)
     }
     marks.current = stops.map((s, i) => L.marker(s.coords, { icon: pinIcon(i, 'todo'), keyboard: false, interactive: false }).addTo(m))
     const fitRoute = () => { if (fitPoints.length) m.fitBounds(L.latLngBounds(fitPoints), { padding: [30, 30], maxZoom: 18, animate: false }) }

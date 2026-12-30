@@ -41,8 +41,8 @@ export interface StopWithAudio {
   order_index: number;
   name: string;
   narrative_text: string | null;
-  lat: string;
-  lng: string;
+  lat: number | string;
+  lng: number | string;
   trigger_radius_m: number;
   audio_url: string;
 }

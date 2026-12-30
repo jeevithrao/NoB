@@ -16,6 +16,7 @@ export function getQueuedEvents(sessionId: string): SessionEventIn[] {
   return raw ? JSON.parse(raw) : [];
 }
 
-export function clearQueuedEvents(sessionId: string): void {
-  localStorage.removeItem(key(sessionId));
+export function acknowledgeQueuedEvents(sessionId: string, ids: string[]): void {
+  const acknowledged = new Set(ids);
+  localStorage.setItem(key(sessionId), JSON.stringify(getQueuedEvents(sessionId).filter(e => !acknowledged.has(e.client_event_id))));
 }
