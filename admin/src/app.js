@@ -1,6 +1,6 @@
 import { API_BASE, ADMIN_PEDESTRIAN_ROUTER_URL } from './config.js'
-import { createAdminApi } from './api.js'
-import { draftFields, validateDraft, stopFields, validateStop, activeOrder, moveStop, routePoint, validateRoute, routeLength, parseGpx, routeBounds, walkRouteRows, newWalkRow, validateMp3, validateWalkRows, walkRowMatches, routeMapPoints, mapViewport, parseCheckpointList, parseRoutePointList, parseGpxWaypoints, applyCheckpoint, parseGoogleMapsLocation, applyWalkLocation, QUEST_KINDS, questForm, validateQuestDraft } from './editor.js?v=route-points-v4'
+import { createAdminApi } from './api.js?v=route-checkpoints-v5'
+import { draftFields, validateDraft, stopFields, validateStop, activeOrder, moveStop, routePoint, validateRoute, routeLength, parseGpx, routeBounds, walkRouteRows, newWalkRow, validateWalkRows, walkRowMatches, routeMapPoints, mapViewport, parseCheckpointList, parseRoutePointList, parseGpxWaypoints, applyCheckpoint, parseGoogleMapsLocation, applyWalkLocation, validateNarration, NARRATION_ACCEPT, legKey, newRouteCheckpoint, splitCheckpointLegs, checkpointPath, orphanCheckpointCount, parseLegCheckpointList, QUEST_KINDS, questForm, validateQuestDraft } from './editor.js?v=route-checkpoints-v5'
 
 const root = document.querySelector('#app')
 const state = { includeArchived:false, actionBusy:false, user: null, section: 'walks', status: 'all', query: '', offset: 0, rows: [], selected: null, editor: null, loading: false, error: '', notice: '' }
@@ -170,7 +170,8 @@ function openWalkRoute(tour) {
   if(!state.user||state.editor||state.actionBusy||!Array.isArray(tour.stops))return
   let points=[],error=''
   try{if(tour.route)points=validateRoute(tour.route.coordinates).coordinates}catch{error='The saved route is invalid. Import a new route.'}
-  state.editor={kind:'walk-route',tour,rows:walkRouteRows(tour),nextKey:0,points,routeDirty:false,street:false,mapView:null,mapMode:'browse',bulkText:'',routeText:'',dirty:false,busy:false,uncertain:false,error,message:'',audioUrl:null,audioKey:null,batch:[],dragKey:null}
+  const rows=walkRouteRows(tour),legs=splitCheckpointLegs(rows,points)
+  state.editor={kind:'walk-route',tour,rows,nextKey:0,points,legMode:legs!==null,legs:legs||new Map(),legTexts:new Map(),routeDirty:false,street:false,mapView:null,mapMode:'browse',bulkText:'',routeText:'',dirty:false,busy:false,uncertain:false,error,message:'',audioUrl:null,audioKey:null,batch:[],dragKey:null}
   render();root.querySelector('#walk-route-heading')?.focus()
 }
 function routeEditable(e){return e.tour.draft_editable===true&&!e.tour.is_published&&!e.tour.archived_at}
@@ -179,12 +180,42 @@ function routeTouched(e,keepStreet=false){if(!keepStreet)e.street=false;e.dirty=
 function routeClose(e){const id=e.tour.id;if(leaveEditor())openTour(id)}
 function routeRow(e,key){return e.rows.find(r=>r.key===key)}
 function routeOriginal(e,row){return e.tour.stops.find(s=>s.id===row.id)}
+function protectCheckpointLegs(e,nextRows){
+  if(!e.legMode)return true
+  const lost=orphanCheckpointCount(nextRows,e.legs)
+  const valid=new Set(nextRows.slice(1).map((row,i)=>legKey(nextRows[i],row)))
+  if([...e.legTexts].some(([key,text])=>text.trim()&&!valid.has(key))){e.error='Add or clear the pasted checkpoint list before moving these stops.';render();return false}
+  if(lost&&!window.confirm('This changes the order of stops and removes '+lost+' navigation checkpoints from the affected legs. Continue?'))return false
+  if(lost){
+    const keep=new Set(nextRows.slice(1).map((row,i)=>legKey(nextRows[i],row)))
+    for(const key of e.legs.keys())if(!keep.has(key)){e.legs.delete(key);e.legTexts.delete(key)}
+  }
+  return true
+}
+// Switching to an imported or hand-drawn path is deliberate. Never overwrite
+// an existing verified path with a shortest route merely on opening the editor.
+function navigationCheckpointCount(e){return [...e.legs.values()].reduce((n,points)=>n+points.length,0)}
+function currentCandidate(e){
+  if(!e.legMode)return e.points
+  if(!e.points.length&&!e.routeDirty&&!navigationCheckpointCount(e))return []
+  try{return checkpointPath(e.rows,e.legs)}catch{return []}
+}
+function useManualPath(e,points){
+  e.legMode=false;e.legs=new Map();e.legTexts=new Map();e.points=points;e.routeDirty=true
+}
+function enableLegMode(e){
+  if(routeBlocked(e)||e.legMode)return
+  const legs=splitCheckpointLegs(e.rows,e.points)
+  if(!legs&&e.points.length&&!window.confirm('The saved path does not pass exactly through the stop pins. Replace it with an editable checkpoint path? The original is retained until you save.'))return
+  e.legMode=true;e.legs=legs||new Map();e.mapMode='browse';e.routeDirty=true;routeTouched(e,true);render()
+}
 function setStopCount(e,value) {
   if(routeBlocked(e))return
   const n=Number(value)
   if(!/^\d{1,3}$/.test(String(value).trim())||!Number.isInteger(n)||n>200){e.error='Enter a stop count from 0 to 200.';render();return}
   if(n<e.rows.length&&!window.confirm('Remove the last '+(e.rows.length-n)+' stops? Saved stops will be archived when you save. Any unsaved files in those rows will be discarded.'))return
   if(n===e.rows.length)return
+  if(!protectCheckpointLegs(e,e.rows.slice(0,n)))return
   disposeStopEditor(e)
   e.rows=e.rows.slice(0,n);e.batch=e.batch.map(b=>({...b,key:e.rows.some(r=>r.key===b.key)?b.key:''}))
   while(e.rows.length<n)e.rows.push(newWalkRow('new-'+ ++e.nextKey))
@@ -193,23 +224,24 @@ function setStopCount(e,value) {
 function moveRouteRow(e,from,to) {
   if(routeBlocked(e))return
   if(from===to||from<0||to<0||to>=e.rows.length)return
-  const [row]=e.rows.splice(from,1);e.rows.splice(to,0,row);routeTouched(e);render()
+  const next=[...e.rows], [row]=next.splice(from,1);next.splice(to,0,row);if(!protectCheckpointLegs(e,next))return;e.rows=next;routeTouched(e);render()
 }
 function removeRouteRow(e,row) {
   if(routeBlocked(e)||!window.confirm('Remove '+(row.form.name||'this stop')+'? Saved stops will be archived when you save.'))return
-  disposeStopEditor(e);e.rows=e.rows.filter(r=>r!==row);e.batch=e.batch.map(b=>({...b,key:b.key===row.key?'':b.key}));routeTouched(e);render()
+  const next=e.rows.filter(r=>r!==row);if(!protectCheckpointLegs(e,next))return
+  disposeStopEditor(e);e.rows=next;e.batch=e.batch.map(b=>({...b,key:b.key===row.key?'':b.key}));routeTouched(e);render()
 }
 function assignRouteFile(e,row,file) {
   if(routeBlocked(e)||!file)return
-  try{validateMp3(file);disposeStopEditor(e);row.file=file;row.removeAudio=false;routeTouched(e)}
+  try{validateNarration(file);disposeStopEditor(e);row.file=file;row.removeAudio=false;routeTouched(e)}
   catch(ex){e.error=ex.message}
   render()
 }
 function chooseBatch(e,files) {
   if(routeBlocked(e))return
   try{
-    if(files.length>20)throw Error('Select at most 20 MP3 files at once.')
-    files.forEach(validateMp3)
+    if(files.length>20)throw Error('Select at most 20 audio files at once.')
+    files.forEach(validateNarration)
     e.batch=files.map(file=>({file,key:''}));if(files.length)routeTouched(e)
   }catch(ex){e.error=ex.message}
   render()
@@ -240,14 +272,14 @@ async function importWalkPath(e,file){
   try{
     const points=parseGpx(await file.text())
     if(state.editor!==e)return
-    if(e.points.length&&!window.confirm('Replace the current path with this GPX file?'))return
-    e.points=points;e.mapView=null;e.routeDirty=true;routeTouched(e);e.message='GPX loaded. Review the path, then save the walk route.'
+    if((currentCandidate(e).length||navigationCheckpointCount(e)||[...e.legTexts.values()].some(text=>text.trim()))&&!window.confirm('Replace the current path with this GPX file? Navigation checkpoints will be replaced by the verified track and unapplied entries discarded.'))return
+    useManualPath(e,points);e.mapView=null;e.routeDirty=true;routeTouched(e);e.message='GPX loaded. Review the path, then save the walk route.'
   }catch(ex){if(state.editor===e)e.error=ex.message}
   finally{if(state.editor===e){e.busy=false;render()}}
 }
 const routerEndpoint = () => typeof ADMIN_PEDESTRIAN_ROUTER_URL==='string'?ADMIN_PEDESTRIAN_ROUTER_URL.trim():''
 async function generateWalkPath(e) {
-  if(routeBlocked(e)||!routerEndpoint())return
+  if(routeBlocked(e)||!routerEndpoint()||e.legMode)return
   let points,url
   try{
     points=validateWalkRows(e.rows).map(b=>[b.lng,b.lat])
@@ -276,13 +308,13 @@ async function generateWalkPath(e) {
 }
 function appendCheckpoints(e,entries){
   if(routeBlocked(e))return
-  if(e.rows.length+entries.length>200)throw Error('This walk can contain at most 200 checkpoints.')
+  if(e.rows.length+entries.length>200)throw Error('This walk can contain at most 200 audio stops.')
   const added=entries.map((entry,i)=>{
     const row=newWalkRow('new-'+(e.nextKey+i+1))
     return applyCheckpoint(row,[entry.lng,entry.lat],entry.name)
   })
   e.nextKey+=added.length;e.rows.push(...added);e.mapView=null;routeTouched(e,true)
-  e.message=added.length+' checkpoints added to the draft. Review names, order and pins before saving.'
+  e.message=added.length+' audio stops added to the draft. Review names, order and pins before saving.'
 }
 function importCheckpointText(e){
   if(routeBlocked(e))return
@@ -305,8 +337,8 @@ function importRoutePoints(e){
   if(routeBlocked(e))return
   try{
     const points=parseRoutePointList(e.routeText)
-    if(e.points.length&&!window.confirm('Replace the current path with this ordered list? Checkpoints and audio stay unchanged.'))return
-    e.points=points;e.mapView=null;e.routeText='';e.routeDirty=true;routeTouched(e,true)
+    if((currentCandidate(e).length||navigationCheckpointCount(e)||[...e.legTexts.values()].some(text=>text.trim()))&&!window.confirm('Replace the current path with this ordered list? Audio stops remain unchanged; any unapplied checkpoint entries are discarded.'))return
+    useManualPath(e,points);e.mapView=null;e.routeText='';e.routeDirty=true;routeTouched(e,true)
     e.message=points.length+' route points loaded. Review the actual walking path before saving.'
   }catch(ex){e.error=ex.message}
   render()
@@ -323,13 +355,13 @@ function placeCheckpoint(e,point){
       render();return
     }
     if(e.mapMode==='append'){
-      if(e.rows.length>=200)throw Error('This walk can contain at most 200 checkpoints.')
-      const row=applyCheckpoint(newWalkRow('new-'+(e.nextKey+1)),point,'Checkpoint '+(e.rows.length+1))
+      if(e.rows.length>=200)throw Error('This walk can contain at most 200 audio stops.')
+      const row=applyCheckpoint(newWalkRow('new-'+(e.nextKey+1)),point,'Stop '+(e.rows.length+1))
       e.nextKey++;e.rows.push(row)
     }else{
       const row=routeRow(e,e.mapMode)
       if(!row)throw Error('Select an existing checkpoint.')
-      applyCheckpoint(row,point,row.form.name||'Checkpoint '+(e.rows.indexOf(row)+1))
+      applyCheckpoint(row,point,row.form.name||'Stop '+(e.rows.indexOf(row)+1))
       e.mapMode='browse'
     }
     routeTouched(e,true)
@@ -353,7 +385,8 @@ function captureCheckpointLocation(e){
 }
 function drawWalkMap(e){
   const pins=routeMapPoints(e.rows),stopPoints=pins.map(p=>p.point)
-  const path=e.points.length?e.points:stopPoints
+  const candidate=currentCandidate(e)
+  const path=candidate.length?candidate:stopPoints
   const region=el('div',{class:'walk-map-region'})
   if(!pins.length&&!path.length&&!routeEditable(e)){region.append(el('p',{class:'empty'},'Add stop locations to see the route and numbered stop markers.'));return region}
   const fit=mapViewport([...stopPoints,...path],800,400,e.mapView||(!pins.length&&!path.length?{center:[77.5946,12.9716],z:15}:null))
@@ -385,10 +418,19 @@ function drawWalkMap(e){
   }
   const svg=(tag,attrs={})=>{const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [key,v] of Object.entries(attrs))n.setAttribute(key,String(v));return n}
   const canvas=svg('svg',{viewBox:'0 0 800 400',class:'walk-map-overlay',role:'img','aria-label':'Numbered stops and route path'})
-  if(path.length>1)canvas.append(svg('polyline',{points:path.map(p=>fit.project(p).join(',')).join(' '),class:e.points.length?'walk-map-path':'walk-map-path approximate',fill:'none'}))
+  if(path.length>1)canvas.append(svg('polyline',{points:path.map(p=>fit.project(p).join(',')).join(' '),class:candidate.length?'walk-map-path':'walk-map-path approximate',fill:'none'}))
   if(e.mapMode==='route-point'){
     const stride=Math.max(1,Math.ceil(e.points.length/250))
     e.points.forEach((p,i)=>{if(i%stride!==0&&i!==e.points.length-1)return;const [x,y]=fit.project(p);const dot=svg('circle',{'data-route-point':i+1,cx:x,cy:y,r:5,fill:'#b7643e',stroke:'#fffdf7','stroke-width':1.5});const title=svg('title');title.textContent='Route point '+(i+1);dot.append(title);canvas.append(dot)})
+  }
+  if(e.legMode)for(let i=1;i<e.rows.length;i++){
+    for(const [j,cp] of (e.legs.get(legKey(e.rows[i-1],e.rows[i]))||[]).entries()){
+      try{
+        const [x,y]=fit.project(routePoint(cp.form.lng,cp.form.lat))
+        const dot=svg('circle',{'data-navigation-checkpoint':i+'.'+(j+1),cx:x,cy:y,r:6,fill:'#fffdf7',stroke:'#3E6B61','stroke-width':2})
+        const title=svg('title');title.textContent='Navigation checkpoint '+i+'.'+(j+1);dot.append(title);canvas.append(dot)
+      }catch{}
+    }
   }
   for(const p of pins){
     const [x,y]=fit.project(p.point),group=svg('g',{'data-stop-marker':p.index})
@@ -399,8 +441,8 @@ function drawWalkMap(e){
   }
   wrap.append(canvas)
   if(e.street)wrap.append(el('a',{class:'walk-map-credit',href:'https://www.openstreetmap.org/copyright',target:'_blank',rel:'noopener noreferrer'},'© OpenStreetMap contributors'))
-  region.append(wrap,el('p',{class:'fine map-legend'},e.points.length?(e.routeDirty?'Candidate path • review before saving':'Stored walking path • verify after changes'):'Dashed line: approximate stop connections only — not walking directions.',
-    ' · '+e.points.length+' route points · '+pins.length+' of '+e.rows.length+' stops located'+(e.street?'':' · Street background is off.')))
+  region.append(wrap,el('p',{class:'fine map-legend'},candidate.length?(e.legMode?'Ordered checkpoint path • review every bend and crossing before saving':e.routeDirty?'Candidate path • review before saving':'Stored walking path • verify after changes'):'Dashed line: approximate stop connections only — not walking directions.',
+    ' · '+candidate.length+' route points · '+pins.length+' of '+e.rows.length+' stops located'+(e.street?'':' · Street background is off.')))
   region.append(el('ol',{class:'map-stops'},pins.map(p=>el('li',{},el('span',{},p.index),p.name))))
   return region
 }
@@ -410,8 +452,16 @@ async function saveWalkRoute(e) {
   let bodies,routeBody
   try{
     if(e.batch.length)throw Error('Assign or clear the selected batch before saving.')
+    if(e.legMode&&[...e.legTexts.values()].some(text=>text.trim()))throw Error('Add or clear the pasted route checkpoint list before saving.')
     bodies=validateWalkRows(e.rows)
-    routeBody=e.routeDirty?validateRoute(e.points):null
+    if(e.legMode){
+      if(e.rows.length<2&&e.points.length)throw Error('Keep at least two stops on the saved route, or explicitly replace it with an imported path.')
+      if(e.rows.length>=2&&(e.points.length||e.routeDirty||navigationCheckpointCount(e))){
+        const points=checkpointPath(e.rows,e.legs)
+        const saved=e.tour.route?.coordinates||[]
+        routeBody=JSON.stringify(points)!==JSON.stringify(saved)?validateRoute(points):null
+      }
+    }else routeBody=e.routeDirty?validateRoute(e.points):null
   }catch(ex){e.error=ex.message;render();return}
   const originals=e.tour.stops.filter(s=>!s.archived_at)
   const removed=originals.filter(s=>!e.rows.some(r=>r.id===s.id))
@@ -463,7 +513,7 @@ async function saveWalkRoute(e) {
       }
     }
     if(routeBody)await mutate((tid,v)=>api.updateRoute(tid,v,routeBody),next=>JSON.stringify(next.route)===JSON.stringify(routeBody))
-    e.rows=walkRouteRows(e.tour);e.points=e.tour.route?.coordinates||[];e.dirty=false;e.routeDirty=false
+    e.rows=walkRouteRows(e.tour);e.points=e.tour.route?.coordinates||[];const legs=splitCheckpointLegs(e.rows,e.points);e.legMode=legs!==null;e.legs=legs||new Map();e.legTexts=new Map();e.dirty=false;e.routeDirty=false
     e.message='Walk route saved. '+e.rows.length+' stops · '+e.tour.stops.filter(s=>!s.archived_at&&s.audio_filename).length+' audio recordings attached.'
   }catch(ex){
     if(!alive())return
@@ -472,8 +522,8 @@ async function saveWalkRoute(e) {
   }finally{if(alive()){e.busy=false;render();root.querySelector(e.error?'#walk-route-error':'#walk-route-heading')?.focus()}}
 }
 // Both methods are visible. The displayed coordinates are the saved pin.
-function walkLocationField(e,row,i,blocked){
-  const number=i+1
+function walkLocationField(e,row,i,blocked,checkpointLabel=null){
+  const number=checkpointLabel?'checkpoint '+checkpointLabel:i+1
   const feedback=el('p',{class:'fine location-feedback','aria-live':'polite'})
   const open=el('a',{class:'location-link',target:'_blank',rel:'noopener noreferrer',hidden:true},'Open Maps link')
   const input=el('input',{type:'text',value:row.locationInput||'',placeholder:'Paste Google Maps link',maxlength:4096,autocomplete:'off',spellcheck:'false',disabled:blocked,'aria-label':'Google Maps location '+number})
@@ -511,6 +561,42 @@ function walkLocationField(e,row,i,blocked){
     el('label',{class:'fine location-map-label'},'Google Maps link',input),
     open,feedback)
 }
+function renderCheckpointLeg(e,i,blocked){
+  const from=e.rows[i],to=e.rows[i+1],key=legKey(from,to)
+  if(!e.legs.has(key))e.legs.set(key,[])
+  const points=e.legs.get(key),label='Stop '+(i+1)+' to '+(i+2)
+  const change=()=>{routeTouched(e,true);render()}
+  const move=(from,to)=>{if(blocked||to<0||to>=points.length||from===to)return;const [point]=points.splice(from,1);points.splice(to,0,point);change()}
+  const count=[...e.legs.values()].reduce((n,p)=>n+p.length,0)
+  const add=()=>{if(blocked)return;if(count+e.rows.length>=5000){e.error='The route can contain at most 5000 total points.';render();return}points.push(newRouteCheckpoint());change()}
+  return el('tr',{class:'navigation-leg-row'},el('td',{colspan:5},
+    el('section',{class:'navigation-leg','aria-label':'Navigation checkpoints '+label},
+      el('div',{class:'navigation-leg-header'},el('strong',{},'Route checkpoints · '+label),
+        el('span',{class:'fine'},'No audio · '+points.length+' points')),
+      points.map((point,j)=>{
+        const number=(i+1)+'.'+(j+1)
+        return el('div',{class:'navigation-checkpoint',on:{dragover:ev=>{if(!blocked&&e.checkpointDrag?.key===key)ev.preventDefault()},drop:ev=>{if(e.checkpointDrag?.key!==key)return;ev.preventDefault();move(e.checkpointDrag.index,j);e.checkpointDrag=null}}},
+          el('div',{class:'navigation-checkpoint-order'},
+            el('span',{class:'drag-handle',draggable:blocked?'false':'true',title:'Drag to reorder checkpoints in this leg',on:{dragstart:ev=>{if(blocked){ev.preventDefault();return}e.checkpointDrag={key,index:j};ev.dataTransfer.setData('text/plain',number)},dragend:()=>{e.checkpointDrag=null}}},'⋮⋮'),
+            el('strong',{},number),
+            button('↑',()=>move(j,j-1),{class:'secondary','aria-label':'Move checkpoint '+number+' up',disabled:blocked||j===0}),
+            button('↓',()=>move(j,j+1),{class:'secondary','aria-label':'Move checkpoint '+number+' down',disabled:blocked||j===points.length-1})),
+          walkLocationField(e,point,j,blocked,number),
+          readOnlyCheckpointButton(blocked,()=>{points.splice(j,1);change()},number))
+      }),
+      el('div',{class:'row-actions'},button('+ Add checkpoint',add,{class:'secondary','aria-label':'Add checkpoint between stops '+(i+1)+' and '+(i+2),disabled:blocked})),
+      blocked?null:el('details',{class:'quick-import',open:!!e.legTexts.get(key)},el('summary',{},'Paste checkpoint coordinates'),
+        el('textarea',{'aria-label':'Checkpoint list '+label,rows:3,maxlength:200000,placeholder:'12.942026,77.569701\n12.942164,77.569875',on:{input:ev=>{e.legTexts.set(key,ev.target.value);routeTouched(e,true)}}},e.legTexts.get(key)||''),
+        button('Add pasted checkpoints',()=>{if(routeBlocked(e))return;try{
+          const entries=parseLegCheckpointList(e.legTexts.get(key)||'')
+          if(count+entries.length+e.rows.length>5000)throw Error('The route can contain at most 5000 total points.')
+          points.push(...entries.map(newRouteCheckpoint));e.legTexts.delete(key);change()
+        }catch(ex){e.error=ex.message;render()}},{class:'secondary','aria-label':'Add pasted checkpoints '+label}),
+        button('Clear list',()=>{e.legTexts.delete(key);change()},{class:'secondary'})))))
+}
+function readOnlyCheckpointButton(blocked,remove,number){
+  return button('Remove',remove,{class:'secondary danger','aria-label':'Remove checkpoint '+number,disabled:blocked})
+}
 function renderWalkRoute(e){
   const blocked=routeBlocked(e),readOnly=!routeEditable(e)
   const panel=el('section',{class:'panel editor-panel walk-route-panel','aria-labelledby':'walk-route-heading'},
@@ -518,28 +604,29 @@ function renderWalkRoute(e){
     readOnly?notice('This version is read-only. Create a separate draft to edit it.'):null,
     e.error?el('p',{id:'walk-route-error',tabindex:'-1',role:'alert',class:'notice error'},e.error):null,
     notice(e.message))
-  panel.append(el('p',{class:'fine location-editor-help'},'Place checkpoints using the quick builder, or enter coordinates and Google Maps pins below.'))
+  panel.append(el('p',{class:'fine location-editor-help'},'Set your audio stops and add navigation-only checkpoints between them. Each checkpoint shapes the saved walking path; it does not create a customer stop.'))
+  if(!e.legMode&&!readOnly)panel.append(el('div',{class:'navigation-legacy'},el('p',{class:'fine'},'This walk uses a separately authored route. Keep it, or switch to checkpoint editing to define a replacement.'),button('Edit checkpoints between stops',()=>enableLegMode(e),{class:'secondary',disabled:blocked})))
   if(!readOnly){
-    const modes=[['browse','Browse map'],['append','Add checkpoints by click'],['route-point','Draw route points'],...e.rows.map((row,i)=>[row.key,'Move '+(i+1)+'. '+(row.form.name||'Unnamed checkpoint')])]
+    const modes=[['browse','Browse map'],['append','Add audio stops by click'],['route-point','Draw route points'],...e.rows.map((row,i)=>[row.key,'Move '+(i+1)+'. '+(row.form.name||'Unnamed stop')])]
     if(!modes.some(([key])=>key===e.mapMode))e.mapMode='browse'
     panel.append(el('section',{class:'quick-checkpoints','aria-label':'Quick checkpoint builder'},
-      el('h3',{},'Quick checkpoint builder'),
-      el('p',{class:'fine'},'Locate stops on the map, capture a field GPS position, or import a list. Checkpoints do not automatically change the walking route.'),
-      el('div',{class:'quick-map-actions'},el('label',{},'Map action',el('select',{'aria-label':'Map action',disabled:blocked,on:{change:ev=>{e.mapMode=ev.target.value;render()}}},modes.map(([key,label])=>el('option',{value:key,selected:key===e.mapMode},label)))),
+      el('h3',{},'Quick audio stop builder'),
+      el('p',{class:'fine'},'Locate audio stops using the map, GPS or a list. Navigation-only checkpoints belong between stops in the table.'),
+      el('div',{class:'quick-map-actions'},el('label',{},'Map action',el('select',{'aria-label':'Map action',disabled:blocked,on:{change:ev=>{const mode=ev.target.value;if(mode==='route-point'&&e.legMode){if((currentCandidate(e).length||navigationCheckpointCount(e)||[...e.legTexts.values()].some(text=>text.trim()))&&!window.confirm('Switch to drawing a continuous path? Valid checkpoints will become route geometry; incomplete or unapplied entries will be discarded.')){render();return}const candidate=currentCandidate(e);useManualPath(e,candidate);e.routeDirty=candidate.length>0;if(candidate.length)routeTouched(e,true);}e.mapMode=mode;render()}}},modes.map(([key,label])=>el('option',{value:key,selected:key===e.mapMode},label)))),
         button('Use my GPS',()=>captureCheckpointLocation(e),{class:'secondary',disabled:blocked||e.mapMode==='browse'})),
       e.mapMode==='route-point'?el('p',{class:'fine'},'Click every bend, junction, crossing and checkpoint entrance from start to finish. Route points do not create audio checkpoints.'):e.mapMode!=='browse'?el('p',{class:'fine'},'Use the street map to locate the exact entrance, then click to place the pin. You can also use the map centre with Enter.'):null,
       e.mapMode==='route-point'?el('div',{class:'route-draw-tools'},
         button('Start new path',()=>{if(e.points.length&&!window.confirm('Replace the current draft path? Checkpoints remain unchanged.'))return;e.points=[];e.routeDirty=true;routeTouched(e,true);render()},{class:'secondary',disabled:blocked}),
         button('Undo last route point',()=>{if(!e.points.length)return;e.points.pop();e.routeDirty=true;routeTouched(e,true);render()},{class:'secondary',disabled:blocked||!e.points.length}),
-        button('Restore saved path',()=>{if(!e.routeDirty)return;if(!window.confirm('Discard unsaved path edits? Checkpoints remain unchanged.'))return;e.points=e.tour.route?.coordinates?.map(p=>[...p])||[];e.routeDirty=false;e.mapView=null;routeTouched(e,true);render()},{class:'secondary',disabled:blocked||!e.routeDirty}),
+        button('Restore saved path',()=>{if(!e.routeDirty)return;if(!window.confirm('Discard unsaved path edits? Checkpoints remain unchanged.'))return;e.points=e.tour.route?.coordinates?.map(p=>[...p])||[];e.legMode=false;e.legs=new Map();e.legTexts=new Map();e.routeDirty=false;e.mapView=null;routeTouched(e,true);render()},{class:'secondary',disabled:blocked||!e.routeDirty}),
         el('span',{class:'fine'},e.points.length+' route points')):null,
-      el('details',{class:'quick-import',open:!!e.bulkText},el('summary',{},'Import checkpoints in bulk'),
+      el('details',{class:'quick-import',open:!!e.bulkText},el('summary',{},'Import audio stops in bulk'),
         el('label',{for:'checkpoint-list'},'Paste names and coordinates (CSV, tabs, or latitude/longitude notes)'),
         el('textarea',{id:'checkpoint-list',rows:4,maxlength:200000,placeholder:'Water tank,12.942026,77.569701\nDVG umbrella,12.942164,77.569875',disabled:blocked,on:{input:ev=>{e.bulkText=ev.target.value}}},e.bulkText),
-        button('Add checkpoints from list',()=>importCheckpointText(e),{class:'secondary',disabled:blocked}),
-        el('label',{for:'checkpoint-gpx'},'Import GPX checkpoint waypoints'),
+        button('Add audio stops from list',()=>importCheckpointText(e),{class:'secondary',disabled:blocked}),
+        el('label',{for:'checkpoint-gpx'},'Import GPX audio-stop waypoints'),
         el('input',{id:'checkpoint-gpx',type:'file',accept:'.gpx,application/gpx+xml',disabled:blocked,on:{change:ev=>importCheckpointWaypoints(e,ev.target.files[0])}}),
-        el('p',{class:'fine'},'Only explicit GPX waypoints become checkpoints. Import the full path separately below. Existing checkpoints are preserved.'))))
+        el('p',{class:'fine'},'Only explicit GPX waypoints become audio stops. Import the actual path separately below. Existing stops are preserved.'))))
   }
   panel.append(el('div',{class:'map-header'},el('h3',{},'Route map'),button(e.street?'Hide street map':'Show street map',()=>{e.street=!e.street;render()},{id:'street-toggle',class:'secondary',disabled:e.busy})),
     el('div',{id:'walk-map-slot'},drawWalkMap(e)))
@@ -551,7 +638,7 @@ function renderWalkRoute(e){
   for(const [i,row] of e.rows.entries()){
     const stored=routeOriginal(e,row),name=row.form.name||'stop '+(i+1)
     const field=(key,label)=>el('input',{value:row.form[key],disabled:blocked,'aria-label':label+' '+(i+1),inputmode:key==='name'?'text':'decimal',maxlength:key==='name'?255:15,on:{input:ev=>{row.form[key]=ev.target.value;routeTouched(e);refreshWalkMap(e)}}})
-    const pick=el('input',{type:'file',accept:'.mp3,audio/mpeg','aria-label':'Audio file '+(i+1),disabled:blocked,on:{change:ev=>assignRouteFile(e,row,ev.target.files[0])}})
+    const pick=el('input',{type:'file',accept:NARRATION_ACCEPT,'aria-label':'Audio file '+(i+1),disabled:blocked,on:{change:ev=>assignRouteFile(e,row,ev.target.files[0])}})
     const audio=el('div',{class:'row-audio'},
       el('span',{class:'fine'},row.removeAudio?'Will remove audio':row.file?row.file.name:stored?.audio_filename?'Audio attached':'No audio'),
       readOnly?null:pick,
@@ -565,12 +652,13 @@ function renderWalkRoute(e){
       el('td',{},el('div',{class:'row-order'},handle,el('strong',{},i+1),el('div',{class:'row-actions'},button('↑',()=>moveRouteRow(e,i,i-1),{class:'secondary','aria-label':'Move '+name+' up',disabled:blocked||i===0}),button('↓',()=>moveRouteRow(e,i,i+1),{class:'secondary','aria-label':'Move '+name+' down',disabled:blocked||i===e.rows.length-1})))),
       el('td',{},field('name','Stop name')),el('td',{},walkLocationField(e,row,i,blocked)),el('td',{},audio),
       el('td',{},button('Remove',()=>removeRouteRow(e,row),{class:'secondary danger','aria-label':'Remove stop '+(i+1),disabled:blocked}))))
+    if(e.legMode&&i<e.rows.length-1)rows.append(renderCheckpointLeg(e,i,blocked))
   }
   panel.append(el('div',{class:'table-wrap route-table-wrap',tabindex:'0',role:'region','aria-label':'Walk stops table'},el('table',{class:'route-stop-table'},el('thead',{},el('tr',{},['No.','Stop name','Location — coordinates or Google Maps','Audio',''].map(h=>el('th',{scope:'col'},h)))),rows)))
   if(!e.rows.length)panel.append(el('p',{class:'empty'},'Choose a stop count or add your first stop.'))
   if(!readOnly){
-    panel.append(el('div',{class:'route-batch'},el('label',{for:'bulk-audio'},'Upload multiple MP3s'),el('input',{id:'bulk-audio',type:'file',accept:'.mp3,audio/mpeg',multiple:true,disabled:blocked||!e.rows.length,on:{change:ev=>chooseBatch(e,Array.from(ev.target.files))}}),
-      el('p',{class:'fine'},'Up to 20 files at once, 25 MB each. Assign each file to its correct stop. Individual files can also be selected in the table.')))
+    panel.append(el('div',{class:'route-batch'},el('label',{for:'bulk-audio'},'Upload multiple audio files'),el('input',{id:'bulk-audio',type:'file',accept:NARRATION_ACCEPT,multiple:true,disabled:blocked||!e.rows.length,on:{change:ev=>chooseBatch(e,Array.from(ev.target.files))}}),
+      el('p',{class:'fine'},'MP3, M4A, MP4 (audio only), AAC, WAV or Ogg. Up to 20 files at once, 25 MB each. Assign each file to its correct stop. If local preview is unsupported, save to convert the file for playback.')))
     if(e.batch.length)panel.append(el('div',{class:'batch-assign'},e.batch.map((b,i)=>el('div',{class:'batch-row'},el('span',{},b.file.name),
       el('select',{'aria-label':'Assign file '+(i+1),disabled:blocked,on:{change:ev=>{b.key=ev.target.value}}},el('option',{value:'',selected:!b.key},'Choose stop'),e.rows.map((r,j)=>el('option',{value:r.key,selected:b.key===r.key},(j+1)+'. '+(r.form.name||'Unnamed stop')))))),
       el('div',{class:'editor-actions'},button('Assign files',()=>applyBatch(e),{class:'primary',disabled:blocked}),button('Clear batch',()=>{e.batch=[];render()},{class:'secondary',disabled:blocked}))))
@@ -583,8 +671,8 @@ function renderWalkRoute(e){
       el('label',{for:'route-point-list'},'Route points (latitude, longitude, one per line)'),
       el('textarea',{id:'route-point-list',rows:5,maxlength:500000,placeholder:'12.942205,77.570371\n12.942026,77.569701\n12.942251,77.569782',disabled:blocked,on:{input:ev=>{e.routeText=ev.target.value}}},e.routeText),
       button('Replace path from list',()=>importRoutePoints(e),{class:'secondary',disabled:blocked}),
-      el('p',{class:'fine'},'Include every intended bend and stop entrance in walking order. These points connect directly; they do not snap to streets. No checkpoints are added.')),
-    el('div',{class:'edit-field'},el('label',{for:'walk-gpx'},'Import verified GPX route'),el('input',{id:'walk-gpx',type:'file',accept:'.gpx,application/gpx+xml',disabled:blocked,on:{change:ev=>importWalkPath(e,ev.target.files[0])}})),button('Generate walking route',()=>generateWalkPath(e),{class:'secondary',disabled:blocked||!routerEndpoint()||e.rows.length<2}),!routerEndpoint()?el('p',{class:'fine'},'Automatic walking directions require an approved routing provider. You can import a verified GPX route now.'):null),
+      el('p',{class:'fine'},'Include every intended bend and stop entrance in walking order. These points connect directly; they do not snap to streets. Importing replaces the current path, without adding audio stops.')),
+    el('div',{class:'edit-field'},el('label',{for:'walk-gpx'},'Import verified GPX route'),el('input',{id:'walk-gpx',type:'file',accept:'.gpx,application/gpx+xml',disabled:blocked,on:{change:ev=>importWalkPath(e,ev.target.files[0])}})),button('Generate walking route',()=>generateWalkPath(e),{class:'secondary',disabled:blocked||e.legMode||!routerEndpoint()||e.rows.length<2}),!routerEndpoint()?el('p',{class:'fine'},'Automatic walking directions require an approved routing provider. You can import a verified GPX route now.'):null),
     el('div',{class:'editor-actions route-save'},button(e.busy?'Saving…':'Save walk route',()=>saveWalkRoute(e),{id:'save-walk-route',class:'primary',disabled:blocked||!e.dirty}),button('Cancel changes',()=>routeClose(e),{class:'secondary',disabled:e.busy})))
   return panel
 }
@@ -914,3 +1002,4 @@ function renderDashboard() {
 }
 function render() { root.replaceChildren(state.user ? renderDashboard() : renderLogin()) }
 render()
+

@@ -73,9 +73,23 @@ with sync_playwright() as p:
     assert page.evaluate('mutations.length')==1
     assert page.evaluate('mutations[0].version')=='1'
     assert page.evaluate('mutations[0].body.coordinates[0]')==[77.6,12.9]
+    # Insert route-only checkpoints between saved audio stops, not extra stops.
+    btn('Add checkpoint between stops 1 and 2').click()
+    field('Latitude checkpoint 1.1').fill('12.905')
+    field('Longitude checkpoint 1.1').fill('77.603')
+    expect(page.locator('[data-navigation-checkpoint]')).to_have_count(1)
+    expect(page.locator('[data-stop-marker]')).to_have_count(2)
+    page.once('dialog',lambda d:d.accept());btn('Save walk route').click()
+    expect(page.get_by_text('Walk route saved.',exact=False)).to_be_visible()
+    assert page.evaluate('mutations.length')==2
+    assert page.evaluate('mutations[1].body.coordinates')==[[77.6,12.9],[77.603,12.905],[77.61,12.91]]
+    btn('Back to walk').click();btn('Walk route').click()
+    assert field('Latitude checkpoint 1.1').input_value()=='12.905'
+    expect(page.locator('[data-stop-marker]')).to_have_count(2)
     page.once('dialog',lambda d:d.accept());gpx('<gpx><rte><rtept lat="12.9" lon="77.6"/><rtept lat="12.92" lon="77.62"/></rte></gpx>')
     expect(page.get_by_text('GPX loaded.',exact=False)).to_be_visible()
     page.evaluate('conflict=true');page.once('dialog',lambda d:d.accept());btn('Save walk route').click();expect(page.get_by_role('alert')).to_contain_text('Close and reopen');expect(btn('Save walk route')).to_be_disabled()
     assert not errors,errors
     browser.close()
 print('PASS: stop map and explicit tiles, GPX safety, reviewed route save, mobile and stale-route handling')
+

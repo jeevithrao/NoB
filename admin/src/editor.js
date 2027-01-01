@@ -223,7 +223,7 @@ export function validateWalkRows(rows) {
   return rows.map((row,i)=>{
     try {
       const body=walkRowBody(row)
-      if(row.file)validateMp3(row.file)
+      if(row.file)validateNarration(row.file)
       if(row.removeAudio&&row.file)throw Error('Choose either remove or replace audio.')
       return body
     }catch(ex){throw Error('Stop '+(i+1)+': '+ex.message)}
@@ -365,5 +365,72 @@ export function validateQuestDraft(rows, stops) {
       correct_option_index=Number(answer)-1
     }
     return {id:q.id,stop_id:q.stop_id,kind:q.kind,prompt,hint,choices,correct_option_index,...(q.kind==='historical_photo'&&q.historical_reference?{historical_reference:q.historical_reference}:{})}
+  })
+}
+
+
+// Navigation checkpoints are route vertices, never Stop records. The ordinary
+// GeoJSON route stays authoritative for every customer client and offline package.
+export const NARRATION_ACCEPT = '.mp3,.m4a,.mp4,.aac,.wav,.ogg,audio/mpeg,audio/mp4,audio/aac,audio/wav,audio/ogg'
+export function validateNarration(file) {
+  if (!file || !/\.(?:mp3|m4a|mp4|aac|wav|ogg)$/i.test(file.name||'') || !Number.isFinite(file.size) || file.size<1 || file.size>25*1024*1024)
+    throw Error('Choose MP3, M4A, MP4, AAC, WAV or Ogg audio up to 25 MB.')
+}
+export const legKey = (from,to) => JSON.stringify([from.key,to.key])
+const sameVertex = (a,b) => a[0]===b[0] && a[1]===b[1]
+export function newRouteCheckpoint(point=null) {
+  return {form:{lat:point?String(point[1]):'',lng:point?String(point[0]):''},locationInput:''}
+}
+// Only split an existing route when every stop is an exact ordered vertex.
+// Existing GPX/verified geometry with merely nearby stops remains untouched.
+export function splitCheckpointLegs(rows,points) {
+  if (!points.length) return new Map()
+  const pins=routeMapPoints(rows).map(p=>p.point)
+  if(pins.length!==rows.length||pins.length<2||!sameVertex(points[0],pins[0])||!sameVertex(points.at(-1),pins.at(-1)))return null
+  const legs=new Map()
+  let cursor=0
+  for(let i=1;i<pins.length;i++){
+    const end=i===pins.length-1?points.length-1:points.findIndex((p,j)=>j>=cursor&&sameVertex(p,pins[i]))
+    if(end<cursor||!sameVertex(points[end],pins[i]))return null
+    legs.set(legKey(rows[i-1],rows[i]),points.slice(cursor+1,end).map(newRouteCheckpoint))
+    cursor=end
+  }
+  return legs
+}
+export function checkpointPath(rows,legs) {
+  const pins=routeMapPoints(rows).map(p=>p.point)
+  if(pins.length!==rows.length||pins.length<2)throw Error('Enter locations for at least two stops before saving the route.')
+  const result=[pins[0]]
+  for(let i=1;i<rows.length;i++){
+    for(const [j,checkpoint] of (legs.get(legKey(rows[i-1],rows[i]))||[]).entries()){
+      try{result.push(routePoint(checkpoint.form.lng,checkpoint.form.lat))}
+      catch(ex){throw Error('Checkpoint '+i+'.'+(j+1)+': '+ex.message)}
+    }
+    result.push(pins[i])
+  }
+  return validateRoute(result).coordinates
+}
+export function orphanCheckpointCount(rows,legs){
+  const valid=new Set(rows.slice(1).map((row,i)=>legKey(rows[i],row)))
+  return [...legs.entries()].filter(([key])=>!valid.has(key)).reduce((n,[,points])=>n+points.length,0)
+}
+
+// A leg may have just one checkpoint. Accept the same field-note syntax as the
+// full route importer, but return only navigation vertices (no stop records).
+export function parseLegCheckpointList(source){
+  if(typeof source!=='string'||source.length>200000)throw Error('Paste at most 200 KB of checkpoint data.')
+  const lines=source.replace(/^\uFEFF/,'').split(/\r?\n/).map((text,i)=>({text:text.trim(),line:i+1})).filter(x=>x.text)
+  if(lines.length&&/^(?:name\s*[,\t]\s*)?lat(?:itude)?\s*[,\t]\s*(?:lng|lon|longitude)$/i.test(lines[0].text))lines.shift()
+  if(!lines.length||lines.length>200)throw Error('Enter 1–200 checkpoints in walking order.')
+  return lines.map(({text,line})=>{
+    try{
+      const noteText=text.replace(/^\d+\.\s+/,'')
+      const notes=[...noteText.matchAll(/(-?\d+(?:\.\d+)?)\s*\/\s*(-?\d+(?:\.\d+)?)/g)]
+      if(notes.length>1)throw Error('Enter only one latitude/longitude pair per line.')
+      if(notes.length===1)return routePoint(notes[0][2],notes[0][1])
+      const fields=noteText.includes('\t')?noteText.split('\t'):checkpointCsv(noteText)
+      if(fields.length!==2&&fields.length!==3)throw Error('Use latitude, longitude or name, latitude, longitude.')
+      return routePoint(fields.at(-1),fields.at(-2))
+    }catch(ex){throw Error('Line '+line+': '+ex.message)}
   })
 }

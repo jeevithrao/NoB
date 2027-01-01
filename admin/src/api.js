@@ -40,7 +40,7 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
       let data
       try { data = await res.json() } catch { throw new AdminError(res.ok ? 'Invalid API response.' : 'Server request failed.', res.status) }
       if (!res.ok) {
-        const conflict = res.status === 413 ? (photo || image ? 'Photo exceeds 8 MB.' : 'Audio exceeds the upload limit.') : res.status === 415 ? (photo ? 'Choose a valid still JPEG, PNG or WebP (up to 16 megapixels).' : 'The selected file is not a valid MP3.') : res.status === 409 ? (data?.error?.code === 'STOP_HAS_QUESTS' ? 'Move or remove the checkpoint’s quests before archiving it.' : 'Draft changed, is live, or has existing purchases. Reload the walk before editing.') : null
+        const conflict = data?.error?.code === 'AUDIO_CONVERSION_TIMEOUT' ? 'Audio conversion took too long. Try a shorter recording.' : data?.error?.code === 'AUDIO_CONVERTER_UNAVAILABLE' ? 'The audio converter is unavailable. Ask the server administrator to rebuild the backend.' : res.status === 413 ? (photo || image ? 'Photo exceeds 8 MB.' : 'Audio exceeds the upload limit.') : res.status === 415 ? (photo ? 'Choose a valid still JPEG, PNG or WebP (up to 16 megapixels).' : 'Choose a valid audio-only MP3, M4A, MP4, AAC, WAV or Ogg file.') : res.status === 409 ? (data?.error?.code === 'STOP_HAS_QUESTS' ? 'Move or remove the checkpoint’s quests before archiving it.' : 'Draft changed, is live, or has existing purchases. Reload the walk before editing.') : null
         const message = conflict || (res.status === 401 ? 'Sign-in failed or your session expired.' : res.status === 403 ? 'Administrator access is required.' : res.status === 429 ? 'Too many requests. Try again shortly.' : res.status === 422 ? 'Check the draft fields and try again.' : 'Server request failed. Please try again.')
         throw new AdminError(message, res.status)
       }
@@ -150,9 +150,9 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
     return protectedGet(guard(`${stopPath(tid,sid)}/${archive?'archive':'restore'}`,version), {method:'POST'}).then(data=>checkStop(data,sid))
   }
   const uploadAudio = (tid, sid, version, file) => {
-    if (!(file instanceof Blob) || !file.size || file.size > 25*1024*1024 || !/\.mp3$/i.test(file.name || '')) throw new AdminError('Choose a nonempty MP3 file no larger than 25 MB.')
+    if (!(file instanceof Blob) || !file.size || file.size > 25*1024*1024 || !/\.(?:mp3|m4a|mp4|aac|wav|ogg)$/i.test(file.name || '')) throw new AdminError('Choose a supported audio file no larger than 25 MB.')
     const data = new FormData(); data.append('file',file,file.name)
-    return protectedGet(guard(`${stopPath(tid,sid)}/audio`,version), {method:'POST',body:data,multipart:true,deadline:120000}).then(x=>checkStop(x,sid))
+    return protectedGet(guard(`${stopPath(tid,sid)}/audio`,version), {method:'POST',body:data,multipart:true,deadline:180000}).then(x=>checkStop(x,sid))
   }
   const removeAudio = (tid,sid,version) => protectedGet(guard(`${stopPath(tid,sid)}/audio`,version),{method:'DELETE'}).then(data=>{
     const stop=checkStop(data,sid)
@@ -228,3 +228,4 @@ export function createAdminApi({ base, fetcher = globalThis.fetch, onExpired = (
   const previewQuestReference=(tid,qid)=>protectedGet(referencePath(tid,qid),{image:'webp'})
   return Object.freeze({ login, logout, getQuests, replaceQuests, attachQuestReference, previewQuestReference, uploadPhoto, removePhoto, previewPhoto, changeArchive, copyDraft, setPublication, updateRoute, createDraft, updateDraft, neighbourhoods, createStop, updateStop, reorderStops, setArchived, uploadAudio, removeAudio, previewAudio, isSignedIn: () => Boolean(token), tours: (limit = 25, offset = 0, includeArchived = false) => page('/admin/tours', limit, offset, includeArchived?'&include_archived=true':''), tour, purchases: (limit = 25, offset = 0) => page('/admin/purchases', limit, offset), audit: (limit = 25, offset = 0) => page('/admin/audit', limit, offset) })
 }
+

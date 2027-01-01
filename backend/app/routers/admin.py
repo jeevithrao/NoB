@@ -43,7 +43,7 @@ from app.schemas.tour import StopCreate, StopOut, TourCreate, TourDetail, TourUp
 from app.services import audit, notifications
 from app.services.images import managed_photo_type, save_photo
 from app.services.quests import QuestDefinition, validate_quest_set
-from app.services.uploads import UploadRejected, save_mp3
+from app.services.uploads import UploadRejected, save_mp3, save_narration
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(get_current_admin)])
 
@@ -710,14 +710,14 @@ async def upload_stop_audio(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
-    """Attach an MP3 narration to a stop. The server names the file; nothing from the client reaches the path."""
+    """Attach an audio-only narration to a stop. The server names the file; nothing from the client reaches the path."""
     await throttle(f"admin-upload:{admin.id}", settings.ADMIN_UPLOAD_LIMIT_PER_MINUTE)
     tour = await _get_tour_for_write(db, tour_id, draft_version)
     stop = await _get_stop(db, tour_id, stop_id)
     if draft_version is not None and stop.archived_at is not None:
         raise _api_error(409, "STOP_ARCHIVED", "Restore the stop before uploading audio.")
     try:
-        stored, size = await save_mp3(file, f"tours/{tour_id}", stem=f"{stop_id}-{secrets.token_hex(6)}")
+        stored, size = await save_narration(file, f"tours/{tour_id}", stem=f"{stop_id}-{secrets.token_hex(6)}")
     except UploadRejected as exc:
         raise _api_error(exc.status_code, exc.code, exc.message) from exc
     previous = stop.audio_filename
@@ -930,3 +930,4 @@ async def list_audit(
     if entity_type:
         q = q.where(AdminAuditLog.entity_type == entity_type)
     return (await db.execute(q)).scalars().all()
+
