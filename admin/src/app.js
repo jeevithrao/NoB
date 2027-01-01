@@ -1,6 +1,6 @@
 import { API_BASE, ADMIN_PEDESTRIAN_ROUTER_URL } from './config.js'
 import { createAdminApi } from './api.js?v=basavanagudi-setup-v6'
-import { draftFields, validateDraft, stopFields, validateStop, activeOrder, moveStop, routePoint, validateRoute, routeLength, parseGpx, routeBounds, walkRouteRows, newWalkRow, validateWalkRows, walkRowMatches, routeMapPoints, mapViewport, parseCheckpointList, parseRoutePointList, parseGpxWaypoints, applyCheckpoint, parseGoogleMapsLocation, applyWalkLocation, validateNarration, NARRATION_ACCEPT, legKey, newRouteCheckpoint, splitCheckpointLegs, checkpointPath, orphanCheckpointCount, parseLegCheckpointList, isBasavanagudiPreset, buildBasavanagudiSetup, basavanagudiCodeForRow, basavanagudiSetupMatches, suggestBasavanagudiAudio, QUEST_KINDS, questForm, validateQuestDraft } from './editor.js?v=basavanagudi-setup-v6'
+import { draftFields, validateDraft, stopFields, validateStop, activeOrder, moveStop, routePoint, validateRoute, routeLength, parseGpx, routeBounds, walkRouteRows, newWalkRow, validateWalkRows, walkRowMatches, routeMapPoints, mapViewport, parseCheckpointList, parseRoutePointList, parseGpxWaypoints, applyCheckpoint, parseGoogleMapsLocation, applyWalkLocation, validateNarration, NARRATION_ACCEPT, legKey, newRouteCheckpoint, splitCheckpointLegs, checkpointPath, orphanCheckpointCount, parseLegCheckpointList, isBasavanagudiPreset, buildBasavanagudiSetup, basavanagudiCodeForRow, basavanagudiSetupMatches, suggestBasavanagudiAudio, publicationBlockers, QUEST_KINDS, questForm, validateQuestDraft } from './editor.js?v=publication-review-v1'
 
 const root = document.querySelector('#app')
 const state = { includeArchived:false, actionBusy:false, user: null, section: 'walks', status: 'all', query: '', offset: 0, rows: [], selected: null, editor: null, loading: false, error: '', notice: '' }
@@ -728,10 +728,10 @@ function renderWalkRoute(e){
 }
 
 // A content rehearsal, not a real purchased walk or GPS session.
-function openWalkerPreview(tour){
+function openWalkerPreview(tour, focusPublication=false){
   if(!state.user||state.editor||state.actionBusy||tour.archived_at||!Array.isArray(tour.stops))return
   state.editor={kind:'preview',tour,step:-1,busy:false,dirty:false,uncertain:false,ack:false,error:'',message:'',audioUrl:null}
-  render();root.querySelector('#preview-heading')?.focus()
+  render();root.querySelector(focusPublication?'#publication-heading':'#preview-heading')?.focus()
 }
 function previewStops(tour){return tour.stops.filter(s=>!s.archived_at).sort((a,b)=>a.order_index-b.order_index)}
 function previewStep(e,step){if(e.busy)return;disposeStopEditor(e);e.step=step;e.error='';render();root.querySelector('#preview-content')?.focus()}
@@ -744,7 +744,7 @@ async function previewNarration(e,stop){
 }
 async function changePublication(e,publish){
   if(state.editor!==e||e.busy||e.uncertain||!e.ack)return
-  if(publish&&(e.tour.draft_editable!==true||e.tour.is_published!==false||e.tour.problems.length||!(e.tour.route?.coordinates?.length>=2)))return
+  if(publish&&publicationBlockers(e.tour).length)return
   if(!publish&&e.tour.is_published!==true)return
   if(!window.confirm(publish?'Publish this version to the public catalogue and notify eligible walkers?':'Withdraw this walk from the catalogue? Only walks without any purchase or session records can be withdrawn here.'))return
   e.busy=true;e.ack=false;e.error='';e.message='';disposeStopEditor(e);render()
@@ -773,13 +773,16 @@ function renderWalkerPreview(e){
     if(e.audioUrl)content.append(el('audio',{src:e.audioUrl,controls:true,preload:'metadata','aria-label':'Rehearsal narration',class:'stop-audio'}))
     content.append(el('div',{class:'editor-actions'},button('Previous stop',()=>previewStep(e,e.step-1),{class:'secondary',disabled:e.busy}),button(e.step===stops.length-1?'Finish rehearsal':'Next stop',()=>previewStep(e,e.step+1),{class:'primary',disabled:e.busy})))
   }else content.append(el('h3',{},'Rehearsal complete'),el('p',{},'No walker progress or licence was consumed.'),button('Return to catalogue preview',()=>previewStep(e,-1),{class:'secondary'}))
-  panel.append(content,el('h3',{},'Publication readiness'),d.problems.length?el('ul',{class:'blockers'},d.problems.map(p=>el('li',{},p))):notice('No publishing blockers reported by the server.'),el('p',{class:'fine'},Array.isArray(d.route?.coordinates)?d.route.coordinates.length+' stored route points. Confirm the actual walked path before publishing.':'No recorded route. Verify navigation before publishing.'))
-  const canPublish=!d.archived_at&&d.draft_editable===true&&d.is_published===false&&!d.problems.length&&d.route?.coordinates?.length>=2,canWithdraw=!d.archived_at&&d.is_published===true
-  if(canPublish||canWithdraw){
-    const action=canPublish?'Publish walk':'Withdraw walk'
-    const submit=button(action,()=>changePublication(e,canPublish),{class:'primary',disabled:blocked||!e.ack})
-    panel.append(el('p',{class:'fine'},canPublish?'Before publishing, verify the real route, stop locations, narration, timings and price. The walk will become publicly bookable; live content is then protected.':'Withdrawal hides the walk and prevents new downloads. The server rejects withdrawal if any purchase or session exists. Republishing is deferred until version safety is implemented.'),el('label',{class:'edit-check'},el('input',{type:'checkbox',checked:e.ack,disabled:blocked,on:{change:ev=>{e.ack=ev.target.checked;submit.disabled=blocked||!e.ack}}}),canPublish?'I reviewed this version and intend to publish it.':'I intend to withdraw this walk.'),submit)
-  }else panel.append(el('p',{class:'fine'},d.is_published?'Live content is protected.':'Publishing requires a verified saved walking route, complete audio, valid details and an editable draft.'))
+  const publishing=d.is_published!==true
+  const issues=publishing?publicationBlockers(d):(Array.isArray(d.problems)?d.problems:[])
+  panel.append(content,el('h3',{id:'publication-heading',tabindex:'-1'},'Publication readiness'),issues.length?el('ul',{class:'blockers'},issues.map(p=>el('li',{},p))):notice('No publishing blockers reported by the server.'),el('p',{class:'fine'},Array.isArray(d.route?.coordinates)?d.route.coordinates.length+' stored route points. Confirm the actual walked path before publishing.':'No recorded route. Verify navigation before publishing.'))
+  if(publishing||(!d.archived_at&&d.is_published===true)){
+    const unavailable=blocked||(publishing&&issues.length>0)
+    const action=publishing?'Publish walk':'Withdraw walk'
+    const submit=button(action,()=>changePublication(e,publishing),{id:'publication-submit',class:'primary',disabled:unavailable||!e.ack})
+    panel.append(el('p',{class:'fine'},publishing?'Before publishing, verify the real route, stop locations, narration, timings and price. The walk will become publicly bookable; live content is then protected.':'Withdrawal hides the walk and prevents new downloads. The server rejects withdrawal if any purchase or session exists. Republishing is deferred until version safety is implemented.'),el('label',{class:'edit-check'},el('input',{type:'checkbox',checked:e.ack,disabled:unavailable,on:{change:ev=>{e.ack=ev.target.checked;submit.disabled=unavailable||!e.ack}}}),publishing?'I reviewed this version and intend to publish it.':'I intend to withdraw this walk.'),submit)
+    if(publishing&&issues.length)panel.append(el('p',{class:'fine'},'Resolve the issues above, then close and reopen this walk to review the saved changes.'))
+  }else panel.append(el('p',{class:'fine'},'Live content is protected.'))
   panel.append(el('div',{class:'editor-actions'},button('Close preview',()=>{const id=d.id;if(leaveEditor())openTour(id)},{class:'secondary',disabled:e.busy})))
   return panel
 }
@@ -1010,6 +1013,10 @@ function renderQuestEditor(e){
   return panel
 }
 
+function renderPublicationChecklist(d) {
+  const issues=d.is_published===false?publicationBlockers(d):(Array.isArray(d.problems)?d.problems:[])
+  return issues.length?el('ul',{class:'blockers'},issues.map(p=>el('li',{},p))):notice('No publishing blockers reported by the server.')
+}
 function renderDetail() {
   const d = state.selected
   if (!d) return null
@@ -1020,7 +1027,7 @@ function renderDetail() {
   panel.append(el('p',{class:'muted'},[d.coming_soon&&!d.is_published?'Not on sale':formatMoney(d.price_paise),d.duration_min?d.duration_min+' min':null,d.distance_km?d.distance_km+' km':null].filter(Boolean).join(' · ')),el('p',{class:'muted'},(d.recommended_windows||[]).join(' · ')))
   if(d.timing_note)panel.append(el('p',{class:'fine'},d.timing_note))
   panel.append(el('div',{class:'editor-actions catalogue-actions'},button(d.archived_at?'Restore walk':'Remove walk (archive)',()=>catalogueAction(d,d.archived_at?'restore':'archive'),{class:d.archived_at?'secondary':'secondary danger',disabled:state.actionBusy}),!d.draft_editable?button('Create editable draft',()=>catalogueAction(d,'copy'),{class:'secondary',disabled:state.actionBusy}):null))
-  panel.append(el('div',{class:'walk-detail-tabs'},d.draft_editable === true && d.is_published === false ? button('Walk details', () => openEditor(d), { class: 'primary',disabled:state.actionBusy }) : el('p', { class: 'fine' }, 'Read-only: live, previously published or previously purchased walks are protected.'), button('Walk route', () => openWalkRoute(d), {class:'secondary stop-entry'}),button('Quests', () => openQuestEditor(d), {class:'secondary stop-entry',disabled:state.actionBusy}),button('Preview', () => openWalkerPreview(d), {class:'secondary stop-entry',disabled:state.actionBusy||Boolean(d.archived_at)})), d.problems.length ? el('ul', { class: 'blockers' }, d.problems.map(p => el('li', {}, p))) : notice('No publishing blockers reported by the server.'),el('h3', {}, 'Stops'))
+  panel.append(el('div',{class:'walk-detail-tabs'},d.draft_editable === true && d.is_published === false ? button('Walk details', () => openEditor(d), { class: 'primary',disabled:state.actionBusy }) : el('p', { class: 'fine' }, 'Read-only: live, previously published or previously purchased walks are protected.'), button('Walk route', () => openWalkRoute(d), {class:'secondary stop-entry'}),button('Quests', () => openQuestEditor(d), {class:'secondary stop-entry',disabled:state.actionBusy}),button('Preview', () => openWalkerPreview(d), {class:'secondary stop-entry',disabled:state.actionBusy||Boolean(d.archived_at)}),d.is_published===false&&!d.archived_at?button('Publish walk',()=>openWalkerPreview(d,true),{class:'primary',disabled:state.actionBusy}):null), renderPublicationChecklist(d),el('h3', {}, 'Stops'))
   panel.append(d.stops.length ? table(['Order', 'Stop', 'Audio', 'State'], d.stops.map(s => el('tr', {}, cell(s.order_index), cell(s.name), cell(s.audio_filename ? 'Attached' : 'Missing'), cell(s.archived_at ? 'Archived' : 'Active')))) : el('p', { class: 'empty' }, 'No stops yet.'))
   panel.append(el('h3', {}, 'Saved route'), el('p', { class: 'muted' }, Array.isArray(d.route?.coordinates) ? `${d.route.coordinates.length} recorded points` : 'No stored route.'))
   return panel

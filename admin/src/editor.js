@@ -532,3 +532,17 @@ export function suggestBasavanagudiAudio(rows,files){
     return {file,key:matches.length===1?matches[0].key:''}
   })
 }
+
+// Keep the publish action discoverable, but fail closed unless the saved draft
+// is eligible and the server's readiness check has returned no blockers.
+export function publicationBlockers(d) {
+  const issues=Array.isArray(d?.problems)?[...d.problems]:['Publication readiness has not been confirmed. Reload the walk.']
+  if(d?.archived_at)issues.push('Restore the archived walk before publishing.')
+  if(d?.is_published!==false)issues.push('This walk is not an unpublished draft.')
+  if(d?.draft_editable!==true)issues.push('This walk is protected or not editable. Previously published or purchased walks cannot be republished from this draft.')
+  const points=d?.route?.coordinates
+  if(!Array.isArray(points)||points.length<2||!points.some(p=>JSON.stringify(p)!==JSON.stringify(points[0]))) {
+    if(!issues.includes('Save the verified walking route.'))issues.push('Save the verified walking route.')
+  }
+  return [...new Set(issues)]
+}
