@@ -434,3 +434,101 @@ export function parseLegCheckpointList(source){
     }catch(ex){throw Error('Line '+line+': '+ex.message)}
   })
 }
+
+// Owner-supplied, ordered Basavanagudi master route. Checkpoint rows are
+// geometry only. The spelling, BS codes, coordinates and order are intentional.
+export const BASAVANAGUDI_ROUTE = Object.freeze([
+  ['BS1','The Bugle Rock Park',12.942205,77.570371],
+  ['BS2','The DVG memorial water tank',12.942026,77.569701],
+  ['CP1',null,12.942251,77.569782],
+  ['BS3','The DVG umbrella',12.942164,77.569875],
+  ['CP2',null,12.942575,77.569669],
+  ['CP3',null,12.942905,77.569483],
+  ['BS4','The watch tower',12.943047,77.569151],
+  ['CP4',null,12.943073,77.569177],
+  ['CP5',null,12.942956,77.569386],
+  ['CP6',null,12.942396,77.569228],
+  ['BS5','big bull temple',12.942148,77.568256],
+  ['CP7',null,12.941838,77.568077],
+  ['BS6','The Vrishabhavati river',12.941679,77.567769],
+  ['BS7','outside the bull temple',12.941968,77.568042],
+  ['BS7.5','Outside the temple dravidian style architecture',12.942099,77.568167],
+  ['BS8','the ganesha temple',12.942812,77.568040],
+  ['BS9','sreenivasa brahmin’s bakery',12.943433,77.567936],
+  ['CP8',null,12.948670,77.567620],
+  ['BS10','The Ramakrishna matha',12.948728,77.567156],
+  ['CP9',null,12.948575,77.566744],
+  ['CP10',null,12.948574,77.566453],
+  ['CP11',null,12.948677,77.566215],
+  ['BS11','Vanilvas Road',12.948326,77.567922],
+  ['BS12','DVG road',12.948129,77.571599],
+  ['BS13','Mahalakshmi tiffin room',12.947037,77.571611],
+  ['BS14','DVG road and Gandhi Bazaar intersection',12.945485,77.571395],
+  ['BS15','Vidyarthi bhavan',12.945147,77.571458],
+  ['BS16','conservancy lane',12.944896,77.571191],
+  ['CP12',null,12.944846,77.571453],
+  ['BS17','Basavanagudi Union and Service Club',12.944162,77.573423],
+  ['BS18','MN Krishna Rao road junction',12.944077,77.573663],
+  ['BS19','MN Krishna Rao park',12.943810,77.573671],
+  ['BS20','Centre of Indian Trade Unions',12.943668,77.568754],
+].map(Object.freeze))
+
+const presetName = text => String(text||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase()
+export const isBasavanagudiPreset = tour => ['basavanagudi','basavanagudi walk'].includes(presetName(tour?.name))
+const basavaStops = () => BASAVANAGUDI_ROUTE.filter(([,name])=>name!==null)
+const basavaPoints = () => BASAVANAGUDI_ROUTE.map(([, ,lat,lng])=>[lng,lat])
+function exactBsCode(text){
+  const matches=[...String(text||'').matchAll(/(?:^|[^a-z0-9])bs\s*(\d+(?:\.\d+)?)(?=$|[^a-z0-9.])/gi)]
+  return matches.length===1?'BS'+Number(matches[0][1]):null
+}
+
+// Match by an explicit BS code, exact normalized name, or exact coordinate.
+// Reuse an existing identity only if the relationship is unique in both
+// directions. Never assume rows in an older draft share the new stop order.
+export function buildBasavanagudiSetup(tour){
+  if(!isBasavanagudiPreset(tour))throw Error('This preset is only for Basavanagudi.')
+  const active=(tour.stops||[]).filter(s=>!s.archived_at)
+  const targets=basavaStops()
+  const candidates=targets.map(([code,name,lat,lng])=>active.filter(s=>
+    exactBsCode(s.name)===code||presetName(s.name)===presetName(name)||
+    (Number(s.lat)===lat&&Number(s.lng)===lng)))
+  const occurrences=new Map()
+  for(const group of candidates)for(const stop of group)occurrences.set(stop.id,(occurrences.get(stop.id)||0)+1)
+  const used=new Set()
+  const rows=targets.map(([code,name,lat,lng],i)=>{
+    const group=candidates[i]
+    const match=group.length===1&&occurrences.get(group[0].id)===1?group[0]:null
+    if(match)used.add(match.id)
+    return {key:match?.id||'preset-'+code,id:match?.id||null,sourceCode:code,
+      form:{...stopFields(match||{}),name,lat:String(lat),lng:String(lng)},file:null,removeAudio:false}
+  })
+  const points=validateRoute(basavaPoints()).coordinates
+  const legs=splitCheckpointLegs(rows,points)
+  if(!legs)throw Error('The prepared route could not be matched to its stops.')
+  return {rows,points,legs,matched:used.size,unmatched:active.filter(s=>!used.has(s.id))}
+}
+export function basavanagudiCodeForRow(row){
+  if(row.sourceCode)return row.sourceCode
+  const candidates=basavaStops().filter(([,name,lat,lng])=>
+    presetName(row.form.name)===presetName(name)&&Number(row.form.lat)===lat&&Number(row.form.lng)===lng)
+  return candidates.length===1?candidates[0][0]:null
+}
+export function basavanagudiSetupMatches(rows,points){
+  const stops=basavaStops()
+  return rows.length===stops.length&&rows.every((row,i)=>{
+    const [,name,lat,lng]=stops[i]
+    return row.form.name===name&&Number(row.form.lat)===lat&&Number(row.form.lng)===lng
+  })&&JSON.stringify(points)===JSON.stringify(basavaPoints())
+}
+
+// Suggest explicit filename-code matches only, never infer from array order.
+// The admin still reviews and confirms the assignment before anything uploads.
+export function suggestBasavanagudiAudio(rows,files){
+  const codes=files.map(file=>exactBsCode(String(file.name||'').replace(/\.[^.]+$/,'')))
+  return files.map((file,i)=>{
+    const code=codes[i]
+    if(!code||codes.filter(c=>c===code).length!==1)return {file,key:''}
+    const matches=rows.filter(row=>basavanagudiCodeForRow(row)===code)
+    return {file,key:matches.length===1?matches[0].key:''}
+  })
+}

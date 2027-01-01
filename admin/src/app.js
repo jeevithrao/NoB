@@ -1,6 +1,6 @@
 import { API_BASE, ADMIN_PEDESTRIAN_ROUTER_URL } from './config.js'
-import { createAdminApi } from './api.js?v=route-checkpoints-v5'
-import { draftFields, validateDraft, stopFields, validateStop, activeOrder, moveStop, routePoint, validateRoute, routeLength, parseGpx, routeBounds, walkRouteRows, newWalkRow, validateWalkRows, walkRowMatches, routeMapPoints, mapViewport, parseCheckpointList, parseRoutePointList, parseGpxWaypoints, applyCheckpoint, parseGoogleMapsLocation, applyWalkLocation, validateNarration, NARRATION_ACCEPT, legKey, newRouteCheckpoint, splitCheckpointLegs, checkpointPath, orphanCheckpointCount, parseLegCheckpointList, QUEST_KINDS, questForm, validateQuestDraft } from './editor.js?v=route-checkpoints-v5'
+import { createAdminApi } from './api.js?v=basavanagudi-setup-v6'
+import { draftFields, validateDraft, stopFields, validateStop, activeOrder, moveStop, routePoint, validateRoute, routeLength, parseGpx, routeBounds, walkRouteRows, newWalkRow, validateWalkRows, walkRowMatches, routeMapPoints, mapViewport, parseCheckpointList, parseRoutePointList, parseGpxWaypoints, applyCheckpoint, parseGoogleMapsLocation, applyWalkLocation, validateNarration, NARRATION_ACCEPT, legKey, newRouteCheckpoint, splitCheckpointLegs, checkpointPath, orphanCheckpointCount, parseLegCheckpointList, isBasavanagudiPreset, buildBasavanagudiSetup, basavanagudiCodeForRow, basavanagudiSetupMatches, suggestBasavanagudiAudio, QUEST_KINDS, questForm, validateQuestDraft } from './editor.js?v=basavanagudi-setup-v6'
 
 const root = document.querySelector('#app')
 const state = { includeArchived:false, actionBusy:false, user: null, section: 'walks', status: 'all', query: '', offset: 0, rows: [], selected: null, editor: null, loading: false, error: '', notice: '' }
@@ -172,10 +172,57 @@ function openWalkRoute(tour) {
   try{if(tour.route)points=validateRoute(tour.route.coordinates).coordinates}catch{error='The saved route is invalid. Import a new route.'}
   const rows=walkRouteRows(tour),legs=splitCheckpointLegs(rows,points)
   state.editor={kind:'walk-route',tour,rows,nextKey:0,points,legMode:legs!==null,legs:legs||new Map(),legTexts:new Map(),routeDirty:false,street:false,mapView:null,mapMode:'browse',bulkText:'',routeText:'',dirty:false,busy:false,uncertain:false,error,message:'',audioUrl:null,audioKey:null,batch:[],dragKey:null}
+  // Opening a genuinely empty, editable Basavanagudi draft preloads the template
+  // locally. Other walks and existing/archived content are never auto-replaced.
+  const e=state.editor
+  if(isBasavanagudiPreset(tour)&&routeEditable(e)&&tour.stops.length===0&&!tour.route){
+    stageBasavanagudi(e,buildBasavanagudiSetup(tour))
+  }
   render();root.querySelector('#walk-route-heading')?.focus()
 }
 function routeEditable(e){return e.tour.draft_editable===true&&!e.tour.is_published&&!e.tour.archived_at}
 function routeBlocked(e){return e.busy||e.uncertain||!routeEditable(e)}
+function stageBasavanagudi(e,plan){
+  disposeStopEditor(e)
+  e.rows=plan.rows;e.points=plan.points;e.legs=plan.legs;e.legMode=true;e.legTexts=new Map()
+  e.routeDirty=true;e.mapMode='browse';e.mapView=null;e.bulkText='';e.routeText='';e.batch=[]
+  routeTouched(e,true)
+  e.message='Basavanagudi route prepared: 21 audio stops and 12 navigation checkpoints. Add the recordings, review the map, and save.'
+}
+async function loadBasavanagudi(e){
+  if(state.editor!==e||routeBlocked(e)||!isBasavanagudiPreset(e.tour))return
+  const plan=buildBasavanagudiSetup(e.tour)
+  if(e.dirty&&!window.confirm('Discard unsaved edits and selected files before loading the prepared route?'))return
+  const unmatched=plan.unmatched
+  if(unmatched.length){
+    const summary=unmatched.slice(0,8).map(stop=>stop.name).join(', ')+(unmatched.length>8?' and others':'')
+    if(!window.confirm('The preset can safely reuse '+plan.matched+' existing stop IDs. '+unmatched.length+' unmatched existing stops ('+summary+') would be archived only when you save. Their stored audio is retained; they will not be automatically assigned to new stops. Continue?'))return
+    // Avoid starting an archive sequence that would be rejected because an
+    // unmatched existing stop has authored quests. A stale version is still
+    // rejected by every subsequent write.
+    e.busy=true;e.error='';render()
+    try{
+      const quests=await api.getQuests(e.tour.id)
+      if(state.editor!==e||!state.user)return
+      if(quests.content_version!==e.tour.content_version)throw Error('This draft changed. Reopen it before loading the preset.')
+      if(quests.quests.some(q=>unmatched.some(stop=>stop.id===q.stop_id)))throw Error('One or more unmatched stops have quests. Reassign those quests first, or retain the current route; no content was changed.')
+    }catch(ex){if(state.editor===e){e.error=ex.message;e.busy=false;render()}return}
+    e.busy=false
+  }else if(e.tour.stops.length||e.tour.route){
+    if(!window.confirm('Load the prepared 21-stop route? Matching existing stop IDs and their audio will be retained. Changes are saved only when you choose Save walk route.'))return
+  }
+  if(state.editor!==e||routeBlocked(e))return
+  stageBasavanagudi(e,plan);render()
+}
+function renderBasavanagudiSetup(e,blocked){
+  if(!isBasavanagudiPreset(e.tour))return null
+  const ready=basavanagudiSetupMatches(e.rows,currentCandidate(e))
+  const audioCount=e.rows.filter(row=>!row.removeAudio&&(row.file||routeOriginal(e,row)?.audio_filename)).length
+  return el('section',{class:'basavanagudi-setup','aria-label':'Prepared Basavanagudi route'},
+    el('div',{},el('h3',{},ready?'Basavanagudi route ready':'Prepared Basavanagudi route'),
+      el('p',{class:'fine'},ready?'21 audio stops · 12 navigation checkpoints · '+audioCount+' audio files attached or selected.':'Load all 21 named stops and 12 checkpoints in the supplied walking order. Matching saved stop IDs and audio will be reused.')),
+    ready?el('p',{class:'fine'},'Use the BS codes beside each stop. Select at most 20 audio files, assign and save; allow one minute before the final batch.'):button('Load Basavanagudi route',()=>loadBasavanagudi(e),{class:'primary',disabled:blocked}))
+}
 function routeTouched(e,keepStreet=false){if(!keepStreet)e.street=false;e.dirty=true;e.error='';e.message='';const save=root.querySelector('#save-walk-route');if(save&&!routeBlocked(e))save.disabled=false}
 function routeClose(e){const id=e.tour.id;if(leaveEditor())openTour(id)}
 function routeRow(e,key){return e.rows.find(r=>r.key===key)}
@@ -242,7 +289,7 @@ function chooseBatch(e,files) {
   try{
     if(files.length>20)throw Error('Select at most 20 audio files at once.')
     files.forEach(validateNarration)
-    e.batch=files.map(file=>({file,key:''}));if(files.length)routeTouched(e)
+    e.batch=isBasavanagudiPreset(e.tour)?suggestBasavanagudiAudio(e.rows,files):files.map(file=>({file,key:''}));if(files.length)routeTouched(e)
   }catch(ex){e.error=ex.message}
   render()
 }
@@ -452,6 +499,7 @@ async function saveWalkRoute(e) {
   let bodies,routeBody
   try{
     if(e.batch.length)throw Error('Assign or clear the selected batch before saving.')
+    if(e.rows.filter(row=>row.file).length>20)throw Error('Save at most 20 new recordings in one batch. Clear the last selection, save, and wait one minute before adding it.')
     if(e.legMode&&[...e.legTexts.values()].some(text=>text.trim()))throw Error('Add or clear the pasted route checkpoint list before saving.')
     bodies=validateWalkRows(e.rows)
     if(e.legMode){
@@ -604,6 +652,7 @@ function renderWalkRoute(e){
     readOnly?notice('This version is read-only. Create a separate draft to edit it.'):null,
     e.error?el('p',{id:'walk-route-error',tabindex:'-1',role:'alert',class:'notice error'},e.error):null,
     notice(e.message))
+  panel.append(renderBasavanagudiSetup(e,blocked)||document.createTextNode(''))
   panel.append(el('p',{class:'fine location-editor-help'},'Set your audio stops and add navigation-only checkpoints between them. Each checkpoint shapes the saved walking path; it does not create a customer stop.'))
   if(!e.legMode&&!readOnly)panel.append(el('div',{class:'navigation-legacy'},el('p',{class:'fine'},'This walk uses a separately authored route. Keep it, or switch to checkpoint editing to define a replacement.'),button('Edit checkpoints between stops',()=>enableLegMode(e),{class:'secondary',disabled:blocked})))
   if(!readOnly){
@@ -637,6 +686,7 @@ function renderWalkRoute(e){
   const rows=el('tbody')
   for(const [i,row] of e.rows.entries()){
     const stored=routeOriginal(e,row),name=row.form.name||'stop '+(i+1)
+    const code=isBasavanagudiPreset(e.tour)?basavanagudiCodeForRow(row):null
     const field=(key,label)=>el('input',{value:row.form[key],disabled:blocked,'aria-label':label+' '+(i+1),inputmode:key==='name'?'text':'decimal',maxlength:key==='name'?255:15,on:{input:ev=>{row.form[key]=ev.target.value;routeTouched(e);refreshWalkMap(e)}}})
     const pick=el('input',{type:'file',accept:NARRATION_ACCEPT,'aria-label':'Audio file '+(i+1),disabled:blocked,on:{change:ev=>assignRouteFile(e,row,ev.target.files[0])}})
     const audio=el('div',{class:'row-audio'},
@@ -649,7 +699,7 @@ function renderWalkRoute(e){
       e.audioUrl&&e.audioKey===row.key?el('audio',{controls:true,preload:'metadata',src:e.audioUrl,'aria-label':'Stop audio '+(i+1)}):null)
     const handle=el('span',{class:'drag-handle',draggable:!blocked?'true':'false',title:'Drag to reorder',on:{dragstart:ev=>{if(blocked){ev.preventDefault();return}e.dragKey=row.key;ev.dataTransfer.setData('text/plain',row.key)},dragend:()=>{e.dragKey=null}}},'⋮⋮')
     rows.append(el('tr',{class:'route-stop-row','data-row-key':row.key,on:{dragover:ev=>{if(!blocked&&e.dragKey)ev.preventDefault()},drop:ev=>{ev.preventDefault();const from=e.rows.findIndex(r=>r.key===e.dragKey);e.dragKey=null;moveRouteRow(e,from,i)}}},
-      el('td',{},el('div',{class:'row-order'},handle,el('strong',{},i+1),el('div',{class:'row-actions'},button('↑',()=>moveRouteRow(e,i,i-1),{class:'secondary','aria-label':'Move '+name+' up',disabled:blocked||i===0}),button('↓',()=>moveRouteRow(e,i,i+1),{class:'secondary','aria-label':'Move '+name+' down',disabled:blocked||i===e.rows.length-1})))),
+      el('td',{},el('div',{class:'row-order'},handle,el('strong',{},i+1),code?el('span',{class:'stop-source-code'},code):null,el('div',{class:'row-actions'},button('↑',()=>moveRouteRow(e,i,i-1),{class:'secondary','aria-label':'Move '+name+' up',disabled:blocked||i===0}),button('↓',()=>moveRouteRow(e,i,i+1),{class:'secondary','aria-label':'Move '+name+' down',disabled:blocked||i===e.rows.length-1})))),
       el('td',{},field('name','Stop name')),el('td',{},walkLocationField(e,row,i,blocked)),el('td',{},audio),
       el('td',{},button('Remove',()=>removeRouteRow(e,row),{class:'secondary danger','aria-label':'Remove stop '+(i+1),disabled:blocked}))))
     if(e.legMode&&i<e.rows.length-1)rows.append(renderCheckpointLeg(e,i,blocked))
@@ -659,8 +709,8 @@ function renderWalkRoute(e){
   if(!readOnly){
     panel.append(el('div',{class:'route-batch'},el('label',{for:'bulk-audio'},'Upload multiple audio files'),el('input',{id:'bulk-audio',type:'file',accept:NARRATION_ACCEPT,multiple:true,disabled:blocked||!e.rows.length,on:{change:ev=>chooseBatch(e,Array.from(ev.target.files))}}),
       el('p',{class:'fine'},'MP3, M4A, MP4 (audio only), AAC, WAV or Ogg. Up to 20 files at once, 25 MB each. Assign each file to its correct stop. If local preview is unsupported, save to convert the file for playback.')))
-    if(e.batch.length)panel.append(el('div',{class:'batch-assign'},e.batch.map((b,i)=>el('div',{class:'batch-row'},el('span',{},b.file.name),
-      el('select',{'aria-label':'Assign file '+(i+1),disabled:blocked,on:{change:ev=>{b.key=ev.target.value}}},el('option',{value:'',selected:!b.key},'Choose stop'),e.rows.map((r,j)=>el('option',{value:r.key,selected:b.key===r.key},(j+1)+'. '+(r.form.name||'Unnamed stop')))))),
+    if(e.batch.length)panel.append(el('div',{class:'batch-assign'},isBasavanagudiPreset(e.tour)?el('p',{class:'fine'},'Matches from BS filenames are suggested. Review every assignment, especially BS7.5, before choosing Assign files.'):null,e.batch.map((b,i)=>el('div',{class:'batch-row'},el('span',{},b.file.name),
+      el('select',{'aria-label':'Assign file '+(i+1),disabled:blocked,on:{change:ev=>{b.key=ev.target.value}}},el('option',{value:'',selected:!b.key},'Choose stop'),e.rows.map((r,j)=>el('option',{value:r.key,selected:b.key===r.key},(j+1)+'. '+(r.form.name||'Unnamed stop')+(isBasavanagudiPreset(e.tour)&&basavanagudiCodeForRow(r)?' · '+basavanagudiCodeForRow(r):'')))))),
       el('div',{class:'editor-actions'},button('Assign files',()=>applyBatch(e),{class:'primary',disabled:blocked}),button('Clear batch',()=>{e.batch=[];render()},{class:'secondary',disabled:blocked}))))
   }
   const archived=e.tour.stops.filter(s=>s.archived_at&&!e.rows.some(r=>r.id===s.id))

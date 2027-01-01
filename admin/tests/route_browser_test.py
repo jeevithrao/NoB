@@ -90,6 +90,33 @@ with sync_playwright() as p:
     expect(page.get_by_text('GPX loaded.',exact=False)).to_be_visible()
     page.evaluate('conflict=true');page.once('dialog',lambda d:d.accept());btn('Save walk route').click();expect(page.get_by_role('alert')).to_contain_text('Close and reopen');expect(btn('Save walk route')).to_be_disabled()
     assert not errors,errors
+    # Separate empty Basavanagudi fixture. Opening it pre-fills the supplied
+    # route in memory without publishing or mutating the API.
+    page=browser.new_page(viewport={'width':1280,'height':900})
+    errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+    page.goto('about:blank')
+    page.set_content('<html><body><main id="app"></main></body></html>')
+    page.add_style_tag(content=(ROOT/'styles.css').read_text())
+    page.add_script_tag(content='(()=>{'+fixture+'\nrow.name="Basavanagudi";row.stops=[];row.stop_count=0;row.route=null;\nconst API_BASE="https://nob-admin.test/api";\n'+api+'\n'+editor+'\n'+app+'\n})()')
+    field('Admin email').fill('admin@example.test');field('Password').fill('test-only')
+    btn('Sign in').click();btn('Basavanagudi').click();btn('Walk route').click()
+    expect(page.get_by_role('heading',name='Basavanagudi route ready')).to_be_visible()
+    expect(page.locator('.route-stop-row')).to_have_count(21)
+    expect(page.locator('[data-stop-marker]')).to_have_count(21)
+    expect(page.locator('[data-navigation-checkpoint]')).to_have_count(12)
+    expect(field('Stop name 8')).to_have_value('Outside the temple dravidian style architecture')
+    expect(field('Latitude 8')).to_have_value('12.942099')
+    expect(page.locator('.route-stop-row').nth(7).locator('.stop-source-code')).to_have_text('BS7.5')
+    field('Upload multiple audio files').set_input_files([
+        {'name':'BS7.5.m4a','mimeType':'audio/mp4','buffer':b'fixture'},
+        {'name':'BS7.mp4','mimeType':'audio/mp4','buffer':b'fixture'},
+    ])
+    expect(field('Assign file 1')).to_have_value('preset-BS7.5')
+    expect(field('Assign file 2')).to_have_value('preset-BS7')
+    btn('Assign files').click()
+    expect(page.locator('.route-stop-row').nth(7)).to_contain_text('BS7.5.m4a')
+    assert page.evaluate('mutations.length')==0
+    assert not errors,errors
     browser.close()
 print('PASS: stop map and explicit tiles, GPX safety, reviewed route save, mobile and stale-route handling')
 

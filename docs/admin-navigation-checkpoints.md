@@ -32,3 +32,21 @@ preview the normalized MP3 if necessary.
 No database migration or reseeding is required for these changes. The saved
 geometry and stop IDs remain in the existing data model. The latest base still
 includes the previously delivered quest and party migrations.
+
+## Prepared Basavanagudi walk
+
+Opening **Walk route** for an empty editable Basavanagudi draft populates
+the owner-provided 21 named stops, including BS7.5, and all 12 navigation
+checkpoints (33 ordered coordinates). This stages information locally; only
+**Save walk route** writes it to the existing database. If the draft already
+contains stops or a route, the **Load Basavanagudi route** action asks before
+staging a replacement. It reuses uniquely matched saved stop IDs by exact BS
+code, normalized name or exact coordinates. Unmatched stops are explicitly
+identified for archival, not deletion; a draft with quests on unmatched stops
+must be reconciled before loading. No automatic publication or seed operation.
+
+Bulk upload suggests assignments from unambiguous BS filenames (BS7.5 and BS7
+are distinct). Review and click **Assign files**. Upload at most 20 files in
+one save, then wait at least a minute before the remaining recording, to
+respect the existing upload rate limit. Existing matched audio is retained
+unless explicitly replaced. No names or coordinates need to be typed again.
