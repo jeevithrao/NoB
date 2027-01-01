@@ -25,7 +25,11 @@ def connect():
 
 
 def rows(cur, query, params=()):
-    cur.execute(query, params)
+    # psycopg2 treats literal percent signs in LIKE as formatting when args are passed.
+    if params:
+        cur.execute(query, params)
+    else:
+        cur.execute(query)
     return [row[0] for row in cur.fetchall()]
 
 
