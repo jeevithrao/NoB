@@ -13,3 +13,10 @@ test('gallery omits unmanaged URLs and limits display to three',()=>{
   assert.deepEqual(managedGallery(['bad',url,url,url,url],root),[url,url,url])
   assert.deepEqual(managedGallery(null,root),[])
 })
+
+test('same-origin signed relative preview media and normalized WebP work',()=>{
+  const path=key.replace(/\.jpg$/,'.webp')+'?exp=123&sig=abc'
+  assert.equal(managedPhoto(path,'/api',root+'/walk'),root+path)
+  assert.equal(managedPhoto(root+path,'/api',root+'/walk'),root+path)
+  assert.equal(managedPhoto(path,'https://other.example.test/api',root+'/walk'),null)
+})

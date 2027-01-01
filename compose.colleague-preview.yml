@@ -1,0 +1,51 @@
+# Disposable catalogue-only colleague demo. Never attach the original database or media volume.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: nob_colleague
+      POSTGRES_DB: nob_colleague
+      POSTGRES_PASSWORD: ${NOB_COLLEAGUE_DB_PASSWORD:?Run the colleague preview script}
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nob_colleague -d nob_colleague"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+  backend:
+    build:
+      context: ./backend
+    environment:
+      ENVIRONMENT: development
+      DATABASE_URL: postgresql+asyncpg://nob_colleague:${NOB_COLLEAGUE_DB_PASSWORD}@db:5432/nob_colleague
+      DATABASE_URL_SYNC: postgresql://nob_colleague:${NOB_COLLEAGUE_DB_PASSWORD}@db:5432/nob_colleague
+      SECRET_KEY: ${NOB_COLLEAGUE_SECRET:?Run the colleague preview script}
+      MEDIA_SIGNING_KEY: ${NOB_COLLEAGUE_MEDIA_SECRET:?Run the colleague preview script}
+      NOB_COLLEAGUE_PREVIEW: "1"
+      MOCK_PAYMENTS: "true"
+      DEV_WALK_PREVIEW: ""
+      EXPOSE_DEV_OTP: "false"
+      EMAIL_BACKEND: memory
+      DEBUG: "false"
+      RATE_LIMIT_BACKEND: postgres
+      BASE_URL: ""
+      ALLOWED_ORIGINS: http://localhost:5175,http://127.0.0.1:5175
+    volumes:
+      - type: volume
+        source: demo-media
+        target: /app/media
+        volume:
+          nocopy: true
+    ports:
+      - "127.0.0.1:18001:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready',timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+volumes:
+  demo-media:
