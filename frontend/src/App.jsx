@@ -6,6 +6,7 @@ import { getOfflineMap } from './offline-map-store.js'
 import OfflineMapSettings from './OfflineMapSettings.jsx'
 import AudioWaveform from './AudioWaveform.jsx'
 import StampMark from './StampMark.jsx'
+import PassportStampFace from './PassportStampFace.jsx'
 import QuestPanel, {useQuestProgress, QuestStamp} from './QuestPanel.jsx'
 import {PartyLobby, PartyStatus} from './PartyWalk.jsx'
 import AchievementPostcard from './AchievementPostcard.jsx'
@@ -1378,11 +1379,7 @@ function Passport({ go, earned }) {
                     ? { ...press(() => setFlipped(f => ({ ...f, [s.slug]: !f[s.slug] })), `${s.name} stamp, collected on ${s.date} for ${s.walkName}. Tap to flip.`), 'aria-pressed': !!flipped[s.slug] }
                     : { role: 'img', 'aria-label': `${s.name} stamp, not yet collected` })}>
                   <div className="stamp-inner">
-                    <div className={cx('stamp-face stamp-front', s.collected ? 'collected' : 'uncollected')}>
-                      <StampMark slug={s.slug} />
-                      <div className={cx('stamp-name', s.collected && 'collected')}>{s.name}</div>
-                      {s.collected && <div className="stamp-collected-label">✓ Stamped</div>}
-                    </div>
+                    <PassportStampFace slot={s} />
                     <div className="stamp-face stamp-back">
                       <StampMark slug={s.slug} />
                       {s.collected
