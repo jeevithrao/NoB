@@ -10,19 +10,77 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import runpy
 import struct
 import subprocess
 import tempfile
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "ghcr.io/protomaps/go-pmtiles:v1.31.2@sha256:a52c195560a656b8309311a7d591b90eb2c5ae55ec9111f26049371d86a22a69"
-BUILD = "20261210"
-SOURCE = f"https://build.protomaps.com/{BUILD}.pmtiles"
-REVISION = f"pilot-{BUILD}"
+SOURCE_HOST = "https://build.protomaps.com"
+RECENT_DAYS = 7
+HEADER_BYTES = 127
 MAX_BYTES = 64 * 1024 * 1024
 REQUIRED = {"roads", "buildings", "water", "landuse", "places"}
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def build_date(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{8}", value):
+        raise ValueError("Build date must be YYYYMMDD.")
+    return dt.datetime.strptime(value, "%Y%m%d").date()
+
+
+def source_url(build):
+    build_date(build)  # no arbitrary URLs, no path injection
+    return f"{SOURCE_HOST}/{build}.pmtiles"
+
+
+def available_build(build, opener=None):
+    """Read just the PMTiles header. A missing date is the only fallback signal."""
+    source = source_url(build)
+    opener = opener or build_opener(NoRedirect())
+    request = Request(source, headers={"Range": "bytes=0-126", "Accept-Encoding": "identity",
+                                       "User-Agent": "Footnotes-of-Bangalore-map-builder/1"})
+    try:
+        with opener.open(request, timeout=15) as response:
+            if response.status != 206 or not re.fullmatch(r"bytes 0-126/[0-9]+", response.headers.get("Content-Range", "")):
+                raise ValueError(f"Upstream did not return the requested bounded header for {build}.")
+            header = response.read(HEADER_BYTES + 1)
+            if len(header) != HEADER_BYTES or header[:8] != b"PMTiles\x03" or header[99] != 1:
+                raise ValueError(f"Upstream {build} did not return a PMTiles v3 MVT header.")
+            return True
+    except HTTPError as exc:
+        status = exc.code
+        exc.close()
+        if status in (404, 410):
+            return False
+        raise RuntimeError(f"Protomaps HTTP {status} for {build}; refusing to switch sources.") from exc
+    except (URLError, TimeoutError) as exc:
+        raise RuntimeError(f"Cannot reach Protomaps for {build}; retry when connectivity is restored.") from exc
+
+
+def select_build(requested=None, *, today=None, probe=available_build):
+    """Pin one recent UTC build, or fail on an unavailable explicitly pinned date."""
+    if requested is not None:
+        build_date(requested)
+        if probe(requested):
+            return requested
+        raise RuntimeError(f"Pinned Protomaps build {requested} is no longer available. Use --recent for a new release or restore the previously validated artifact.")
+    today = today or dt.datetime.now(dt.timezone.utc).date()
+    for age in range(RECENT_DAYS):
+        candidate = (today - dt.timedelta(days=age)).strftime("%Y%m%d")
+        if probe(candidate):
+            return candidate
+    raise RuntimeError("No Protomaps daily build available in the recent seven-day window. Retry or restore a previously validated map release.")
 
 
 def pilot_points():
@@ -153,10 +211,17 @@ def tile_layers(data):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--output",type=Path,required=True)
+    source_group=parser.add_mutually_exclusive_group()
+    source_group.add_argument("--recent",action="store_true",help="Select the newest available daily build (default).")
+    source_group.add_argument("--build",help="Require this exact YYYYMMDD build; never fall back.")
     args=parser.parse_args()
     output=args.output.resolve()
     if output.exists():
         raise SystemExit("Use a new output directory; never overwrite an existing release.")
+    build=select_build(args.build)
+    source=source_url(build)
+    revision=f"pilot-{build}"
+    print("Selected source:",source,flush=True)
     points,count=pilot_points()
     bbox=pilot_bounds(points)
     extract_bbox=extraction_bounds(bbox)
@@ -171,7 +236,7 @@ def main():
             return subprocess.run(command,check=True,stdout=subprocess.PIPE if capture else None,
                                   timeout=360 if remote else 60).stdout
         subprocess.run(["docker","pull",IMAGE],check=True,timeout=180)
-        pm("extract",SOURCE,"pilot.pmtiles","--bbox="+",".join(f"{x:.7f}" for x in extract_bbox),"--maxzoom=15",remote=True)
+        pm("extract",source,"pilot.pmtiles","--bbox="+",".join(f"{x:.7f}" for x in extract_bbox),"--maxzoom=15",remote=True)
         archive=work/"pilot.pmtiles"
         bounds,minimum,maximum=inspect_header(archive)
         print("Extracted header bounds:",bounds,"zooms:",minimum,maximum,flush=True)
@@ -185,8 +250,7 @@ def main():
             raise ValueError("Missing upstream attribution")
         stamp=dt.datetime.fromisoformat(meta["planetiler:osm:osmosisreplicationtime"].replace("Z","+00:00"))
         source_date=stamp.date().isoformat()
-        build_date=dt.datetime.strptime(BUILD,"%Y%m%d").date()
-        if not 0 <= (build_date-stamp.date()).days <= 3:
+        if not 0 <= (build_date(build)-stamp.date()).days <= 3:
             raise ValueError("Unexpected source replication date")
         layers={item["id"] for item in meta["vector_layers"]}
         if not REQUIRED <= layers:
@@ -204,25 +268,25 @@ def main():
             raise ValueError("No roads or buildings in walking-zoom samples")
         digest=hashlib.file_digest(archive.open("rb"),"sha256").hexdigest()
         size=archive.stat().st_size
-        manifest={"schema":1,"region":"bengaluru","revision":REVISION,
+        manifest={"schema":1,"region":"bengaluru","revision":revision,
                   "format":"pmtiles-v3-mvt","layerSchema":"protomaps-v4",
                   "bounds":bounds,"minZoom":minimum,"maxZoom":maximum,
                   "bytes":size,"sha256":digest,
-                  "path":f"/maps/bengaluru/{REVISION}/{digest}.pmtiles",
+                  "path":f"/maps/bengaluru/{revision}/{digest}.pmtiles",
                   "attribution":"© OpenStreetMap contributors","license":"ODbL-1.0",
                   "sourceDate":source_date}
         target=output/manifest["path"].lstrip("/")
         target.parent.mkdir(parents=True)
         archive.replace(target) if archive.stat().st_dev==target.parent.stat().st_dev else __import__("shutil").copyfile(archive,target)
         (output/"maps/bengaluru/manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
-        report={"source":SOURCE,"tool":IMAGE,"source_metadata":meta,"requested_bounds":bbox,"extraction_bounds":extract_bbox,"seed_walk_count":count,
+        report={"source":source,"source_build":build,"tool":IMAGE,"source_metadata":meta,"requested_bounds":bbox,"extraction_bounds":extract_bbox,"seed_walk_count":count,
                 "seed_point_count":len(points),"sample_tile_counts":samples,"sample_feature_totals":totals,"manifest":manifest}
         (output/"validation.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
         (output/"NOTICE.txt").write_text("Pilot map, not verified walking directions.\n"
           "© OpenStreetMap contributors https://www.openstreetmap.org/copyright\n"
           "Protomaps Basemap (OSM and Natural Earth), ODbL Produced Work: https://docs.protomaps.com/basemaps/downloads\n"
           "ODbL 1.0: https://opendatacommons.org/licenses/odbl/1-0/\n"
-          f"Source: {SOURCE}\nSource data date: {source_date}\n"
+          f"Source: {source}\nSource data date: {source_date}\n"
           "Modified by regional extraction; source metadata retained in validation.json.\n",encoding="utf-8")
         print(json.dumps({"bytes":size,"sha256":digest,"bounds":bounds,"sourceDate":source_date,
                           "seedWalks":count,"sampleTiles":len(samples),"sampleFeatures":totals}),flush=True)

@@ -78,3 +78,7 @@ After the monitoring service has published a fresh report, reload the user manag
 ## Acceptance gates
 
 Run all three test scripts on Linux (permission tests are skipped on non-POSIX systems). Verify live healthy service checks, report publication and freshness, timer activation and journal output. Test stale and missing reports using a separate temporary report directory rather than altering live reports. Record evidence before declaring operational acceptance. No host installation or external notification setup is implied by this documentation.
+
+## API latency diagnostic
+
+Each scheduled snapshot also reads the latest 15 minutes of backend structured logs (at most 2,000 lines). Routes with at least 20 observed requests trigger degraded status at p95 >= 500 ms or critical at >= 2,000 ms. Health endpoints are excluded. Idle or low-volume routes are explicitly marked insufficient samples; a truncated window is degraded even if the retained samples are fast. This measures response-start latency, not full streaming completion. Reports remain operator-local. The thresholds are provisional until representative load is measured.

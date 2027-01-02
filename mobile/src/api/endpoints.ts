@@ -112,6 +112,8 @@ export const sessionsApi = {
 };
 
 // ---- Saved tours ----
+// Retained for the planned native Saved screen; the authenticated backend
+// endpoints are live and used by the PWA. Do not remove this client contract.
 
 export const savedToursApi = {
   save: (tourId: string) => apiRequest('/saved-tours', { method: 'POST', body: { tour_id: tourId } }),

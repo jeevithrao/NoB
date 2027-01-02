@@ -24,7 +24,7 @@ test('invalid list and detail response rejected',async()=>{const {api}=fixture({
 test('HTTPS required for nonlocal API and no URL credentials allowed',()=>{for(const base of ['http://example.test','https://user:pass@example.test','https://example.test?x=y'])assert.throws(()=>createAdminApi({base,deviceId:'test'}));assert.doesNotThrow(()=>createAdminApi({base:'https://example.test/api',deviceId:'test'}))})
 test('new client has no remembered login',async()=>{const {api}=fixture();await signIn(api);assert.equal(fixture().api.isSignedIn(),false)})
 
-test('photo mutations are version-guarded, authenticated, and preview uses JPEG bytes',async()=>{
+test('photo mutations are version-guarded, authenticated, and preview accepts legacy JPEG bytes',async()=>{
   const path=`/admin/tours/${ID}/photos/cover`
   const {api,calls}=fixture({[path]: opt=> opt.method==='GET'?new Response(new Uint8Array([255,216,255,217]),{headers:{'Content-Type':'image/jpeg'}}):res({id:ID,is_published:false,content_version:3,cover_image:opt.method==='DELETE'?null:'tours/test.jpg',gallery_images:[]})})
   await signIn(api)
@@ -37,4 +37,16 @@ test('photo mutations are version-guarded, authenticated, and preview uses JPEG 
   assert.throws(()=>api.uploadPhoto(ID,'../cover',2,file),/Invalid photo slot/)
   assert.throws(()=>api.uploadPhoto(ID,'cover',2,new File(['bad'],'file.svg')),/Choose a JPEG/)
   await assert.rejects(api.uploadPhoto(ID,'cover',3,file),/could not be confirmed/)
+})
+
+test('walk photo preview accepts WebP but rejects unrelated content',async()=>{
+  let mime='image/webp'
+  const path=`/admin/tours/${ID}/photos/cover`
+  const {api,calls}=fixture({[path]:()=>new Response(new Uint8Array([82,73,70,70]),{headers:{'Content-Type':mime}})})
+  await signIn(api)
+  assert.equal((await api.previewPhoto(ID,'cover')).type,'image/webp')
+  assert.equal(calls.at(-1).opt.headers.Accept,'image/webp, image/jpeg')
+  assert.equal(calls.at(-1).opt.cache,'no-store')
+  mime='image/svg+xml'
+  await assert.rejects(api.previewPhoto(ID,'cover'),/Invalid photo response/)
 })

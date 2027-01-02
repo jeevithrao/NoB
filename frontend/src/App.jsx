@@ -6,13 +6,24 @@ import { getOfflineMap } from './offline-map-store.js'
 import OfflineMapSettings from './OfflineMapSettings.jsx'
 import AudioWaveform from './AudioWaveform.jsx'
 import StampMark from './StampMark.jsx'
+import PassportStampFace from './PassportStampFace.jsx'
+import StampCelebration from './StampCelebration.jsx'
+import { shouldCelebrateStamp } from './stamp-celebration.js'
+import QuestPanel, {useQuestProgress, QuestStamp} from './QuestPanel.jsx'
+import {PartyLobby, PartyStatus} from './PartyWalk.jsx'
+import AchievementPostcard from './AchievementPostcard.jsx'
+import MyQuestPhotos from './MyQuestPhotos.jsx'
+import QuestPassport from './QuestPassport.jsx'
 import { afterSplash, afterIntro } from './entry-flow.js'
+import { INTRO_PAGES } from './intro-pages.js'
+import { distanceMeters } from '../../shared/geo.ts'
+import { routeDirectionMarkers } from './route-directions.js'
 import { purchaseLabel, walkEntryAction } from './walk-entry.js'
 import 'leaflet/dist/leaflet.css'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
-import { BETA_WALKS, betaProfile, betaWalks, betaNeighbourhoods, betaReviews } from './beta-catalog.js'
+import { BETA_WALKS, betaProfile, betaWalks, betaNeighbourhoods, betaReviews, featuredWalks } from './beta-catalog.js'
 import { REMOTE, WIKI, LOCAL_PHOTO_CREDITS, localPhoto, wikiImage, altFor } from './images'
-import { LIVE, api, profile, hydrateCatalog, hydrateUser, clearUserData, onSessionEnded, friendlyError, downloadJson, uid, lastWalk, prepareAudio, releaseAudio, savePackage, loadPackage, walkRoute, addPending, syncPending, getPending, isNetworkError, GOOGLE_ID, loadGoogle, openCheckout } from './live'
+import { LIVE, api, profile, toWalk, hydrateCatalog, hydrateUser, clearUserData, onSessionEnded, friendlyError, downloadJson, uid, lastWalk, prepareAudio, releaseAudio, savePackage, loadPackage, walkRoute, addPending, queueOfflineQuest, syncPending, getPending, isNetworkError, GOOGLE_ID, loadGoogle, openCheckout } from './live'
 import { User, Search, Bell, Home as HomeIcon, Compass, Settings as SettingsIcon, ArrowLeft, Eye, EyeOff, MapPin, Smartphone, CreditCard, Star, X, Lock, Play, Pause, Ticket, BookOpen, Download, Heart, MessageCircle, Map as MapIcon, CheckCircle2, Pencil, Trash2, FileText, Wallet, Mail, Info, LogOut, BarChart3, ChevronLeft, ChevronRight, WifiOff, Footprints, Languages, Activity, RotateCcw, RotateCw, Crosshair, Maximize2, Minimize2 } from 'lucide-react'
 const Ic = ({ i: I, size = 18 }) => <I size={size} strokeWidth={1.8} aria-hidden="true" />
 
@@ -74,7 +85,7 @@ function useDialog(ref, active, onClose) {
 }
 
 // Shows the place photo (own file → pasted URL → Wikipedia); falls back to `fallback` (the emoji tile)
-function Photo({ slug, n = 0, fallback = null, shade = false, alt, managed, managedOnly = false }) {
+function Photo({ slug, n = 0, fallback = null, shade = false, alt, managed, managedOnly = false, eager = false }) {
   const { retry } = useOnline()
   const [srcs, setSrcs] = useState([])
   const [i, setI] = useState(0)
@@ -96,7 +107,7 @@ function Photo({ slug, n = 0, fallback = null, shade = false, alt, managed, mana
   return (
     <>
       {!loaded && <div className="photo-skel" aria-hidden="true" />}
-      {!exhausted && <img key={srcs[i]} className={cx('photo', loaded && 'loaded')} src={srcs[i]} alt={alt ?? altFor(slug, n)} referrerPolicy="no-referrer" onLoad={() => setLoaded(true)} onError={() => setI(x => x + 1)} />}
+      {!exhausted && <img key={srcs[i]} className={cx('photo', loaded && 'loaded')} src={srcs[i]} alt={alt ?? altFor(slug, n)} loading={eager ? "eager" : "lazy"} decoding="async" fetchPriority={eager ? "high" : "auto"} referrerPolicy="no-referrer" onLoad={() => setLoaded(true)} onError={() => setI(x => x + 1)} />}
       {shade && <div className="photo-shade" />}
     </>
   )
@@ -108,7 +119,7 @@ function PhotoHero({ variant, slug, bg, fallback, scroll = 0, onBack, close = fa
   return (
     <div className={cx('editorial-hero', variant + '-hero-wrap')} style={{ backgroundColor: bg }}>
       <div className="editorial-hero-image" style={{ transform: reduced ? 'none' : `translateY(${Math.min(24, scroll * .16)}px)` }}>
-        <Photo slug={slug} managed={managed} alt={photoAlt} fallback={<span className="editorial-hero-fallback" aria-hidden="true">{fallback}</span>} />
+        <Photo slug={slug} managed={managed} eager alt={photoAlt} fallback={<span className="editorial-hero-fallback" aria-hidden="true">{fallback}</span>} />
       </div>
       <div className="editorial-hero-fade" aria-hidden="true" />
       <button type="button" className={cx('editorial-hero-back', close ? 'sheetclose' : variant + '-back')} aria-label={close ? 'Close' : 'Back'} onClick={onBack}>
@@ -228,7 +239,8 @@ function Splash({ ready, onContinue }) {
     setElapsed(false)
     let frame2
     const frame1 = requestAnimationFrame(() => { frame2 = requestAnimationFrame(() => setStarted(true)) })
-    const timer = setTimeout(() => setElapsed(true), 2400)
+    const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const timer = setTimeout(() => setElapsed(true), reduced ? 250 : 3200)
     return () => { cancelAnimationFrame(frame1); cancelAnimationFrame(frame2); clearTimeout(timer) }
   }, [cycle])
   useEffect(() => {
@@ -241,11 +253,16 @@ function Splash({ ready, onContinue }) {
     <Phone caption="Welcome">
       <div className="screen">
         <div className="ob-splash">
-          <BrandLogo className="splash-wordmark" />
-          <div className="ob-kicker">Audio Guide</div>
+          <div className="brand-intro" key={cycle} role="img" aria-label="Footnotes of Bangalore">
+            {['initial', 'left-step', 'right-step', 'letters', 'subtitle'].map(part =>
+              <img key={part} className={`brand-intro-layer brand-intro-${part}`}
+                src={`${import.meta.env.BASE_URL}brand/footnotes-wordmark.png`} alt="" width="1774" height="886" aria-hidden="true" />
+            )}
+            <img className="brand-intro-final" src={`${import.meta.env.BASE_URL}brand/footnotes-wordmark.png`} alt="" width="1774" height="886" aria-hidden="true" />
+          </div>
           <div className="ob-loadbar-wrap" aria-hidden="true">
             <div className="ob-loadbar-track">
-              <div className="ob-loadbar-fill" style={{ width: progress + '%', transition: started ? 'width 2.2s cubic-bezier(.3,.1,.2,1)' : 'none' }} />
+              <div className="ob-loadbar-fill" style={{ width: progress + '%', transition: started ? 'width 2.5s cubic-bezier(.3,.1,.2,1)' : 'none' }} />
             </div>
           </div>
           {!ready && <span className="sr-only" role="status">Loading walks…</span>}
@@ -259,28 +276,42 @@ function Splash({ ready, onContinue }) {
 /* ───────── ABOUT ───────── */
 function About({ go }) {
   const [step, setStep] = useState(0)
+  const copyRef = useRef(null)
+  const page = INTRO_PAGES[step]
+  const last = step === INTRO_PAGES.length - 1
   const finish = () => go(afterIntro({ live: LIVE, signedIn: LIVE && api.isSignedIn() }))
+  useLayoutEffect(() => {
+    const copy = copyRef.current
+    if (!copy) return
+    copy.scrollTop = 0
+    copy.focus({ preventScroll: true })
+  }, [step])
   return (
     <Phone caption="About">
       <div className="screen">
         <div className="ob-about-wrap">
-          <div className="ob-panel ob-panel-visible" key={step}>
+          <div className="ob-panel ob-panel-visible">
             <div className="ob-abouttop">
               <div className="ob-about-label">About</div>
-              {step === 0
-                ? <button type="button" className="ob-skip-link" onClick={finish}>Skip</button>
-                : <button type="button" className="ob-skip-link" onClick={() => setStep(0)}>Back</button>}
+              <button type="button" className="ob-skip-link" onClick={finish}>Skip</button>
             </div>
-            <div className="ob-intro-copy">
-              {step === 0
-                ? <div className="ob-about-body">Footnotes of Bangalore is an audio guide app designed to help you explore the city's diverse neighbourhoods and historic landmarks, on foot and at your own pace. With every step, you'll uncover captivating tales and age-old stories that bring the past to life.</div>
-                : <div className="ob-about-statement">All you need is your curiosity, a pair of headphones, and a sense of wonder. It's more than just a walk. It's a journey through time.</div>}
+            <div className="ob-intro-copy" key={step} ref={copyRef} tabIndex={0}
+              role="region" aria-label={`Introduction, page ${step + 1} of ${INTRO_PAGES.length}`}>
+              {page.heading && <h2 className="ob-intro-heading">{page.heading}</h2>}
+              <div className="ob-about-body">
+                {page.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}
+              </div>
             </div>
             <div className="ob-intro-footer">
-              <div className="ob-dots" aria-label={`Page ${step + 1} of 2`}><div className={cx('ob-d', step === 0 && 'active')} /><div className={cx('ob-d', step === 1 && 'active')} /></div>
-              {step === 0
-                ? <button type="button" className="ob-next-fab" aria-label="Next" onClick={() => setStep(1)}><Ic i={ChevronRight} size={23} /></button>
-                : <button type="button" className="ob-cta-btn" onClick={finish}>Yes, I've got 'em all!</button>}
+              <div className="ob-dots" role="img" aria-label={`Page ${step + 1} of ${INTRO_PAGES.length}`}>
+                {INTRO_PAGES.map((_, i) => <div key={i} className={cx('ob-d', step === i && 'active')} aria-hidden="true" />)}
+              </div>
+              <div className={cx('ob-intro-actions', step === 0 && 'single')}>
+                {step > 0 && <button type="button" className="btn-ghost" onClick={() => setStep(s => Math.max(0, s - 1))}>Back</button>}
+                <button type="button" className="btn-primary" onClick={last ? finish : () => setStep(s => Math.min(INTRO_PAGES.length - 1, s + 1))}>
+                  {last ? 'Get started' : 'Next'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -811,7 +842,7 @@ const cardStyle = (off, n) =>
   : { opacity: 0, transform: 'translateY(28px) scale(.84)', zIndex: 0, pointerEvents: 'none' }
 
 function Home({ go, openNb, openWalk }) {
-  const catalogue = betaWalks(walks, LIVE)
+  const catalogue = featuredWalks(walks, LIVE)
   const visibleHoods = betaNeighbourhoods(neighbourhoods, walks, LIVE)
   const publicReviews = betaReviews(reviews, walks, LIVE)
   const openFeatured = openWalk
@@ -965,13 +996,15 @@ function matches(w, q, f) {
 }
 function Explore({ go, openWalk }) {
   const [val, setVal] = useState('')
-  const q = val.trim().toLowerCase()
+  const [q,setQ]=useState('')
+  const [visibleLimit,setVisibleLimit]=useState(24)
+  useEffect(()=>{const timer=setTimeout(()=>{setQ(val.trim().toLowerCase());setVisibleLimit(24)},180);return()=>clearTimeout(timer)},[val])
   const [f, setF] = useState(emptyFilters)
   // Catalogue is already hydrated by App. Do not show a synthetic loading delay.
   const loading = false
-  const toggle = (g, o) => setF(p => ({ ...p, [g]: p[g].includes(o) ? p[g].filter(x => x !== o) : [...p[g], o] }))
-  const clear = () => { setF(emptyFilters); setVal('') }
-  const active = Object.values(f).some(a => a.length) || !!q
+  const toggle = (g, o) => {setVisibleLimit(24);setF(p => ({ ...p, [g]: p[g].includes(o) ? p[g].filter(x => x !== o) : [...p[g], o] }))}
+  const clear = () => { setF(emptyFilters); setVal('');setQ('');setVisibleLimit(24) }
+  const active = Object.values(f).some(a => a.length) || !!val
   const catalogue = betaWalks(walks, LIVE)
   const groups = { ...filterGroups, neighbourhood: LIVE ? [...new Set(catalogue.map(w=>w.tag).filter(Boolean))] : filterGroups.neighbourhood, theme: [...new Set(catalogue.filter(w => !w.previewOnly).map(w => w.theme).filter(Boolean))] }
   const visible = catalogue.filter(w => matches(w, q, f))   // non-matching walks are removed, so results reflow
@@ -997,7 +1030,7 @@ function Explore({ go, openWalk }) {
         <div className="explore-grid">
           {loading ? [0, 1, 2, 3].map(i => <div key={i} className="skeleton" style={{ height: 145, borderRadius: 10 }} />) : (
             <>
-              {visible.map((w, i) => (
+              {visible.slice(0,visibleLimit).map((w, i) => (
                 <div key={w.id} className="explore-card stagger-item" role="button" tabIndex={0} style={{ animationDelay: Math.min(i, 5) * 35 + 'ms' }}
                   onClick={() => openWalk(w)} onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), openWalk(w))}>
                   <div className="explore-card-img" style={{ background: w.bg }}>
@@ -1011,6 +1044,7 @@ function Explore({ go, openWalk }) {
                   </div>
                 </div>
               ))}
+              {visible.length>visibleLimit&&<button type="button" className="btn-ghost" style={{gridColumn:'1/-1',marginBottom:12}} onClick={()=>setVisibleLimit(n=>n+24)}>Show more walks ({visible.length-visibleLimit})</button>}
               {!visible.length && (
                 <div className="explore-empty empty-state" style={{ gridColumn: '1/-1' }}>
                   <div className="empty-icon"><Ic i={Search} size={34} /></div>
@@ -1028,6 +1062,29 @@ function Explore({ go, openWalk }) {
 }
 
 /* ───────── WALK DETAIL ───────── */
+// Load only the selected walk's details, including signed preview audio and
+// ownership state. Do not render actionable purchase controls until verified.
+function WalkDetailLoader({walk:w,onReady,...props}) {
+  const [error,setError]=useState(''),[attempt,setAttempt]=useState(0)
+  const needs=LIVE&&w?.id&&!w.detailsLoaded&&!w.testWalk
+  useEffect(()=>{
+    if(!needs)return
+    let dead=false
+    setError('')
+    api.tours.detail(w.id).then(detail=>{
+      if(!dead&&detail?.id===w.id&&typeof detail.is_published==='boolean')onReady(toWalk(detail))
+      else if(!dead)setError('Could not verify this walk.')
+    }).catch(e=>{if(!dead)setError(friendlyError(e))})
+    return()=>{dead=true}
+  },[w?.id,needs,attempt])
+  if(!needs)return <WalkDetail walk={w} {...props}/>
+  return <Phone caption="Walk detail"><div className="screen walk-detail-placeholder">
+    <button type="button" className="btn-ghost" onClick={props.onBack}>Back to walks</button>
+    {error?<div className="empty-state"><div className="empty-title">Could not load walk</div><p>{error}</p><button className="btn-primary" type="button" onClick={()=>setAttempt(n=>n+1)}>Try again</button></div>:
+      <div role="status" aria-label="Loading walk details"><div className="skeleton" style={{height:230,margin:'16px 0',borderRadius:16}}/><div className="skeleton" style={{height:28,width:'70%',marginBottom:12}}/><div className="skeleton" style={{height:80}}/><p>Loading walk details…</p></div>}
+  </div></Phone>
+}
+
 function WalkDetail({ walk: w, onBack, onStart, onSignIn, onBookings, onPassport }) {
   const [scroll, setScroll] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -1108,7 +1165,7 @@ function WalkDetail({ walk: w, onBack, onStart, onSignIn, onBookings, onPassport
             </div>
           ))}</div>
         </section>}
-        {!!w.stops?.length && <section className="detail-section">
+        {w.testWalk && !!w.stops?.length && <section className="detail-section">
           <h2>All {w.stops.length} stops</h2>
           <ol className="walk-stop-list">{w.stops.map((stop,i)=><li key={i}><span className="walk-stop-number">{String(i+1).padStart(2,'0')}</span><span>{stop.n}{stop.d && <small>{stop.d}</small>}</span>{w.testWalk && !w.testStops[i]?.audioUrl && <small>No audio yet</small>}</li>)}</ol>
         </section>}
@@ -1331,7 +1388,7 @@ function Passport({ go, earned }) {
         <div style={{ flex: 1, overflowY: 'auto' }}>
           <div className="stamp-grid">
             {passportSlots.map((s, i) => {
-              const just = earned && i === collected - 1
+              const just = earned === s.slug && s.collected
               return (
                 <div key={s.slug} className={cx('stamp-slot stagger-item', just && 'just-earned', flipped[s.slug] && 'flipped')}
                   style={{ animationDelay: (just ? 50 : i * 40) + 'ms' }}
@@ -1339,11 +1396,7 @@ function Passport({ go, earned }) {
                     ? { ...press(() => setFlipped(f => ({ ...f, [s.slug]: !f[s.slug] })), `${s.name} stamp, collected on ${s.date} for ${s.walkName}. Tap to flip.`), 'aria-pressed': !!flipped[s.slug] }
                     : { role: 'img', 'aria-label': `${s.name} stamp, not yet collected` })}>
                   <div className="stamp-inner">
-                    <div className={cx('stamp-face stamp-front', s.collected ? 'collected' : 'uncollected')}>
-                      <StampMark slug={s.slug} />
-                      <div className={cx('stamp-name', s.collected && 'collected')}>{s.name}</div>
-                      {s.collected && <div className="stamp-collected-label">✓ Stamped</div>}
-                    </div>
+                    <PassportStampFace slot={s} />
                     <div className="stamp-face stamp-back">
                       <StampMark slug={s.slug} />
                       {s.collected
@@ -1355,6 +1408,7 @@ function Passport({ go, earned }) {
               )
             })}
           </div>
+          {LIVE&&api.isSignedIn()&&<QuestPassport key={profile.user?.id||'passport'} api={api}/>}
         </div>
       </div>
     </Phone>
@@ -1449,12 +1503,8 @@ function Notifications({ go }) {
 }
 
 /* ───────── ACTIVE WALK ───────── */
-const rad = d => (d * Math.PI) / 180
-const metres = ([a, b], [c, d]) => {
-  const h = Math.sin(rad(c - a) / 2) ** 2 + Math.cos(rad(a)) * Math.cos(rad(c)) * Math.sin(rad(d - b) / 2) ** 2
-  return 2 * 6371000 * Math.asin(Math.sqrt(h))
-}
-const fmtDist = m => (m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(1)} km`)
+const metres = ([a, b], [c, d]) => distanceMeters(a, b, c, d)
+const fmtDist = m => !Number.isFinite(m) ? 'unknown distance' : (m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(1)} km`)
 const SPEEDS = [1, 1.25, 1.5, 0.75]
 const STORY_SECS = 220   // PLACEHOLDER: every stop's audio is 3:40 until real audio files exist
 
@@ -1498,6 +1548,12 @@ function RouteOnlyWalkMap({ stops, route, cur, user, locOff, mapStatus, expanded
       const dash = fallback ? '5 8' : null
       L.polyline(geometry.line, { color: '#FFFDF7', weight: 8, opacity: 1, lineJoin: 'round', dashArray: dash, smoothFactor: 0, interactive: false }).addTo(m)
       L.polyline(geometry.line, { className: 'nob-active-route', color: '#3E6B61', weight: 5, opacity: 1, lineJoin: 'round', dashArray: dash, smoothFactor: 0, interactive: false }).addTo(m)
+    }
+    for (const arrow of routeDirectionMarkers(geometry)) {
+      L.marker(arrow.point, {
+        icon: L.divIcon({ className:'route-direction-marker', html:`<span style="transform:rotate(${arrow.angle}deg)">▲</span>`, iconSize:[20,20], iconAnchor:[10,10] }),
+        interactive:false, keyboard:false, zIndexOffset:-500
+      }).addTo(m)
     }
     marks.current = stops.map((s, i) => L.marker(s.coords, { icon: pinIcon(i, 'todo'), keyboard: false, interactive: false }).addTo(m))
     const fitRoute = () => { if (fitPoints.length) m.fitBounds(L.latLngBounds(fitPoints), { padding: [30, 30], maxZoom: 18, animate: false }) }
@@ -1592,6 +1648,8 @@ function WalkPlayer({ walk: w, go, live }) {
   const [mapExpanded, setMapExpanded] = useState(false)
   const [cur, setCur] = useState(live ? Math.max(0, Math.min(live.session.stops_visited - 1, stops.length - 1)) : Math.min(1, stops.length - 1))
   const audioRef = useRef(null)
+  const [reached, setReached] = useState(()=>new Set([stops[Math.max(0, Math.min((live?.session?.stops_visited||1)-1, stops.length-1))]?.id]))
+  const [audioNotice,setAudioNotice]=useState('')
   const [dur, setDur] = useState(live ? 0 : STORY_SECS)
   const [audioDone, setAudioDone] = useState(false)
   const [finishing, setFinishing] = useState(false)
@@ -1616,6 +1674,9 @@ function WalkPlayer({ walk: w, go, live }) {
     if(profile.user?.id!==live.owner)return
     return syncPending()
   }
+  const {online:questOnline}=useOnline()
+  const quests=useQuestProgress({live,api,flush,isCurrent:()=>profile.user?.id===live?.owner,online:questOnline,sealed,storage:typeof localStorage!=='undefined'?localStorage:null,getPending,queueOffline:live&&!testing?(id,body)=>queueOfflineQuest(live,w.id,id,body):null})
+  const questStamp=()=>{const data=quests.confirmed.current;return data?.progress.total?{progress:data.progress,quests:(data.pieces??data.quests).map(q=>({id:q.id}))}:null}
   const [user, setUser] = useState(null)
   const [loc, setLoc] = useState('pending')   // pending | ok | denied | unavailable
   const [t, setT] = useState(0)
@@ -1624,8 +1685,13 @@ function WalkPlayer({ walk: w, go, live }) {
   const stop = stops[cur]
   const next = stops[cur + 1]
   const last = cur === stops.length - 1
+  const atCheckpoint = !live || testing || reached.has(stop.id)
   const total = live ? dur : STORY_SECS
   const ended = live ? audioDone : t >= STORY_SECS
+  const currentQuests=quests.data?.quests.filter(q=>q.stop_id===stop.id&&q.stop_visited)??[]
+  const unresolved=currentQuests.some(q=>q.outcome===null&&!quests.pending.some(p=>p.questId===q.id))
+  const waitingForQuests=quests.enabled&&questOnline&&!quests.data?.unlocked_stop_ids?.includes(stop.id)
+  const canContinue=!live||testing||(audioDone&&!waitingForQuests&&!unresolved&&quests.busy!=='submit')
 
   // live: audio for the current stop, arrival events, geofence, wake lock
   useEffect(() => {
@@ -1635,12 +1701,21 @@ function WalkPlayer({ walk: w, go, live }) {
       a.pause(); a.removeAttribute('src'); a.load()
       setT(0); setDur(0); setAudioDone(false); setPlaying(false); return
     }
+    if(!atCheckpoint){a.pause();a.removeAttribute('src');a.load();setT(0);setDur(0);setAudioDone(false);setPlaying(false);return}
     a.src = live.audio[stop.id]
     a.playbackRate = speed
-    setT(0); setAudioDone(false); setDur(0)
+    setT(0); setAudioDone(false); setDur(0); setAudioNotice('')
     queue('arrived', stop.id)
     a.play().catch(() => setPlaying(false))
-  }, [cur])
+  }, [cur,atCheckpoint])
+  // Refresh once narration ends, and retry after an overlapping sync or network loss.
+  useEffect(()=>{
+    if(!questOnline)return
+    quests.refresh()
+    if(!audioDone)return
+    const timer=setInterval(()=>quests.refresh(),5000)
+    return()=>clearInterval(timer)
+  },[cur,questOnline,audioDone])
   useEffect(() => {
     if (!live) return
     const tick = setInterval(() => { flush().catch(() => {}) }, 10000)
@@ -1657,18 +1732,20 @@ function WalkPlayer({ walk: w, go, live }) {
     document.addEventListener('visibilitychange', vis)
     return () => { document.removeEventListener('visibilitychange', vis); if (lock) lock.release().catch(() => {}) }
   }, [])
-  const onPosition = c => {   // entering the next stop's trigger radius moves the walk on, in order
-    if (!live || testing || sealed.current) return
-    const nxt = stops[curRef.current + 1]
-    if (!nxt) return
-    if (metres([c.latitude, c.longitude], nxt.coords) <= Math.max(nxt.radius || 30, 20) + Math.min(c.accuracy || 0, 25)) setCur(curRef.current + 1)
-  }
+  // GPS never advances the player while a story or quest is in progress.
+  // Selecting the next checkpoint opens its directions; narration waits for arrival.
+  useEffect(()=>{
+    if(!live||testing||!user||reached.has(stop.id))return
+    if(metres(user,stop.coords)<=Math.max(stop.radius||30,20))
+      setReached(old=>new Set([...old,stop.id]))
+  },[cur,user,atCheckpoint])
+  const confirmArrival=()=>setReached(old=>new Set([...old,stop.id]))
 
   // walker's position (only if the browser/user allows it)
   useEffect(() => {
     if (!navigator.geolocation) { setLoc('unavailable'); return }
     const id = navigator.geolocation.watchPosition(
-      p => { setUser([p.coords.latitude, p.coords.longitude]); setLoc('ok'); setGps(false); onPosition(p.coords) },
+      p => { setUser([p.coords.latitude, p.coords.longitude]); setLoc('ok'); setGps(false) },
       e => { if (e.code === 1) setLoc('denied'); else setGps(true) },   // 1 = permission denied: stay quiet, the map just has no "you" dot
       { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 })
     return () => navigator.geolocation.clearWatch(id)
@@ -1691,10 +1768,10 @@ function WalkPlayer({ walk: w, go, live }) {
     } else setT(Math.max(0, Math.min(STORY_SECS, v)))
   }
   const skip = d => { if (live) seek((audioRef.current?.currentTime || 0) + d); else setT(x => Math.max(0, Math.min(STORY_SECS, x + d))) }
-  const goTo = i => { setCur(i); setT(0); setPlaying(true) }
+  const goTo = i => { if(quests.operation.current==='submit')return;setCur(i);setT(0);setAudioDone(false);setAudioNotice('');setPlaying(!live) }
   const toggle = () => {
     if (live) {
-      if (testing && !live.audio[stop.id]) return
+      if (!atCheckpoint || (testing && !live.audio[stop.id])) return
       const a = audioRef.current
       if (ended) { a.currentTime = 0; setAudioDone(false) }
       if (a.paused || ended) a.play().catch(() => {}); else a.pause()
@@ -1703,10 +1780,12 @@ function WalkPlayer({ walk: w, go, live }) {
     if (ended) { setT(0); setPlaying(true) } else setPlaying(p => !p)
   }
   const cycleSpeed = () => setSpeed(v => { const n = SPEEDS[(SPEEDS.indexOf(v) + 1) % SPEEDS.length]; if (live && audioRef.current) audioRef.current.playbackRate = n; return n })
-  const finish = async () => {
+  const finish = async (early = false) => {
     if (testing) return go('preview-complete')
     if (!live) return go('complete')
-    if (finishing)return
+    if (finishing||quests.operation.current==='submit')return
+    const confirmed=quests.confirmed.current
+    if(!sealed.current&&!early&&confirmed?.progress.total&&!confirmed.progress.stamp_unlocked && !window.confirm('Some quest stamp pieces are still locked. Finish the walk anyway? Queued answers may be incorrect.'))return
     sealed.current=true
     audioRef.current?.pause()
     setFinishing(true);setFinErr('')
@@ -1716,13 +1795,13 @@ function WalkPlayer({ walk: w, go, live }) {
       const summary=await syncPending()
       if(profile.user?.id!==live.owner)return
       if(!summary?.completed)throw Object.assign(new Error('Completion is not confirmed. Retry synchronization.'),{nob:true})
-      lastWalk.summary=summary
+      lastWalk.summary={...summary,quest_stamp:Object.hasOwn(summary,'quest_stamp')?summary.quest_stamp:questStamp()}
       go('complete')
     } catch(e) {
       if(isNetworkError(e)){
         const p=getPending()
         if(p?.completed&&p.tourId===w.id){
-          lastWalk.summary={stops_visited:Math.min(stops.length,Math.max(live.session.stops_visited||0,curRef.current+1)),stop_count:stops.length,distance_km:String(w.distance||'').replace(/[^\d.]/g,'')||'–',duration_min:String(w.duration||'').replace(/[^\d]/g,'')||'–',avg_rating:null,liked:false,my_rating:null,offline:true}
+          lastWalk.summary={tour_id:w.id,stops_visited:Math.min(stops.length,Math.max(live.session.stops_visited||0,curRef.current+1)),stop_count:stops.length,distance_km:String(w.distance||'').replace(/[^\d.]/g,'')||'–',duration_min:String(w.duration||'').replace(/[^\d]/g,'')||'–',avg_rating:null,liked:false,my_rating:null,offline:true,quest_stamp:questStamp()}
           go('complete');return
         }
       }
@@ -1730,8 +1809,9 @@ function WalkPlayer({ walk: w, go, live }) {
     }
   }
   const endEarly = () => {
-    if (live && !testing && !window.confirm('End the walk now? It will be marked complete and cannot be walked again.')) return
-    finish()
+    if(quests.operation.current==='submit')return
+    if (live && !testing && !window.confirm('End the walk now? It will be marked complete and cannot be walked again. Unfinished quests will remain locked.')) return
+    finish(true)
   }
   const toNext = next ? metres(user || stop.coords, next.coords) : 0
 
@@ -1744,8 +1824,18 @@ function WalkPlayer({ walk: w, go, live }) {
           onPlay={() => { setPlaying(true); queue('audio_started', stop.id) }}
           onPause={() => setPlaying(false)}
           onError={() => { if(testing) { setPlaying(false); setDur(0) } }}
-          onEnded={() => { setAudioDone(true); setPlaying(false); queue('audio_finished', stop.id) }} />}
+          onEnded={e => {
+            const a=e.currentTarget
+            setPlaying(false)
+            // Seeking straight to the end does not unlock an unheard story.
+            let heard=0;for(let i=0;i<a.played.length;i++)heard+=a.played.end(i)-a.played.start(i)
+            if(!testing&&(!Number.isFinite(a.duration)||heard<a.duration*.9)){
+              setAudioNotice('Listen to at least 90% of the story to unlock its quests.');return
+            }
+            setAudioDone(true);setAudioNotice('');queue('audio_finished',stop.id)
+          }} />}
         <div className="walk-hdr"><h1 className="wname">{w.t}</h1><span className="wpill">Stop {cur + 1} of {stops.length}</span></div>
+        {live&&!testing&&<PartyStatus api={api} live={live}/>}
         {testing && <div className="preview-notice">Local rehearsal · Progress will not be saved as a real walk</div>}
         {gps && <div className="gps-banner show" role="status"><Ic i={WifiOff} size={15} /> GPS signal lost · Location updates paused</div>}
         <WalkMap stops={stops} route={live?.route} cur={cur} user={user} locOff={loc === 'denied' || loc === 'unavailable'} expanded={mapExpanded} onToggleExpand={() => setMapExpanded(e => !e)} />
@@ -1765,33 +1855,37 @@ function WalkPlayer({ walk: w, go, live }) {
             <button type="button" className="pl-btn speed" aria-label={`Playback speed ${speed} times. Change speed`} onClick={cycleSpeed}>{speed}×</button>
           </div>
           <h2 key={cur} className="audio-stop-name">{stop.n}</h2>
+          {!atCheckpoint&&<div className="checkpoint-arrival"><p>Reach this checkpoint to unlock its story.</p>{(ALLOW_SKIP||loc==='denied'||loc==='unavailable')&&<button type="button" className="btn-ghost" onClick={confirmArrival}>I'm at this checkpoint</button>}</div>}
+          {audioNotice&&<p role="status" className="quest-caption">{audioNotice}</p>}
           {testing && !live.audio[stop.id] && <p role="status">Audio not uploaded yet. You can continue to the next stop.</p>}
           <AudioWaveform current={t} duration={total} playing={playing && !ended} onSeek={seek} />
           <div className="player-row">
             <button type="button" className="pl-btn" aria-label="Back 15 seconds" onClick={() => skip(-15)}><Ic i={RotateCcw} size={26} /><b>15</b></button>
-            <button type="button" className="play-btn big" disabled={testing && !live.audio[stop.id]} aria-label={playing && !ended ? 'Pause' : ended ? 'Replay' : 'Play'} onClick={toggle}><Ic i={playing && !ended ? Pause : Play} size={30} /></button>
+            <button type="button" className="play-btn big" disabled={!atCheckpoint||(testing && !live.audio[stop.id])} aria-label={playing && !ended ? 'Pause' : ended ? 'Replay' : 'Play'} onClick={toggle}><Ic i={playing && !ended ? Pause : Play} size={30} /></button>
             <button type="button" className="pl-btn" aria-label="Forward 15 seconds" onClick={() => skip(15)}><Ic i={RotateCw} size={26} /><b>15</b></button>
           </div>
         </div>
+        {live&&!testing&&<QuestPanel controller={quests} live={live} walk={w} cur={cur} online={questOnline} audioDone={audioDone} finishing={finishing||sealed.current}/>}
         <div className="next-stop-hint">
+          {live&&!testing&&!canContinue&&<p className="quest-caption">{!audioDone?'Finish the story to continue.':waitingForQuests?'Checking for quests…':'Complete or skip this checkpoint’s quests to continue.'}</p>}
           {last ? (
             <>
               <div className="nsh-label">Last stop</div>
               <div className="nsh-name">You've reached the end of the route</div>
-              <button type="button" className="next-btn" onClick={finish} disabled={finishing}>{finishing ? 'Finishing…' : 'Finish walk'} <Ic i={ChevronRight} size={18} /></button>
+              <button type="button" className="next-btn" onClick={()=>finish()} disabled={finishing||!canContinue}>{finishing ? 'Finishing…' : 'Finish walk'} <Ic i={ChevronRight} size={18} /></button>
             </>
           ) : (
             <>
               <div className="nsh-label">Up next · Stop {String(cur + 2).padStart(2, '0')}</div>
               <div className="nsh-name">{next.n}</div>
               <div className="nsh-dist"><Ic i={Footprints} size={15} /><span>Approx. {fmtDist(toNext)} {user ? 'from you' : 'from this stop'}</span></div>
-              <button type="button" className="next-btn" onClick={() => goTo(cur + 1)}>Next stop <Ic i={ChevronRight} size={18} /></button>
+              <button type="button" className="next-btn" onClick={() => goTo(cur + 1)} disabled={!canContinue}>Next stop <Ic i={ChevronRight} size={18} /></button>
             </>
           )}
         </div>
         {finErr && <div className="pay-error" role="alert" style={{ margin: '0 16px 8px' }}><span>{finErr}</span></div>}
         {!live && <button className="gps-demo-btn" onClick={() => setGps(g => !g)}>⚡ Demo: Toggle GPS lost banner</button>}
-        <button className="end-walk-btn" onClick={endEarly} disabled={finishing}>End walk early</button>
+        <button className="end-walk-btn" onClick={endEarly} disabled={finishing||quests.busy==='submit'}>End walk early</button>
       </div>
     </Phone>
   )
@@ -1814,7 +1908,8 @@ function StartGate({ walk: w, stop, onStart, go }) {
   const [err, setErr] = useState('')
   const [roadM, setRoadM] = useState(null)
   const need = Math.max(stop.radius || 30, 20)
-  const dist = user ? metres(user, stop.coords) : null
+  const measured = user ? metres(user, stop.coords) : NaN
+  const dist = Number.isFinite(measured) ? measured : null
   const arrived = dist != null && dist <= need + Math.min(acc || 0, 25)
 
   useEffect(() => {
@@ -1880,6 +1975,7 @@ function StartGate({ walk: w, stop, onStart, go }) {
             {arrived ? 'You are at the start. Put your headphones in and begin when you are ready.'
               : loc === 'pending' ? 'Finding your location…'
               : manual ? (loc === 'denied' ? 'Location is off, so we cannot see where you are.' : 'We cannot get your location right now.')
+              : away == null ? 'Distance unavailable. Check your location and the starting pin.'
               : `${fmtDist(away)} away · about ${mins} min on foot${roadM == null ? ' (straight line)' : ''}`}
           </div>
           {err && <div className="pay-error" role="alert" style={{ margin: '8px 0 0' }}><span>{err}</span></div>}
@@ -1942,7 +2038,7 @@ function Walk({ walk: w, go }) {
       const last=candidate.stops.reduce((n,s,i)=>arrivals.has(s.id)?Math.max(n,i+1):n,0)
       session={...session,stops_visited:Math.max(session.stops_visited||0,last,candidate.stops_visited||0)}
     }
-    setSt({s:'ready',live:{stops:candidate.stops,audio,session,owner,sessionVersion:session.content_version??null,contentVersion:candidate.contentVersion??null,route:candidate.route??null}})
+    setSt({s:(!session.offline&&session.content_version!=null&&!session.stops_visited?'party':'ready'),live:{stops:candidate.stops,audio,session,owner,sessionVersion:session.content_version??null,contentVersion:candidate.contentVersion??null,route:candidate.route??null}})
   }
   useEffect(() => {
     if (!LIVE) return
@@ -1980,6 +2076,7 @@ function Walk({ walk: w, go }) {
   }, [w.id, tryN])
   if (st.s === 'gate') return <StartGate walk={w} stop={st.candidate.stops[0]} go={go} onStart={() => begin(st.candidate, st.audio, st.owner).catch(e => { setSt({ s: 'error', e }) })} />
   if (st.s === 'demo') return <WalkPlayer walk={w} go={go} />
+  if (st.s === 'party') return <Phone caption="Walk together"><div className="screen"><PartyLobby api={api} live={st.live} walk={w} onStart={()=>setSt(old=>({...old,s:'ready'}))}/></div></Phone>
   if (st.s === 'ready') return <WalkPlayer walk={w} go={go} live={st.live} />
   const e = st.e
   const info = st.s === 'error' && (
@@ -2000,19 +2097,42 @@ function Walk({ walk: w, go }) {
 
 /* ───────── COMPLETE ───────── */
 function Complete({ walk: w, go, toPassport }) {
-  const sm = LIVE ? lastWalk.summary : null
+  const [sm,setSummary]=useState(()=>LIVE && lastWalk.summary?.tour_id===w.id ? lastWalk.summary : null)
+  useEffect(()=>{
+    if(!LIVE)return
+    const changed=()=>{const next=lastWalk.summary;if(next?.tour_id===w.id)setSummary(next)}
+    window.addEventListener('nob-walk-synced',changed);changed()
+    return()=>window.removeEventListener('nob-walk-synced',changed)
+  },[w.id])
   const [liked, setLiked] = useState(!!(sm && sm.liked))
   const [myRating, setMyRating] = useState(sm ? sm.my_rating : null)
   const [commenting, setCommenting] = useState(false)
   const [text, setText] = useState('')
   const [note, setNote] = useState('')
-  const act = async fn => { try { await fn(); setNote('') } catch (e) { setNote(friendlyError(e)) } }
+  const [feedbackBusy, setFeedbackBusy] = useState(false)
+  const feedbackLock = useRef(false)
+  const [celebrating, setCelebrating] = useState(false)
+  const celebrationRef = useRef(null)
+  const reducedMotion = useReducedMotion()
+  const newStamp = shouldCelebrateStamp({ live: LIVE, walk: w, summary: sm })
+  const passport = () => toPassport(newStamp)
+  useDialog(celebrationRef, celebrating, passport)
+  const act = async fn => {
+    if (feedbackLock.current) return
+    feedbackLock.current = true
+    setFeedbackBusy(true); setNote('')
+    try { await fn() } catch (e) { setNote(friendlyError(e)) }
+    finally { feedbackLock.current = false; setFeedbackBusy(false) }
+  }
   const rate = n => act(async () => { await api.social.rate(w.id, n); setMyRating(n) })
   const toggleLike = () => act(async () => { if (liked) await api.social.unlike(w.id); else await api.social.like(w.id); setLiked(!liked) })
   const sendComment = () => act(async () => { if (!text.trim()) return; await api.social.comment(w.id, text.trim()); setText(''); setCommenting(false); setNote('Thanks for your comment.') })
   return (
-    <Phone caption="Walk complete (→ passport with justEarned)">
-      <div className="screen">
+    <Phone caption="Walk complete" overlay={celebrating && (
+      <StampCelebration slug={w.neighbourhood} name={w.tag || w.t}
+        dialogRef={celebrationRef} reducedMotion={reducedMotion} onPassport={passport} />
+    )}>
+      <div className="screen" aria-hidden={celebrating || undefined} inert={celebrating ? '' : undefined}>
         <div className="complete-screen">
           <div className="complete-stamp"><div className="stamp-word">WALKED</div><div className="stamp-icon"><CheckCircle2 size={26} strokeWidth={1.5} aria-hidden="true" /></div></div>
           <div className="display" style={{ fontSize: 24, fontWeight: 800, marginBottom: 4 }}>Walk complete.</div>
@@ -2020,31 +2140,33 @@ function Complete({ walk: w, go, toPassport }) {
             {w.t}<br />
             <span style={{ ...mono, fontSize: 11 }}>{sm?.offline ? 'Saved on this device · sync pending' : 'Tour locked · purchased once'}</span>
           </div>
+          {sm?.quest_stamp&&<QuestStamp data={sm.quest_stamp} slug={w.neighbourhood} label="Last confirmed quest stamp"/>}
           <div className="complete-stats">
-            {(sm ? [[`${sm.stops_visited}/${sm.stop_count}`, 'Stops'], [`${sm.distance_km}km`, 'Walked'], [`${sm.duration_min}m`, 'Duration'], [sm.avg_rating == null ? '–' : Number(sm.avg_rating).toFixed(1) + ' ★', 'Avg rating']] : [[String(w.stops.length), 'Stops'], [w.distance.replace(' ', ''), 'Walked'], [w.duration.replace(' min', 'm'), 'Duration'], [w.rating + ' ★', 'Avg rating']]).map(([v, k]) => <div className="cstat" key={k}><div className="cv">{v}</div><div className="ck">{k}</div></div>)}
+            {(sm ? [[`${sm.stops_visited}/${sm.stop_count}`, 'Stops'], [`${sm.distance_km??'–'}${sm.distance_km==null?'':' km'}`, 'Route distance'], [`${sm.duration_min??'–'}${sm.duration_min==null?'':' min'}`, 'Guide estimate'], [sm.avg_rating == null ? '–' : Number(sm.avg_rating).toFixed(1) + ' ★', 'Avg rating']] : [[String(w.stops.length), 'Stops'], [w.distance.replace(' ', ''), 'Walked'], [w.duration.replace(' min', 'm'), 'Duration'], [w.rating + ' ★', 'Avg rating']]).map(([v, k]) => <div className="cstat" key={k}><div className="cv">{v}</div><div className="ck">{k}</div></div>)}
           </div>
+          {LIVE&&<AchievementPostcard summary={sm} walk={w}/>}
           <div className="lc-row">
-            <button className={cx('lc-btn', liked && 'liked')} onClick={LIVE ? toggleLike : () => setLiked(l => !l)}><Ic i={Heart} size={15} /> {liked ? 'Liked' : 'Like'}</button>
+            <button className={cx('lc-btn', liked && 'liked')} disabled={feedbackBusy} onClick={LIVE ? toggleLike : () => setLiked(l => !l)}><Ic i={Heart} size={15} /> {liked ? 'Liked' : 'Like'}</button>
             <button className="lc-btn" onClick={() => LIVE && setCommenting(c => !c)}><Ic i={MessageCircle} size={15} /> Comment</button>
           </div>
           {LIVE && (
             <div style={{ marginBottom: 14 }}>
               <div role="radiogroup" aria-label="Rate this walk" style={{ display: 'flex', gap: 4, justifyContent: 'center', marginBottom: 8 }}>
                 {[1, 2, 3, 4, 5].map(n => (
-                  <button key={n} type="button" role="radio" aria-checked={myRating === n} aria-label={`${n} star${n > 1 ? 's' : ''}`} onClick={() => rate(n)}
+                  <button key={n} type="button" role="radio" aria-checked={myRating === n} aria-label={`${n} star${n > 1 ? 's' : ''}`} disabled={feedbackBusy} onClick={() => rate(n)}
                     style={{ background: 'none', border: 0, fontSize: 28, lineHeight: 1, minWidth: 44, minHeight: 44, cursor: 'pointer', color: myRating >= n ? 'var(--rust)' : 'var(--text-soft)' }}>{myRating >= n ? '★' : '☆'}</button>
                 ))}
               </div>
               {commenting && (
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input className="field" aria-label="Your comment" placeholder="Share a thought about this walk" maxLength={500} value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && sendComment()} />
-                  <button className="btn-primary" style={{ width: 'auto', padding: '0 16px' }} onClick={sendComment}>Send</button>
+                  <button className="btn-primary" style={{ width: 'auto', padding: '0 16px' }} disabled={feedbackBusy} onClick={sendComment}>Send</button>
                 </div>
               )}
               {note && <div className="pay-error" role="status" style={{ marginTop: 8 }}><span>{note}</span></div>}
             </div>
           )}
-          <button className="btn-primary" onClick={() => toPassport(!sm || sm.stamp_earned)} style={{ marginBottom: 8 }}>{!sm || sm.stamp_earned ? 'View your new stamp' : 'View your passport'}</button>
+          <button className="btn-primary" disabled={feedbackBusy} onClick={() => newStamp ? setCelebrating(true) : toPassport(false)} style={{ marginBottom: 8 }}>{newStamp ? 'View your new stamp' : 'View your passport'}</button>
           <button className="btn-ghost" onClick={() => go('home')}>Back to home</button>
         </div>
       </div>
@@ -2104,6 +2226,7 @@ const Row = ({ icon, title, sub, danger, right, onClick, expanded }) => (
 )
 function Settings({ go }) {
   const [credits, setCredits] = useState(false)
+  const [photos,setPhotos]=useState(false)
   const [msg, setMsg] = useState('')
   const pref = patch => { if (LIVE) api.me.preferences(patch).then(u => { profile.user = u }).catch(e => setMsg(friendlyError(e))) }
   const signOut = async () => { try { if (LIVE) await api.auth.logout() } catch (_) {} clearUserData(); go('splash') }
@@ -2128,6 +2251,8 @@ function Settings({ go }) {
           <h2>Privacy &amp; Preferences</h2>
           <Row icon={<Ic i={BarChart3} />} title="Analytics sharing" sub="Help improve the app (opt-in)" right={<Toggle label="Analytics sharing" on={LIVE ? !!(profile.user && profile.user.analytics_opt_in) : false} onChange={n => pref({ analyticsOptIn: n })} />} />
           <Row icon={<Ic i={Download} />} title="Download my data" onClick={exportData} />
+          {LIVE&&<Row icon={<Ic i={Lock}/>} title="My quest photos" sub="View or delete private keepsakes" expanded={photos} onClick={()=>setPhotos(x=>!x)} right={<span className="sarrow" aria-hidden="true">{photos?"⌄":"›"}</span>}/>}
+          {LIVE&&photos&&<MyQuestPhotos api={api}/>}
           <Row icon={<Ic i={Trash2} />} title="Delete my account" sub="Permanent. Cannot be undone" danger onClick={deleteAccount} />
         </div>
         <div className="settings-section" style={{ marginTop: 12 }}>
@@ -2236,7 +2361,12 @@ export default function App() {
   const openWalk = w => { resumeBuy.current = null; setWalkReturn(['home', 'neighbourhood', 'explore'].includes(page) ? page : 'explore'); setWalk(w); setPage('walk-detail') }
   const openNb = n => { setNb(n); setPage('neighbourhood') }
   const startWalk = w => { if (!w || w.previewOnly) return; setWalk(w); setPage('walk') }
-  const toPassport = e => { setEarned(e); setPage('passport') }
+  const toPassport = e => {
+    setEarned(e ? walk?.neighbourhood || false : false)
+    // Refresh the passport on a real award (including one that was confirmed after an offline sync).
+    if (e && LIVE) return go('passport')
+    setPage('passport')
+  }
 
   const screens = {
     splash: <Splash ready={boot === 'ready'} onContinue={replay => setPage(afterSplash({
@@ -2252,7 +2382,7 @@ export default function App() {
     'location-prime': <LocationPrime go={go} />,
     home: <Home go={go} openNb={openNb} openWalk={openWalk} />,
     explore: <Explore go={go} openWalk={openWalk} />,
-    'walk-detail': <WalkDetail key={walk?.id} walk={walk} onBack={() => go(walkReturn)} onStart={() => startWalk(walk)} onSignIn={signInForWalk} onBookings={() => go('bookings')} onPassport={() => go('passport')} />,
+    'walk-detail': <WalkDetailLoader key={walk?.id} walk={walk} onReady={setWalk} onBack={() => go(walkReturn)} onStart={() => startWalk(walk)} onSignIn={signInForWalk} onBookings={() => go('bookings')} onPassport={() => go('passport')} />,
     bookings: <Bookings go={go} startWalk={startWalk} />,
     passport: <Passport go={go} earned={earned} />,
     neighbourhood: <Neighbourhood key={nb?.slug} nb={nb} go={go} openWalk={openWalk} />,

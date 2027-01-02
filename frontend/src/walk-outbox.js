@@ -7,7 +7,9 @@ export function readOutbox(storage,owner){
     const p=JSON.parse(raw||storage.getItem('nob.pending')||'null')
     if(!p||p.userId!==owner)return null
     if(!p.tourId||!Array.isArray(p.events))throw Error('invalid record')
-    return {...p,contentVersion:p.contentVersion??null,sessionId:p.sessionId||null}
+    const questAttempts=p.questAttempts??[]
+    if(!Array.isArray(questAttempts)||questAttempts.length>100||questAttempts.some(q=>!validAttempt(q,p.contentVersion)))throw Error('invalid quest attempts')
+    return {...p,contentVersion:p.contentVersion??null,sessionId:p.sessionId||null,questAttempts}
   }catch{throw fail('Saved walk progress cannot be read. Do not clear browser storage; contact support.')}
 }
 
@@ -26,12 +28,33 @@ export function appendOutbox(storage,owner,identity,events,completed=false){
   if(!owner)throw fail('Sign in before recording progress.')
   const cur=readOutbox(storage,owner),version=identity.contentVersion??null
   if(cur&&(cur.tourId!==identity.tourId||cur.contentVersion!==version||(cur.sessionId&&identity.sessionId&&cur.sessionId!==identity.sessionId)))throw fail('Another walk has unsynchronized progress. Reconnect and sync it before continuing.')
-  const p=cur||{userId:owner,tourId:identity.tourId,sessionId:identity.sessionId||null,contentVersion:version,events:[],completed:false}
+  const p=cur||{userId:owner,tourId:identity.tourId,sessionId:identity.sessionId||null,contentVersion:version,events:[],questAttempts:[],completed:false}
   if(p.completed&&events.length)throw fail('Completion is already pending. Reconnect to finish synchronization.')
   const ids=new Set(p.events.map(e=>e.id))
   for(const e of events){if(!e.id||!e.stopId)throw fail('Invalid walk event.');if(!ids.has(e.id)){p.events.push({...e,at:new Date(e.at).toISOString()});ids.add(e.id)}}
   p.sessionId=p.sessionId||identity.sessionId||null
   p.completed=p.completed||completed
+  writeOutbox(storage,owner,p)
+  return p
+}
+
+function validAttempt(item,version){
+  const b=item?.body
+  if(!item?.id||!item.questId||!Number.isSafeInteger(version)||version<1||b?.content_version!==version)return false
+  const keys=Object.keys(b)
+  if(b.action==='skip')return keys.length===2
+  if(b.action!=='complete'||keys.length!==3)return false
+  return b.acknowledged===true||Number.isInteger(b.choice_index)&&b.choice_index>=0&&b.choice_index<6
+}
+export function appendQuestAttempt(storage,owner,identity,questId,body,id){
+  const item={questId,body,id}
+  if(!owner||!identity.sessionId||!identity.tourId||!validAttempt(item,identity.contentVersion))throw fail('Invalid quest attempt.')
+  const cur=readOutbox(storage,owner)
+  if(cur&&(!sameOutbox(cur,{...identity,userId:owner})||cur.completed||cur.sessionId!==identity.sessionId))throw fail('Quest progress belongs to another walk or completion is pending.')
+  const p=cur||{userId:owner,...identity,events:[],questAttempts:[],completed:false}
+  if(p.questAttempts.some(q=>q.questId===questId))throw fail('This quest already has an answer waiting to sync.')
+  if(p.questAttempts.length>=100)throw fail('Sync queued quests before adding more.')
+  p.questAttempts.push(item)
   writeOutbox(storage,owner,p)
   return p
 }
@@ -43,7 +66,7 @@ export function checkSession(session,expected){
   return session
 }
 
-export async function drainOutbox({storage,owner,isCurrent,start,send,complete,summary,onProgress=()=>{},onComplete=()=>{}}){
+export async function drainOutbox({storage,owner,isCurrent,start,send,attempt,complete,summary,onProgress=()=>{},onComplete=()=>{}}){
   const ensure=()=>{if(!isCurrent())throw fail('Account changed. Progress remains saved for the original walker.')}
   const reload=expected=>{ensure();const p=readOutbox(storage,owner);if(!sameOutbox(p,expected))throw fail('Saved progress changed during synchronization. Reopen the walk.');return p}
   ensure()
@@ -55,7 +78,8 @@ export async function drainOutbox({storage,owner,isCurrent,start,send,complete,s
     const s=checkSession(await start(p.tourId,null),p)
     p=reload(p);p.sessionId=s.id;writeOutbox(storage,owner,p)
   }
-  while(p.events.length){
+  while(p.events.length||p.questAttempts.length){
+    if(p.events.length){
     const batch=p.events.slice(0,200)
     const r=await send(p.sessionId,batch)
     checkSession(r?.session,p)
@@ -66,20 +90,30 @@ export async function drainOutbox({storage,owner,isCurrent,start,send,complete,s
     onProgress(p,r.session)
     p.events=p.events.filter(e=>!acknowledged.has(e.id))
     writeOutbox(storage,owner,p)
+    }else{
+      const item=p.questAttempts[0]
+      if(!attempt)throw fail('Quest synchronization is unavailable. Saved progress has been retained.')
+      const result=await attempt(p.sessionId,item.questId,item.body)
+      if(result?.quest_id!==item.questId||!['completed','skipped','incorrect'].includes(result.outcome)||
+        (item.body.action==='skip'&&result.outcome==='incorrect'))throw fail('Quest attempt was not acknowledged.')
+      p=reload(p)
+      p.questAttempts=p.questAttempts.filter(q=>q.id!==item.id)
+      writeOutbox(storage,owner,p)
+    }
   }
   if(p.completed){
     const done=await complete(p.sessionId)
     p=reload(p)
-    if(!done?.completed||done.id!==p.sessionId||(done.content_version??null)!==p.contentVersion||p.events.length)throw fail('Completion could not be confirmed. Progress remains saved.')
+    if(!done?.completed||done.id!==p.sessionId||(done.content_version??null)!==p.contentVersion||p.events.length||p.questAttempts.length)throw fail('Completion could not be confirmed. Progress remains saved.')
     const result=await summary(p.sessionId)
     p=reload(p)
-    if(!result?.completed||result.session_id!==p.sessionId||result.tour_id!==p.tourId||p.events.length)throw fail('Completion summary could not be confirmed.')
+    if(!result?.completed||result.session_id!==p.sessionId||result.tour_id!==p.tourId||p.events.length||p.questAttempts.length)throw fail('Completion summary could not be confirmed.')
     await onComplete(p,result)
     reload(p);writeOutbox(storage,owner,null)
     return result
   }
   // Synchronous read/clear; never clear newly appended events.
   p=reload(p)
-  if(!p.events.length&&!p.completed)writeOutbox(storage,owner,null)
+  if(!p.events.length&&!p.questAttempts.length&&!p.completed)writeOutbox(storage,owner,null)
   return null
 }

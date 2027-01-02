@@ -12,6 +12,8 @@ fixture=r'''
 Object.defineProperty(crypto,'randomUUID',{configurable:true,value:()=> 'stop-fixture-device'});
 const tid='00000000-0000-0000-0000-000000000001',aid='00000000-0000-0000-0000-000000000002',bid='00000000-0000-0000-0000-000000000003',cid='00000000-0000-0000-0000-000000000004';
 const row={id:tid,name:'Draft walk',city:'Bangalore',is_published:false,draft_editable:true,content_version:1,price_paise:10000,stops:[{id:aid,name:'Market',narrative_text:'Preserve old story',blurb:'Old blurb',order_index:1,lat:12.9,lng:77.6,trigger_radius_m:30,archived_at:null,audio_filename:null},{id:bid,name:'Temple',order_index:2,lat:12.91,lng:77.61,trigger_radius_m:30,archived_at:null,audio_filename:null}],problems:['Audio missing'],stop_count:2};
+// The fixture lives in an IIFE; expose only the test state read by page.evaluate.
+window.row=row;window.aid=aid;
 window.mutations=[];window.conflict=false;window.audioReads=0;
 const response=(x,status=200)=>new Response(status===204?null:JSON.stringify(x),{status});
 window.fetch=async(url,opt)=>{
@@ -70,7 +72,7 @@ with sync_playwright() as p:
     field('Stop name 2').fill('Market updated');save();count(3);assert page.evaluate("row.stops.find(s=>s.id===aid).narrative_text")== 'Preserve old story';assert page.evaluate("row.stops.find(s=>s.id===aid).blurb")== 'Old blurb';assert page.evaluate("mutations.every(m=>!m.body||!('narrative_text' in m.body))");mark('Count, coordinate validation, inline edit and hidden content preservation')
     page.once('dialog',lambda d:d.accept());btn('Remove stop 2').click();page.once('dialog',lambda d:d.accept());save();count(4);order(['Temple','Park']);page.locator('.route-archived summary').click();btn('Restore Market updated').click();save();count(5);order(['Temple','Park','Market updated']);mark('Archive and restore preserve stop identity')
     field('Audio file 3').set_input_files({'name':'invalid.txt','mimeType':'text/plain','buffer':b'x'});expect(page.get_by_role('alert')).to_contain_text('MP3');count(5)
-    field('Upload multiple MP3s').set_input_files([{'name':'garden.mp3','mimeType':'audio/mpeg','buffer':MP3},{'name':'market.mp3','mimeType':'audio/mpeg','buffer':MP3}])
+    field('Upload multiple audio files').set_input_files([{'name':'garden.mp3','mimeType':'audio/mpeg','buffer':MP3},{'name':'market.mp3','mimeType':'audio/mpeg','buffer':MP3}])
     field('Assign file 1').select_option(label='2. Park');field('Assign file 2').select_option(label='3. Market updated');btn('Assign files').click();btn('Preview audio 3').click();expect(page.locator('audio')).to_be_visible();save();count(7)
     assert page.evaluate("mutations[5].body.file")=='garden.mp3';assert page.evaluate("mutations[6].body.file")=='market.mp3';mark('Explicit multi-file assignment and uploads')
     btn('Preview audio 3').click();expect(page.locator('audio')).to_be_visible();page.wait_for_function("document.querySelector('audio')?.readyState >= 1");assert page.locator('audio').evaluate('a=>a.duration>0');assert page.evaluate('audioReads')==1
@@ -80,3 +82,4 @@ with sync_playwright() as p:
     page.once('dialog',lambda d:d.accept());btn('Back to walk').click();heading('Draft walk');mark('Version conflict blocks retry and refreshes on close')
     assert not errors,errors;assert page.evaluate("mutations.every(m=>!m.path.includes('publish'))");mark('No uncaught page errors or publish requests');browser.close()
 print(f'{len(passed)} unified route browser scenarios passed')
+

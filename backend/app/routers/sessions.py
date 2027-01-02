@@ -21,6 +21,8 @@ from app.services import notifications
 from app.schemas.tour import NeighbourhoodRef
 from app.services.catalog import rating_stats
 from app.services.content_versions import capture_current, get_manifest
+from app.services.party_quests import slots_by_session
+from app.services.quest_archive import archive_stamp, outcomes_by_session
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
@@ -251,6 +253,12 @@ async def session_summary(
         )
         stamp_earned = earlier.first() is None
 
+    quest_stamp = None
+    if session.completed and manifest and manifest.get("quests"):
+        outcomes = await outcomes_by_session(db, [session.id])
+        slots = await slots_by_session(db, [session.id])
+        quest_stamp = archive_stamp(manifest["quests"], outcomes.get(session.id, {}), slots.get(session.id))
+
     return SessionSummary(
         session_id=session.id,
         tour_id=tour.id,
@@ -268,4 +276,5 @@ async def session_summary(
         my_rating=mine.rating if mine else None,
         liked=liked,
         commented=commented,
+        quest_stamp=quest_stamp,
     )

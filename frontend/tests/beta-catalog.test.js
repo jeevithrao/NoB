@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { betaWalks, betaNeighbourhoods, betaReviews } from '../src/beta-catalog.js'
+import { betaWalks, betaNeighbourhoods, betaReviews, featuredWalks } from '../src/beta-catalog.js'
 
 const catalogue = [
   { id: 'm', neighbourhood: 'malleshwaram', t: 'Original walk', desc: 'Stop list', stops: [{ n: 'Private stop' }] },
@@ -54,4 +54,29 @@ test('live discovery respects actual admin catalogue and coming-soon visibility'
   assert.deepEqual(betaWalks([],true),[])
   const hoods=betaNeighbourhoods([{slug:'rt-nagar',name:'RT Nagar'},{slug:'cubbon-park',name:'Cubbon Park'}],data,true)
   assert.equal(hoods.length,1);assert.equal(hoods[0].tagline,'Coming soon')
+})
+
+test('home featured stack starts with Basavanagudi, then Malleshwaram and RT Nagar', () => {
+  const featured = featuredWalks(catalogue)
+  assert.deepEqual(featured.map(w => w.t), ['Basavanagudi', 'Malleshwaram', 'RT Nagar'])
+  assert.deepEqual(featured.map(w => w.id), ['b', 'm', 'preview:rt-nagar'])
+  assert.equal(featured[2].previewOnly, true)
+  assert.deepEqual(betaWalks(catalogue).map(w => w.id), ['m', 'b', 'preview:rt-nagar'])
+})
+
+test('live featured order preserves real walk objects, availability and input order', () => {
+  const data = [
+    { id: 'rt', neighbourhood: 'rt-nagar', previewOnly: true },
+    { id: 'm', neighbourhood: 'malleshwaram' },
+    { id: 'b', neighbourhood: 'basavanagudi', price: '₹199' },
+    { id: 'else', neighbourhood: 'other' },
+  ]
+  const featured = featuredWalks(data, true)
+  assert.deepEqual(featured.map(w => w.id), ['b', 'm', 'rt', 'else'])
+  assert.equal(featured[0], data[2])
+  assert.equal(featured[2], data[0])
+  assert.equal(featured[2].previewOnly, true)
+  assert.deepEqual(data.map(w => w.id), ['rt', 'm', 'b', 'else'])
+  assert.deepEqual(featuredWalks([data[0], data[1]], true).map(w => w.id), ['m', 'rt'])
+  assert.deepEqual(featuredWalks([], true), [])
 })

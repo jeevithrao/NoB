@@ -10,7 +10,10 @@ from passlib.context import CryptContext
 
 from app.config import settings
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+pwd_context = CryptContext(
+    schemes=["argon2", "bcrypt"], deprecated="auto",
+    argon2__type="ID", argon2__memory_cost=19456, argon2__time_cost=2, argon2__parallelism=1,
+)
 
 
 def hash_password(password: str) -> str:
@@ -19,6 +22,11 @@ def hash_password(password: str) -> str:
 
 def verify_password(plain_password: str, password_hash: str) -> bool:
     return pwd_context.verify(plain_password, password_hash)
+
+
+def verify_and_upgrade_password(plain_password: str, password_hash: str) -> tuple[bool, str | None]:
+    """Accept existing bcrypt hashes and upgrade only after a successful login."""
+    return pwd_context.verify_and_update(plain_password, password_hash)
 
 
 def create_access_token(user_id: uuid.UUID, login_session_id: uuid.UUID, role: str) -> str:

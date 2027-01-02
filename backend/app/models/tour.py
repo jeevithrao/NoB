@@ -40,6 +40,8 @@ class Tour(Base):
     tags: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
     # The walked line (GeoJSON LineString) and a counter the app compares to know when to re-download.
     route_geojson: Mapped[dict | None] = mapped_column(JSONB)
+    # Internal quest drafts; answer keys are never part of public tour schemas.
+    quest_definitions: Mapped[list[dict]] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
     content_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
     price_paise: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     is_free: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

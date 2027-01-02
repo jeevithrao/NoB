@@ -4,6 +4,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import {PMTiles} from 'pmtiles'
 import {mapGeometry} from './download-store.js'
+import {routeDirectionMarkers} from './route-directions.js'
 import {coversWalk} from './offline-map-contract.js'
 import {offlineStyle} from './offline-map-style.js'
 
@@ -36,13 +37,13 @@ export function createOfflineRenderer({container,release,stops,route,cur=0,user=
   if(!coversWalk(release.manifest,geometry.bounds))throw Error('Saved map does not cover this walk.')
   const registration=register(release)
   let map,closed=false,failed=false,me=null,observer
-  const markers=[]
+  const markers=[], arrows=[]
   function destroy(){
     if(closed)return
     closed=true
     observer?.disconnect()
     me?.remove()
-    markers.forEach(m=>m.remove())
+    markers.forEach(m=>m.remove());arrows.forEach(m=>m.remove())
     try{map?.remove()}finally{registration.close()}
   }
   function fail(e){
@@ -78,6 +79,11 @@ export function createOfflineRenderer({container,release,stops,route,cur=0,user=
     map.on('error',e=>fail(e.error||e))
     map.on('webglcontextlost',()=>fail(Error('Map graphics context lost.')))
     map.touchZoomRotate?.disableRotation()
+    for(const arrow of routeDirectionMarkers(geometry)){
+      const el=document.createElement('div');el.className='route-direction-marker';el.setAttribute('aria-hidden','true')
+      const tip=document.createElement('span');tip.textContent='▲';tip.style.transform=`rotate(${arrow.angle}deg)`;el.append(tip)
+      arrows.push(new ml.Marker({element:el,anchor:'center'}).setLngLat(lngLat(arrow.point)).addTo(map))
+    }
     stops.forEach((stop,i)=>{
       const el=document.createElement('div')
       el.className=stopClass(i,cur)+' nob-vector-stop'

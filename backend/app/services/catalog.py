@@ -68,7 +68,8 @@ async def to_list_items(db: AsyncSession, user: User | None, tours: Sequence[Tou
             await db.execute(
                 select(TourSession)
                 .where(TourSession.user_id == user.id, TourSession.tour_id.in_(ids))
-                .order_by(TourSession.started_at.desc())
+                .distinct(TourSession.tour_id)
+                .order_by(TourSession.tour_id, TourSession.started_at.desc(), TourSession.id.desc())
             )
         ).scalars():
             latest.setdefault(sess.tour_id, sess)

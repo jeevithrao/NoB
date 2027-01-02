@@ -30,7 +30,7 @@ jobs:
       - name: Validate map-build logic
         run: python scripts/test_build_bengaluru_map.py
       - name: Extract licensed pilot and verify real vector tiles
-        run: python scripts/build_bengaluru_map.py --output map-release
+        run: python scripts/build_bengaluru_map.py --recent --output map-release
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

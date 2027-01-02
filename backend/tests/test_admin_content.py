@@ -39,10 +39,12 @@ def _admin_route_templates():
     # The router's own registrations remain inspectable even in FastAPI versions
     # that lazily include routers in app.routes. Do not use private internals.
     from app.routers.admin import router
+    from app.routers.admin_quests import router as quests_router
 
     return {
         (method, route.path)
-        for route in router.routes
+        for registered_router in (router, quests_router)
+        for route in registered_router.routes
         for method in (getattr(route, "methods", set()) or set()) - {"HEAD", "OPTIONS"}
         if getattr(route, "path", "").startswith("/admin/")
     }

@@ -1,6 +1,6 @@
 # NoB frontend kit
 
-`api.js` is a ready-made client for the NoB API (plain `fetch`, no dependencies). Copy it to `src/api.js` in the React app.
+The canonical ready-made client is [`frontend/src/api.js`](../../frontend/src/api.js) (plain `fetch`, no dependencies). The local `api.js` re-exports it so this kit and its smoke test always use production query, error and timeout behavior. To use the client in a standalone React app, copy the canonical file (not this re-export) into `src/api.js`.
 `smoke.mjs` runs a full user journey through it against a live API (35 steps) and is the quickest way to check the two sides still agree.
 
 ```js

@@ -68,7 +68,7 @@ export function MapScreen({ route }: Props) {
             <View style={styles.stopDetails}>
               <Text style={styles.stopName}>{item.name}</Text>
               <Text style={styles.stopCoords}>
-                📍 {item.lat.toFixed(4)}, {item.lng.toFixed(4)} • Radius: {item.trigger_radius_m}m
+                📍 {Number(item.lat).toFixed(4)}, {Number(item.lng).toFixed(4)} • Radius: {item.trigger_radius_m}m
               </Text>
               <Text style={styles.narrativeSnippet} numberOfLines={2}>
                 {item.narrative_text}
@@ -102,7 +102,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     backgroundColor: colors.primary,
     alignItems: 'center',
-    justify: 'center',
+    justifyContent: 'center',
     marginRight: spacing.md,
   },
   pinText: { color: colors.background, fontWeight: 'bold', fontSize: 14 },

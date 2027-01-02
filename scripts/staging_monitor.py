@@ -11,6 +11,7 @@ import ssl
 import urllib.request
 from pathlib import Path
 from staging_backup import compose, verify
+from api_latency_report import report as latency_report
 
 LEVEL = {"healthy": 0, "degraded": 1, "critical": 2}
 
@@ -33,6 +34,31 @@ def backup_status(root, project):
     if age < 0:
         raise ValueError("future backup")
     return {"status": "critical" if age >= 48 else "degraded" if age >= 24 else "healthy", "age_hours": round(age, 2), "integrity": "verified"}
+
+LATENCY_WINDOW_MINUTES = 15
+LATENCY_MAX_LINES = 2000
+LATENCY_MIN_SAMPLES = 20
+LATENCY_WARN_MS = 500
+LATENCY_CRITICAL_MS = 2000
+
+
+def latency_status(logs):
+    lines = logs.splitlines()
+    truncated = len(lines) > LATENCY_MAX_LINES
+    rows = latency_report(lines[-LATENCY_MAX_LINES:])
+    eligible = [row for row in rows if row["count"] >= LATENCY_MIN_SAMPLES]
+    critical = [row["route"] for row in eligible if row["p95_ms"] >= LATENCY_CRITICAL_MS]
+    slow = [row["route"] for row in eligible if row["p95_ms"] >= LATENCY_WARN_MS]
+    # An idle service is not an outage. Explicitly report the absence of a
+    # representative sample rather than inventing a healthy percentile.
+    status = "critical" if critical else "degraded" if slow or truncated else "healthy"
+    reason = ("p95_critical" if critical else "p95_slow" if slow else
+              "sample_truncated" if truncated else "insufficient_samples" if not eligible else "within_threshold")
+    return {"status": status, "reason": reason, "window_minutes": LATENCY_WINDOW_MINUTES,
+            "sample_truncated": truncated, "minimum_samples_per_route": LATENCY_MIN_SAMPLES,
+            "warn_ms": LATENCY_WARN_MS, "critical_ms": LATENCY_CRITICAL_MS,
+            "routes": rows, "slow_routes": slow, "critical_routes": critical}
+
 
 def snapshot(project, root, cert):
     cmd = compose(project)
@@ -75,6 +101,10 @@ def snapshot(project, root, cert):
         logs = run(*cmd, "logs", "--no-color", "--since", "15m", "--tail", "200", "backend", "gateway")
         count = sum(bool(re.search(r"\b(?:ERROR|CRITICAL|FATAL)\b|\[error\]", line)) for line in logs.splitlines())
         return {"status": "degraded" if count else "healthy", "matching_lines": count, "window_minutes": 15}
+    def api_latency():
+        logs = run(*cmd, "logs", "--no-color", "--since", f"{LATENCY_WINDOW_MINUTES}m",
+                   "--tail", str(LATENCY_MAX_LINES + 1), "backend")
+        return latency_status(logs)
     for name in ("db", "backend", "gateway"):
         check(name, lambda name=name: service(name))
     check("walker_https", lambda: https("walker.nob.test", 8443))
@@ -85,6 +115,7 @@ def snapshot(project, root, cert):
     check("backup_disk", lambda: disk(root))
     check("backup", lambda: backup_status(root, project))
     check("recent_errors", errors)
+    check("api_latency", api_latency)
     return {"status": max((v["status"] for v in checks.values()), key=LEVEL.get), "checks": checks}
 
 def main():
