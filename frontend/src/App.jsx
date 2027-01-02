@@ -15,6 +15,7 @@ import AchievementPostcard from './AchievementPostcard.jsx'
 import MyQuestPhotos from './MyQuestPhotos.jsx'
 import QuestPassport from './QuestPassport.jsx'
 import { afterSplash, afterIntro } from './entry-flow.js'
+import { INTRO_PAGES } from './intro-pages.js'
 import { distanceMeters } from '../../shared/geo.ts'
 import { routeDirectionMarkers } from './route-directions.js'
 import { purchaseLabel, walkEntryAction } from './walk-entry.js'
@@ -275,28 +276,42 @@ function Splash({ ready, onContinue }) {
 /* ───────── ABOUT ───────── */
 function About({ go }) {
   const [step, setStep] = useState(0)
+  const copyRef = useRef(null)
+  const page = INTRO_PAGES[step]
+  const last = step === INTRO_PAGES.length - 1
   const finish = () => go(afterIntro({ live: LIVE, signedIn: LIVE && api.isSignedIn() }))
+  useLayoutEffect(() => {
+    const copy = copyRef.current
+    if (!copy) return
+    copy.scrollTop = 0
+    copy.focus({ preventScroll: true })
+  }, [step])
   return (
     <Phone caption="About">
       <div className="screen">
         <div className="ob-about-wrap">
-          <div className="ob-panel ob-panel-visible" key={step}>
+          <div className="ob-panel ob-panel-visible">
             <div className="ob-abouttop">
               <div className="ob-about-label">About</div>
-              {step === 0
-                ? <button type="button" className="ob-skip-link" onClick={finish}>Skip</button>
-                : <button type="button" className="ob-skip-link" onClick={() => setStep(0)}>Back</button>}
+              <button type="button" className="ob-skip-link" onClick={finish}>Skip</button>
             </div>
-            <div className="ob-intro-copy">
-              {step === 0
-                ? <div className="ob-about-body">Footnotes of Bangalore is an audio guide app designed to help you explore the city's diverse neighbourhoods and historic landmarks, on foot and at your own pace. With every step, you'll uncover captivating tales and age-old stories that bring the past to life.</div>
-                : <div className="ob-about-statement">All you need is your curiosity, a pair of headphones, and a sense of wonder. It's more than just a walk. It's a journey through time.</div>}
+            <div className="ob-intro-copy" key={step} ref={copyRef} tabIndex={0}
+              role="region" aria-label={`Introduction, page ${step + 1} of ${INTRO_PAGES.length}`}>
+              {page.heading && <h2 className="ob-intro-heading">{page.heading}</h2>}
+              <div className="ob-about-body">
+                {page.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}
+              </div>
             </div>
             <div className="ob-intro-footer">
-              <div className="ob-dots" aria-label={`Page ${step + 1} of 2`}><div className={cx('ob-d', step === 0 && 'active')} /><div className={cx('ob-d', step === 1 && 'active')} /></div>
-              {step === 0
-                ? <button type="button" className="ob-next-fab" aria-label="Next" onClick={() => setStep(1)}><Ic i={ChevronRight} size={23} /></button>
-                : <button type="button" className="ob-cta-btn" onClick={finish}>Yes, I've got 'em all!</button>}
+              <div className="ob-dots" role="img" aria-label={`Page ${step + 1} of ${INTRO_PAGES.length}`}>
+                {INTRO_PAGES.map((_, i) => <div key={i} className={cx('ob-d', step === i && 'active')} aria-hidden="true" />)}
+              </div>
+              <div className={cx('ob-intro-actions', step === 0 && 'single')}>
+                {step > 0 && <button type="button" className="btn-ghost" onClick={() => setStep(s => Math.max(0, s - 1))}>Back</button>}
+                <button type="button" className="btn-primary" onClick={last ? finish : () => setStep(s => Math.min(INTRO_PAGES.length - 1, s + 1))}>
+                  {last ? 'Get started' : 'Next'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
