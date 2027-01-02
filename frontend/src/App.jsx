@@ -7,6 +7,8 @@ import OfflineMapSettings from './OfflineMapSettings.jsx'
 import AudioWaveform from './AudioWaveform.jsx'
 import StampMark from './StampMark.jsx'
 import PassportStampFace from './PassportStampFace.jsx'
+import StampCelebration from './StampCelebration.jsx'
+import { shouldCelebrateStamp } from './stamp-celebration.js'
 import QuestPanel, {useQuestProgress, QuestStamp} from './QuestPanel.jsx'
 import {PartyLobby, PartyStatus} from './PartyWalk.jsx'
 import AchievementPostcard from './AchievementPostcard.jsx'
@@ -1371,7 +1373,7 @@ function Passport({ go, earned }) {
         <div style={{ flex: 1, overflowY: 'auto' }}>
           <div className="stamp-grid">
             {passportSlots.map((s, i) => {
-              const just = earned && i === collected - 1
+              const just = earned === s.slug && s.collected
               return (
                 <div key={s.slug} className={cx('stamp-slot stagger-item', just && 'just-earned', flipped[s.slug] && 'flipped')}
                   style={{ animationDelay: (just ? 50 : i * 40) + 'ms' }}
@@ -2080,7 +2082,7 @@ function Walk({ walk: w, go }) {
 
 /* ───────── COMPLETE ───────── */
 function Complete({ walk: w, go, toPassport }) {
-  const [sm,setSummary]=useState(()=>LIVE?lastWalk.summary:null)
+  const [sm,setSummary]=useState(()=>LIVE && lastWalk.summary?.tour_id===w.id ? lastWalk.summary : null)
   useEffect(()=>{
     if(!LIVE)return
     const changed=()=>{const next=lastWalk.summary;if(next?.tour_id===w.id)setSummary(next)}
@@ -2092,13 +2094,30 @@ function Complete({ walk: w, go, toPassport }) {
   const [commenting, setCommenting] = useState(false)
   const [text, setText] = useState('')
   const [note, setNote] = useState('')
-  const act = async fn => { try { await fn(); setNote('') } catch (e) { setNote(friendlyError(e)) } }
+  const [feedbackBusy, setFeedbackBusy] = useState(false)
+  const feedbackLock = useRef(false)
+  const [celebrating, setCelebrating] = useState(false)
+  const celebrationRef = useRef(null)
+  const reducedMotion = useReducedMotion()
+  const newStamp = shouldCelebrateStamp({ live: LIVE, walk: w, summary: sm })
+  const passport = () => toPassport(newStamp)
+  useDialog(celebrationRef, celebrating, passport)
+  const act = async fn => {
+    if (feedbackLock.current) return
+    feedbackLock.current = true
+    setFeedbackBusy(true); setNote('')
+    try { await fn() } catch (e) { setNote(friendlyError(e)) }
+    finally { feedbackLock.current = false; setFeedbackBusy(false) }
+  }
   const rate = n => act(async () => { await api.social.rate(w.id, n); setMyRating(n) })
   const toggleLike = () => act(async () => { if (liked) await api.social.unlike(w.id); else await api.social.like(w.id); setLiked(!liked) })
   const sendComment = () => act(async () => { if (!text.trim()) return; await api.social.comment(w.id, text.trim()); setText(''); setCommenting(false); setNote('Thanks for your comment.') })
   return (
-    <Phone caption="Walk complete (→ passport with justEarned)">
-      <div className="screen">
+    <Phone caption="Walk complete" overlay={celebrating && (
+      <StampCelebration slug={w.neighbourhood} name={w.tag || w.t}
+        dialogRef={celebrationRef} reducedMotion={reducedMotion} onPassport={passport} />
+    )}>
+      <div className="screen" aria-hidden={celebrating || undefined} inert={celebrating ? '' : undefined}>
         <div className="complete-screen">
           <div className="complete-stamp"><div className="stamp-word">WALKED</div><div className="stamp-icon"><CheckCircle2 size={26} strokeWidth={1.5} aria-hidden="true" /></div></div>
           <div className="display" style={{ fontSize: 24, fontWeight: 800, marginBottom: 4 }}>Walk complete.</div>
@@ -2112,27 +2131,27 @@ function Complete({ walk: w, go, toPassport }) {
           </div>
           {LIVE&&<AchievementPostcard summary={sm} walk={w}/>}
           <div className="lc-row">
-            <button className={cx('lc-btn', liked && 'liked')} onClick={LIVE ? toggleLike : () => setLiked(l => !l)}><Ic i={Heart} size={15} /> {liked ? 'Liked' : 'Like'}</button>
+            <button className={cx('lc-btn', liked && 'liked')} disabled={feedbackBusy} onClick={LIVE ? toggleLike : () => setLiked(l => !l)}><Ic i={Heart} size={15} /> {liked ? 'Liked' : 'Like'}</button>
             <button className="lc-btn" onClick={() => LIVE && setCommenting(c => !c)}><Ic i={MessageCircle} size={15} /> Comment</button>
           </div>
           {LIVE && (
             <div style={{ marginBottom: 14 }}>
               <div role="radiogroup" aria-label="Rate this walk" style={{ display: 'flex', gap: 4, justifyContent: 'center', marginBottom: 8 }}>
                 {[1, 2, 3, 4, 5].map(n => (
-                  <button key={n} type="button" role="radio" aria-checked={myRating === n} aria-label={`${n} star${n > 1 ? 's' : ''}`} onClick={() => rate(n)}
+                  <button key={n} type="button" role="radio" aria-checked={myRating === n} aria-label={`${n} star${n > 1 ? 's' : ''}`} disabled={feedbackBusy} onClick={() => rate(n)}
                     style={{ background: 'none', border: 0, fontSize: 28, lineHeight: 1, minWidth: 44, minHeight: 44, cursor: 'pointer', color: myRating >= n ? 'var(--rust)' : 'var(--text-soft)' }}>{myRating >= n ? '★' : '☆'}</button>
                 ))}
               </div>
               {commenting && (
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input className="field" aria-label="Your comment" placeholder="Share a thought about this walk" maxLength={500} value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && sendComment()} />
-                  <button className="btn-primary" style={{ width: 'auto', padding: '0 16px' }} onClick={sendComment}>Send</button>
+                  <button className="btn-primary" style={{ width: 'auto', padding: '0 16px' }} disabled={feedbackBusy} onClick={sendComment}>Send</button>
                 </div>
               )}
               {note && <div className="pay-error" role="status" style={{ marginTop: 8 }}><span>{note}</span></div>}
             </div>
           )}
-          <button className="btn-primary" onClick={() => toPassport(!sm || sm.stamp_earned)} style={{ marginBottom: 8 }}>{!sm || sm.stamp_earned ? 'View your new stamp' : 'View your passport'}</button>
+          <button className="btn-primary" disabled={feedbackBusy} onClick={() => newStamp ? setCelebrating(true) : toPassport(false)} style={{ marginBottom: 8 }}>{newStamp ? 'View your new stamp' : 'View your passport'}</button>
           <button className="btn-ghost" onClick={() => go('home')}>Back to home</button>
         </div>
       </div>
@@ -2327,7 +2346,12 @@ export default function App() {
   const openWalk = w => { resumeBuy.current = null; setWalkReturn(['home', 'neighbourhood', 'explore'].includes(page) ? page : 'explore'); setWalk(w); setPage('walk-detail') }
   const openNb = n => { setNb(n); setPage('neighbourhood') }
   const startWalk = w => { if (!w || w.previewOnly) return; setWalk(w); setPage('walk') }
-  const toPassport = e => { setEarned(e); setPage('passport') }
+  const toPassport = e => {
+    setEarned(e ? walk?.neighbourhood || false : false)
+    // Refresh the passport on a real award (including one that was confirmed after an offline sync).
+    if (e && LIVE) return go('passport')
+    setPage('passport')
+  }
 
   const screens = {
     splash: <Splash ready={boot === 'ready'} onContinue={replay => setPage(afterSplash({
