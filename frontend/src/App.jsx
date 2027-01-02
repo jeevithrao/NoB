@@ -21,7 +21,7 @@ import { routeDirectionMarkers } from './route-directions.js'
 import { purchaseLabel, walkEntryAction } from './walk-entry.js'
 import 'leaflet/dist/leaflet.css'
 import { walks, neighbourhoods, passportSlots, bookingsData, notificationsData, reviews } from './data'
-import { BETA_WALKS, betaProfile, betaWalks, betaNeighbourhoods, betaReviews } from './beta-catalog.js'
+import { BETA_WALKS, betaProfile, betaWalks, betaNeighbourhoods, betaReviews, featuredWalks } from './beta-catalog.js'
 import { REMOTE, WIKI, LOCAL_PHOTO_CREDITS, localPhoto, wikiImage, altFor } from './images'
 import { LIVE, api, profile, toWalk, hydrateCatalog, hydrateUser, clearUserData, onSessionEnded, friendlyError, downloadJson, uid, lastWalk, prepareAudio, releaseAudio, savePackage, loadPackage, walkRoute, addPending, queueOfflineQuest, syncPending, getPending, isNetworkError, GOOGLE_ID, loadGoogle, openCheckout } from './live'
 import { User, Search, Bell, Home as HomeIcon, Compass, Settings as SettingsIcon, ArrowLeft, Eye, EyeOff, MapPin, Smartphone, CreditCard, Star, X, Lock, Play, Pause, Ticket, BookOpen, Download, Heart, MessageCircle, Map as MapIcon, CheckCircle2, Pencil, Trash2, FileText, Wallet, Mail, Info, LogOut, BarChart3, ChevronLeft, ChevronRight, WifiOff, Footprints, Languages, Activity, RotateCcw, RotateCw, Crosshair, Maximize2, Minimize2 } from 'lucide-react'
@@ -842,7 +842,7 @@ const cardStyle = (off, n) =>
   : { opacity: 0, transform: 'translateY(28px) scale(.84)', zIndex: 0, pointerEvents: 'none' }
 
 function Home({ go, openNb, openWalk }) {
-  const catalogue = betaWalks(walks, LIVE)
+  const catalogue = featuredWalks(walks, LIVE)
   const visibleHoods = betaNeighbourhoods(neighbourhoods, walks, LIVE)
   const publicReviews = betaReviews(reviews, walks, LIVE)
   const openFeatured = openWalk
