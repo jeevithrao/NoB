@@ -6811,7 +6811,7 @@
         ]
       },
       "post": {
-        "description": "Attach an MP3 narration to a stop. The server names the file; nothing from the client reaches the path.",
+        "description": "Attach an audio-only narration to a stop. The server names the file; nothing from the client reaches the path.",
         "operationId": "upload_stop_audio_admin_tours__tour_id__stops__stop_id__audio_post",
         "parameters": [
           {

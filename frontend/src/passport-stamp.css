@@ -1,0 +1,18 @@
+/* Owner-supplied portrait stamp, fitted inside the existing passport tile. */
+.phone .stamp-front.stamp-front-artwork { padding: 5px; gap: 3px; }
+.stamp-artwork-frame {
+  position: relative;
+  width: 100%;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.passport-stamp-artwork {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  /* Enlarge into the original image's white margins without cutting the artwork. */
+  transform: scale(1.12);
+}

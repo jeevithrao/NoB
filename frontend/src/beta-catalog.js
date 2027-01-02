@@ -49,6 +49,14 @@ export function betaWalks(catalogue = [], live = false) {
   })
 }
 
+// Promote Basavanagudi only in the Home featured stack. Preserve catalogue order
+// elsewhere, and never fabricate or change the availability of a live walk.
+export function featuredWalks(catalogue = [], live = false) {
+  const items = betaWalks(catalogue, live)
+  const isBasavanagudi = w => same(w.neighbourhood || w.tag, 'basavanagudi')
+  return [...items.filter(isBasavanagudi), ...items.filter(w => !isBasavanagudi(w))]
+}
+
 export function betaNeighbourhoods(neighbourhoods = [], catalogue = [], live = false) {
   if (live) return neighbourhoods.filter(n=>catalogue.some(w=>same(w.neighbourhood,n.slug))).sort((a,b)=>rank(a.slug)-rank(b.slug)).map(n=>{
     const items=catalogue.filter(w=>same(w.neighbourhood,n.slug))
